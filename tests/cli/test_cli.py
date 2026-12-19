@@ -569,6 +569,72 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(codigo_mcp, 0)
             mock_mcp.assert_called_once_with(raiz=".")
 
+    def test_cli_subcomandos_e_help_organizado(self):
+        # 1. --help raiz exibe grupos temáticos, comandos e exemplos em PT-BR
+        with patch("sys.stdout", new_callable=io.StringIO) as out_help:
+            self.assertEqual(executar_cli(["--help"]), 0)
+            texto_help = out_help.getvalue()
+            self.assertIn("Comandos disponíveis", texto_help)
+            self.assertIn("Comparação e Filtros:", texto_help)
+            self.assertIn("Exemplos rápidos:", texto_help)
+            self.assertIn("Exibe esta mensagem de ajuda e encerra", texto_help)
+
+        # 2. Subcomandos comparar / compare com posicionais
+        for sub in ("comparar", "compare"):
+            with patch("sys.stdout", new_callable=io.StringIO) as out_comp, \
+                 patch("sys.stderr", new_callable=io.StringIO):
+                codigo = executar_cli([sub, str(SAMPLE_BASE), str(SAMPLE_ALVO), "--json", "-"])
+                self.assertEqual(codigo, 0)
+                dados = json.loads(out_comp.getvalue())
+                self.assertEqual(dados["totais"]["modificados"], 1)
+
+        # 3. Subcomando remoto listar / remote list e navegar
+        with patch("safepatch.infrastructure.remoto.resolvedor_ssh.ResolvedorCaminhoRemoto.listar_remoto", return_value=[]), \
+             patch("sys.stdout", new_callable=io.StringIO) as out_rem:
+            self.assertEqual(executar_cli(["remote", "list", "deploy@srv:/opt", "--json", "-"]), 0)
+            self.assertEqual(json.loads(out_rem.getvalue())["status"], "sucesso")
+
+        with patch("safepatch.presentation.navegador_cli.NavegadorRemotoTerminal.navegar_interativo", return_value=None):
+            self.assertEqual(executar_cli(["remoto", "navegar", "deploy@srv:/opt"]), 0)
+
+        # 4. Subcomando publicar / deploy
+        res_pub = {"origem_local": "a.jar", "destino_remoto": "ssh://srv/a.jar", "sha256": "abc"}
+        with patch("safepatch.infrastructure.remoto.resolvedor_ssh.ResolvedorCaminhoRemoto.publicar_remoto", return_value=res_pub), \
+             patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(executar_cli(["deploy", "a.jar", "deploy@srv:/a.jar"]), 0)
+
+        # 5. Subcomando auditoria / audit
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            log_path = Path(tmp_dir) / ".auditoria.jsonl"
+            with patch("sys.stdout", new_callable=io.StringIO) as out_aud:
+                self.assertEqual(executar_cli(["audit", "--arquivo-auditoria", str(log_path), "--json", "-"]), 0)
+                self.assertEqual(json.loads(out_aud.getvalue()), [])
+
+        # 6. Subcomando mcp
+        with patch("safepatch.presentation.mcp_server.executar_servidor_mcp", return_value=0) as mock_mcp:
+            self.assertEqual(executar_cli(["mcp", "--mcp-raiz", "."]), 0)
+            mock_mcp.assert_called_once_with(raiz=".")
+
+        # 7. --help individual dos subcomandos
+        for sub_help in (["comparar", "--help"], ["remoto", "--help"], ["publicar", "--help"], ["auditoria", "--help"], ["mcp", "--help"]):
+            with patch("sys.stdout", new_callable=io.StringIO) as out_sub:
+                self.assertEqual(executar_cli(sub_help), 0)
+                self.assertIn("Exibe esta mensagem de ajuda e encerra", out_sub.getvalue())
+
+        # 8. --help colorido em TTY e sem cores com --no-color
+        class _TTYIOHelp(io.StringIO):
+            def isatty(self) -> bool:
+                return True
+
+        with patch("sys.stdout", new_callable=_TTYIOHelp) as out_tty_help:
+            self.assertEqual(executar_cli(["--help"]), 0)
+            self.assertIn("\033[1;36m", out_tty_help.getvalue())
+            self.assertIn("\033[32m", out_tty_help.getvalue())
+
+        with patch("sys.stdout", new_callable=_TTYIOHelp) as out_nocolor:
+            self.assertEqual(executar_cli(["--no-color", "--help"]), 0)
+            self.assertNotIn("\033[", out_nocolor.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

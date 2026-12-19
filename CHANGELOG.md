@@ -7,6 +7,22 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.4.1] - 2026-12-19
+
+### Melhorado
+- **Usabilidade da CLI e `--help` Colorido**:
+  - Adicionados subcomandos intuitivos com aliases em inglês e argumentos posicionais curtos:
+    - `comparar` (`compare`) `<base> <alvo>`
+    - `remoto` (`remote`) `listar|list <uri>` e `navegar|browse <uri>`
+    - `publicar` (`deploy`) `<arquivo_local> <destino_remoto>`
+    - `auditoria` (`audit`)
+    - `mcp`
+  - Reestruturado o `--help` principal e dos subcomandos com grupos temáticos (`Geral`, `Comparação e Filtros`, `Exibição e Exportação`, `Conexão Remota SSH`, `Publicação Segura`, `Auditoria`, `Servidor MCP`), metavars curtos (`<caminho>`, `<glob>`, `<arq>`, `<n>`, `<uri>`, `<pasta>`), exemplos rápidos e mensagens 100% em PT-BR.
+  - Adicionada coloração ANSI automática no `--help` quando executado em terminal interativo (TTY), respeitando `--no-color` e `NO_COLOR`.
+  - Mantida 100% a retrocompatibilidade com todas as flags diretas na raiz (`--base`, `--alvo`, `--publicar`, etc.) e o guia rápido ao executar `safepatch` sem argumentos.
+
+---
+
 ## [1.4.0] - 2026-12-19
 
 ### Adicionado

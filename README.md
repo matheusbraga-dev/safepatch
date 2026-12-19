@@ -91,6 +91,20 @@ python -m unittest discover tests
 
 ## 💻 Guia de Uso
 
+### Atalhos por Subcomandos (Recomendado)
+
+```bash
+safepatch comparar app-v1.jar app-v2.jar -d          # ou: safepatch compare ...
+safepatch remoto listar deploy@servidor:/opt/app     # ou: safepatch remote list ...
+safepatch remoto navegar deploy@servidor:/opt/app    # ou: safepatch remote browse ...
+safepatch publicar dist/app.jar deploy@srv:/app.jar  # ou: safepatch deploy ...
+safepatch auditoria --limite 20                      # ou: safepatch audit ...
+safepatch mcp --mcp-raiz .                           # inicia servidor MCP sobre stdio
+```
+*(Todas as flags diretas como `--base`/`--alvo`, `--publicar`, `--listar-remoto` continuam 100% compatíveis.)*
+
+---
+
 ### 1. Comparação Básica
 
 Para comparar dois pacotes `.jar`, `.war` ou `.zip`:
@@ -518,7 +532,7 @@ cli/
 │       └── bin/                       # Binários embutidos
 │           └── cfr.jar                # Descompilador CFR
 │
-└── tests/                             # Suíte de testes automatizados (156 testes)
+└── tests/                             # Suíte de testes automatizados (157 testes)
     ├── __init__.py
     ├── helpers.py                     # Fixtures e geradores temporários
     ├── unit/                          # Testes unitários (auditoria, remoto, navegador, etc.)

@@ -3,7 +3,7 @@ import io
 import json
 import os
 import sys
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 from safepatch import __version__
 from safepatch.application.casos_de_uso import (
@@ -19,233 +19,452 @@ from safepatch.presentation.console import RenderizadorConsole
 from safepatch.shared.sanitizacao import mascarar_uri_ssh
 
 
-def criar_parser() -> argparse.ArgumentParser:
-    """Cria e configura o analisador de argumentos da CLI."""
-    parser = argparse.ArgumentParser(
-        prog="safepatch",
-        description="SafePatch: Plataforma de Auditoria e Comparação de Pacotes (.jar, .war, .zip)",
-    )
+_SUBCOMANDOS_COMPARAR = ("comparar", "compare")
+_SUBCOMANDOS_REMOTO = ("remoto", "remote")
+_SUBCOMANDOS_PUBLICAR = ("publicar", "deploy")
+_SUBCOMANDOS_AUDITORIA = ("auditoria", "audit")
+_SUBCOMANDOS_MCP = ("mcp",)
+_TODOS_SUBCOMANDOS = (
+    _SUBCOMANDOS_COMPARAR
+    + _SUBCOMANDOS_REMOTO
+    + _SUBCOMANDOS_PUBLICAR
+    + _SUBCOMANDOS_AUDITORIA
+    + _SUBCOMANDOS_MCP
+)
 
-    # Versão
-    parser.add_argument(
-        "-V",
-        "--version",
-        action="version",
-        version=f"%(prog)s {__version__}",
-        help="Exibe a versão do SafePatch e encerra",
-    )
 
-    # Argumentos de comparação
-    parser.add_argument(
-        "--base",
-        required=False,
-        help="Caminho para o pacote, diretório ou código-fonte base (ex: cliente.jar, pasta ou User.java)",
-    )
-    parser.add_argument(
-        "--alvo",
-        required=False,
-        help="Caminho para o pacote, diretório ou código-fonte alvo (ex: src/main/java, pasta ou User.java)",
-    )
+def _deve_usar_cores_help(tokens: Optional[Sequence[str]] = None) -> bool:
+    """Determina se o --help deve emitir códigos ANSI (TTY ativo e sem --no-color/NO_COLOR)."""
+    if os.environ.get("NO_COLOR"):
+        return False
+    if tokens and "--no-color" in tokens:
+        return False
+    return hasattr(sys.stdout, "isatty") and sys.stdout.isatty()
 
-    # Filtros e visualização
-    parser.add_argument(
+
+class _FormatadorHelpColorido(argparse.RawDescriptionHelpFormatter):
+    """Formatador de ajuda com grupos bem espaçados e destaque ANSI opcional."""
+
+    def __init__(self, prog: str, usar_cores: bool = False):
+        super().__init__(prog, max_help_position=34, width=100)
+        self._usar_cores = usar_cores
+
+    def _c(self, codigo: str, texto: str) -> str:
+        if not self._usar_cores:
+            return texto
+        return f"\033[{codigo}m{texto}\033[0m"
+
+    def start_section(self, heading: Optional[str]) -> None:
+        if heading:
+            heading = self._c("1;36", heading)
+        super().start_section(heading)
+
+    def _format_usage(self, usage: Optional[str], actions: Any, groups: Any, prefix: Optional[str]) -> str:
+        texto = super()._format_usage(usage, actions, groups, prefix or "uso: ")
+        if self._usar_cores and texto.startswith("uso: "):
+            texto = self._c("1;34", "uso:") + texto[4:]
+        return texto
+
+    def _format_action_invocation(self, action: argparse.Action) -> str:
+        texto = super()._format_action_invocation(action)
+        if self._usar_cores and action.option_strings:
+            return self._c("32", texto)
+        if self._usar_cores and not action.option_strings:
+            return self._c("33", texto)
+        return texto
+
+    def _fill_text(self, text: str, width: int, indent: str) -> str:
+        if not self._usar_cores:
+            return super()._fill_text(text, width, indent)
+        linhas_coloridas = []
+        for linha in text.splitlines(keepends=True):
+            limpa = linha.lstrip()
+            if limpa.startswith(("Comandos disponíveis", "Exemplos rápidos")):
+                linhas_coloridas.append(self._c("1;36", linha.rstrip("\r\n")) + ("\n" if linha.endswith("\n") else ""))
+            elif limpa.startswith("safepatch "):
+                prefixo = linha[: len(linha) - len(limpa)]
+                linhas_coloridas.append(prefixo + self._c("36", limpa.rstrip("\r\n")) + ("\n" if linha.endswith("\n") else ""))
+            else:
+                linhas_coloridas.append(linha)
+        return "".join(linhas_coloridas)
+
+
+def _criar_formatador_help(usar_cores: bool = False):
+    return lambda prog: _FormatadorHelpColorido(prog, usar_cores=usar_cores)
+
+
+def _adicionar_opcoes_comparacao(alvo: argparse._ActionsContainer, incluir_base_alvo: bool = True) -> None:
+    if incluir_base_alvo:
+        alvo.add_argument(
+            "--base",
+            metavar="<caminho>",
+            required=False,
+            help="Pacote, pasta compilada, código-fonte .java ou URI SSH base",
+        )
+        alvo.add_argument(
+            "--alvo",
+            metavar="<caminho>",
+            required=False,
+            help="Pacote, pasta compilada, código-fonte .java ou URI SSH alvo",
+        )
+    alvo.add_argument(
         "-f",
         "--filtro",
+        metavar="<glob>",
         action="append",
         default=[],
-        help="Padrão glob de arquivos ou classes a incluir na análise (ex: '*UserDTO*' ou 'com/exemplo/*'). Pode ser repetido.",
+        help="Incluir apenas arquivos/classes compatíveis (ex: '*UserDTO*'). Repetível.",
     )
-    parser.add_argument(
+    alvo.add_argument(
         "-i",
         "--ignorar",
+        metavar="<glob>",
         action="append",
         default=[],
-        help="Padrão glob de arquivos a ignorar (ex: 'META-INF/*' ou '*.md'). Pode ser repetido.",
+        help="Ignorar arquivos/padrões (ex: 'META-INF/*'). Repetível.",
     )
-    parser.add_argument(
+    alvo.add_argument(
         "-d",
         "--diff",
         action="store_true",
-        help="Mostra a diferença detalhada (diff descompilado estilo git) do conteúdo dos arquivos",
+        help="Exibe diff estilo Git (com descompilação Java automática via CFR)",
     )
-    parser.add_argument(
+    alvo.add_argument(
         "--diff-arquivo",
         "--diff-file",
+        metavar="<arq>",
         dest="diff_arquivo",
-        help="Gera o diff sob demanda exclusivamente para o arquivo especificado (útil para inspeção em GUIs)",
+        help="Gera diff sob demanda apenas para um arquivo interno específico",
     )
-    parser.add_argument(
+    alvo.add_argument(
+        "--fail-on-conflict",
+        action="store_true",
+        help="Encerra com código 2 se houver arquivos modificados (ideal para CI/CD)",
+    )
+
+
+def _adicionar_opcoes_exportacao(alvo: argparse._ActionsContainer, completo: bool = True) -> None:
+    if completo:
+        alvo.add_argument("-v", "--verbose", action="store_true", help="Lista todos os arquivos sem limite")
+        alvo.add_argument("--limite", metavar="<n>", type=int, default=10, help="Máximo de itens no console (padrão: 10)")
+        alvo.add_argument("--no-color", action="store_true", help="Desativa cores ANSI no terminal")
+    alvo.add_argument(
         "-s",
         "--silencioso",
         "--quiet",
         "-q",
         action="store_true",
         dest="silencioso",
-        help="Suprime mensagens informativas e de progresso no terminal",
+        help="Suprime mensagens informativas no terminal",
     )
-    parser.add_argument(
+    alvo.add_argument(
+        "--json",
+        metavar="<arq>",
+        dest="caminho_json",
+        help="Exporta relatório em JSON (use '-' para stdout)",
+    )
+    alvo.add_argument(
+        "--json-stdout",
+        action="store_true",
+        dest="json_stdout",
+        help="Emite JSON estruturado diretamente no stdout",
+    )
+    alvo.add_argument(
         "--eventos-progresso",
         "--progress-events",
         action="store_true",
         dest="eventos_progresso",
-        help="Emite eventos de progresso em formato NDJSON no stderr para integração em tempo real com GUIs",
+        help="Emite eventos de progresso NDJSON no stderr",
     )
-    parser.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-        help="Exibe todos os arquivos no console sem limite de amostragem",
-    )
-    parser.add_argument(
-        "--limite",
-        type=int,
-        default=10,
-        help="Limite de arquivos exibidos por categoria no console (padrão: 10)",
-    )
-    parser.add_argument(
-        "--no-color",
-        action="store_true",
-        help="Desativa a coloração ANSI na saída do terminal",
-    )
+    if completo:
+        alvo.add_argument("--markdown", "--md", metavar="<arq>", dest="caminho_md", help="Exporta relatório em Markdown")
+        alvo.add_argument("--html", metavar="<arq>", dest="caminho_html", help="Exporta dashboard HTML interativo offline")
 
-    # Exportação de relatórios
-    parser.add_argument(
-        "--json",
-        dest="caminho_json",
-        help="Caminho para exportar relatório estruturado em JSON (use '-' para stdout)",
-    )
-    parser.add_argument(
-        "--json-stdout",
-        action="store_true",
-        dest="json_stdout",
-        help="Exporta o relatório estruturado em JSON diretamente para stdout",
-    )
-    parser.add_argument(
-        "--markdown",
-        "--md",
-        dest="caminho_md",
-        help="Caminho para exportar relatório em Markdown",
-    )
-    parser.add_argument(
-        "--html",
-        dest="caminho_html",
-        help="Caminho para exportar relatório visual em HTML",
-    )
 
-    # CI/CD
-    parser.add_argument(
-        "--fail-on-conflict",
-        action="store_true",
-        help="Encerra com código de saída 2 se houver arquivos modificados (conflitos)",
-    )
-
-    # Conexão remota SSH/SFTP
-    parser.add_argument(
-        "--chave-ssh",
-        "--ssh-key",
-        dest="chave_ssh",
-        help="Caminho para o arquivo de chave privada SSH (ex: ~/.ssh/id_rsa)",
-    )
-    parser.add_argument(
-        "--porta-ssh",
-        "--ssh-port",
-        type=int,
-        dest="porta_ssh",
-        help="Porta do servidor SSH remoto (padrão: 22)",
-    )
-    parser.add_argument(
+def _adicionar_opcoes_ssh(alvo: argparse._ActionsContainer, incluir_exploracao: bool = True) -> None:
+    alvo.add_argument("--chave-ssh", "--ssh-key", metavar="<arq>", dest="chave_ssh", help="Chave privada SSH (ex: ~/.ssh/id_rsa)")
+    alvo.add_argument("--porta-ssh", "--ssh-port", metavar="<n>", type=int, dest="porta_ssh", help="Porta SSH (padrão: 22)")
+    alvo.add_argument(
         "--senha-ssh",
         "--ssh-password",
+        metavar="<senha>",
         dest="senha_ssh",
-        help="Senha para autenticação no servidor SSH (prefira a variável de ambiente SAFEPATCH_SSH_PASSWORD)",
+        help="Senha SSH (prefira a variável SAFEPATCH_SSH_PASSWORD)",
     )
-    parser.add_argument(
-        "--salvar-copia-local",
-        "--dir-backup",
-        dest="dir_copia_local",
-        help="Diretório local para armazenar uma cópia inalterada (backup) do arquivo remoto baixado",
+    if incluir_exploracao:
+        alvo.add_argument(
+            "--salvar-copia-local",
+            "--dir-backup",
+            metavar="<pasta>",
+            dest="dir_copia_local",
+            help="Salva cópia local do pacote remoto baixado",
+        )
+        alvo.add_argument(
+            "--listar-remoto",
+            "--list-remote",
+            metavar="<uri>",
+            dest="listar_remoto",
+            help="Lista arquivos/pastas em servidor SSH remoto",
+        )
+        alvo.add_argument(
+            "--navegar-remoto",
+            "--browse-remote",
+            metavar="<uri>",
+            dest="navegar_remoto",
+            help="Abre navegador interativo pelo teclado no servidor SSH",
+        )
+
+
+def _adicionar_opcoes_auditoria(alvo: argparse._ActionsContainer, incluir_listar: bool = True) -> None:
+    alvo.add_argument("--sem-auditoria", "--no-audit", action="store_true", dest="sem_auditoria", help="Desativa gravação no log de auditoria")
+    alvo.add_argument(
+        "--arquivo-auditoria",
+        "--audit-file",
+        metavar="<arq>",
+        dest="arquivo_auditoria",
+        help="Caminho personalizado para o arquivo JSONL de auditoria",
+    )
+    if incluir_listar:
+        alvo.add_argument(
+            "--listar-auditoria",
+            "--list-audit",
+            action="store_true",
+            dest="listar_auditoria",
+            help="Exibe registros recentes de auditoria",
+        )
+
+
+def _normalizar_namespace(ns: argparse.Namespace) -> argparse.Namespace:
+    """Garante todos os atributos esperados por executar_cli mesmo em subparsers."""
+    defaults = {
+        "base": None,
+        "alvo": None,
+        "filtro": [],
+        "ignorar": [],
+        "diff": False,
+        "diff_arquivo": None,
+        "silencioso": False,
+        "eventos_progresso": False,
+        "verbose": False,
+        "limite": 10,
+        "no_color": False,
+        "caminho_json": None,
+        "json_stdout": False,
+        "caminho_md": None,
+        "caminho_html": None,
+        "fail_on_conflict": False,
+        "chave_ssh": None,
+        "porta_ssh": None,
+        "senha_ssh": None,
+        "dir_copia_local": None,
+        "listar_remoto": None,
+        "navegar_remoto": None,
+        "publicar": None,
+        "sem_backup": False,
+        "sem_verificacao": False,
+        "sem_auditoria": False,
+        "arquivo_auditoria": None,
+        "listar_auditoria": False,
+        "mcp": False,
+        "mcp_raiz": None,
+    }
+    for chave, valor_padrao in defaults.items():
+        if not hasattr(ns, chave):
+            setattr(ns, chave, valor_padrao)
+    return ns
+
+
+def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) -> Optional[argparse.Namespace]:
+    """Interpreta subcomandos modernos mantendo compatibilidade com o fluxo único."""
+    if not tokens:
+        return None
+    cmd = tokens[0]
+    resto = list(tokens[1:])
+    fmt_help = _criar_formatador_help(usar_cores=usar_cores_help)
+
+    if cmd in _SUBCOMANDOS_COMPARAR:
+        p = argparse.ArgumentParser(
+            prog=f"safepatch {cmd}",
+            add_help=False,
+            formatter_class=fmt_help,
+            description="Compara pacotes (.jar/.war/.zip), pastas compiladas ou código-fonte .java.",
+            epilog=(
+                "Exemplos:\n"
+                f"  safepatch {cmd} app-v1.jar app-v2.jar -d\n"
+                f"  safepatch {cmd} prod.jar src/main/java -f '*Service*' --html relatorio.html"
+            ),
+        )
+        p.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
+        p.add_argument("base_pos", metavar="base", nargs="?", help="Caminho base (opcional se usar --base)")
+        p.add_argument("alvo_pos", metavar="alvo", nargs="?", help="Caminho alvo (opcional se usar --alvo)")
+        _adicionar_opcoes_comparacao(p.add_argument_group("Comparação e Filtros"), incluir_base_alvo=True)
+        _adicionar_opcoes_exportacao(p.add_argument_group("Exibição e Exportação"), completo=True)
+        _adicionar_opcoes_ssh(p.add_argument_group("Conexão Remota SSH"), incluir_exploracao=False)
+        p.add_argument("--salvar-copia-local", "--dir-backup", metavar="<pasta>", dest="dir_copia_local", help="Salva cópia local do pacote remoto")
+        _adicionar_opcoes_auditoria(p.add_argument_group("Auditoria"), incluir_listar=False)
+        ns = p.parse_args(resto)
+        ns.base = ns.base or getattr(ns, "base_pos", None)
+        ns.alvo = ns.alvo or getattr(ns, "alvo_pos", None)
+        return _normalizar_namespace(ns)
+
+    if cmd in _SUBCOMANDOS_REMOTO:
+        p = argparse.ArgumentParser(
+            prog=f"safepatch {cmd}",
+            add_help=False,
+            formatter_class=fmt_help,
+            description="Explora e lista pacotes em servidores remotos via SSH/SFTP.",
+        )
+        p.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
+        sub = p.add_subparsers(dest="acao_remota", metavar="<ação>")
+        for acao, ajuda in (("listar", "Lista arquivos e pastas remotas"), ("list", "Alias para listar")):
+            sp = sub.add_parser(acao, add_help=False, formatter_class=fmt_help, help=ajuda)
+            sp.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
+            sp.add_argument("uri", metavar="<uri>", help="Destino SSH (ex: usuario@servidor:/opt/app)")
+            _adicionar_opcoes_ssh(sp, incluir_exploracao=False)
+            _adicionar_opcoes_exportacao(sp, completo=False)
+        for acao, ajuda in (("navegar", "Navegador interativo pelo teclado"), ("browse", "Alias para navegar")):
+            sp = sub.add_parser(acao, add_help=False, formatter_class=fmt_help, help=ajuda)
+            sp.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
+            sp.add_argument("uri", metavar="<uri>", help="Destino SSH (ex: usuario@servidor:/opt/app)")
+            _adicionar_opcoes_ssh(sp, incluir_exploracao=False)
+            _adicionar_opcoes_exportacao(sp, completo=False)
+        ns = p.parse_args(resto)
+        if not getattr(ns, "acao_remota", None):
+            p.print_help(sys.stderr)
+            raise SystemExit(2)
+        if ns.acao_remota in ("listar", "list"):
+            ns.listar_remoto = ns.uri
+        else:
+            ns.navegar_remoto = ns.uri
+        return _normalizar_namespace(ns)
+
+    if cmd in _SUBCOMANDOS_PUBLICAR:
+        p = argparse.ArgumentParser(
+            prog=f"safepatch {cmd}",
+            add_help=False,
+            formatter_class=fmt_help,
+            description="Publica pacote local em servidor SSH com backup .bak, validação SHA-256 e rollback automático.",
+            epilog=f"Exemplo:\n  safepatch {cmd} ./dist/app.jar deploy@servidor:/opt/app/app.jar",
+        )
+        p.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
+        p.add_argument("arquivo_local", metavar="<arquivo_local>", help="Pacote local aprovado para envio")
+        p.add_argument("destino_remoto", metavar="<destino_remoto>", help="Destino SSH (ex: deploy@srv:/opt/app.jar)")
+        p.add_argument("--sem-backup", "--no-backup", action="store_true", dest="sem_backup", help="Não cria cópia .bak antes do deploy")
+        p.add_argument("--sem-verificacao", "--no-verify", action="store_true", dest="sem_verificacao", help="Desativa validação SHA-256 pós-deploy")
+        _adicionar_opcoes_ssh(p.add_argument_group("Conexão Remota SSH"), incluir_exploracao=False)
+        _adicionar_opcoes_auditoria(p.add_argument_group("Auditoria"), incluir_listar=False)
+        _adicionar_opcoes_exportacao(p.add_argument_group("Saída"), completo=False)
+        ns = p.parse_args(resto)
+        ns.publicar = [ns.arquivo_local, ns.destino_remoto]
+        return _normalizar_namespace(ns)
+
+    if cmd in _SUBCOMANDOS_AUDITORIA:
+        p = argparse.ArgumentParser(
+            prog=f"safepatch {cmd}",
+            add_help=False,
+            formatter_class=fmt_help,
+            description="Consulta os registros de auditoria e compliance (~/.safepatch/.auditoria.jsonl).",
+        )
+        p.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
+        p.add_argument("--limite", metavar="<n>", type=int, default=50, help="Quantidade máxima de registros (padrão: 50)")
+        p.add_argument("--arquivo-auditoria", "--audit-file", metavar="<arq>", dest="arquivo_auditoria", help="Arquivo JSONL personalizado")
+        p.add_argument("--json", metavar="<arq>", dest="caminho_json", help="Use '-' para emitir JSON no stdout")
+        p.add_argument("--json-stdout", action="store_true", dest="json_stdout", help="Emite JSON no stdout")
+        ns = p.parse_args(resto)
+        ns.listar_auditoria = True
+        return _normalizar_namespace(ns)
+
+    if cmd in _SUBCOMANDOS_MCP:
+        p = argparse.ArgumentParser(
+            prog="safepatch mcp",
+            add_help=False,
+            formatter_class=fmt_help,
+            description="Inicia o servidor MCP sobre stdio para integração com IDEs e agentes.",
+        )
+        p.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
+        p.add_argument("--mcp-raiz", "--mcp-root", metavar="<pasta>", dest="mcp_raiz", help="Diretório raiz permitido para leitura e relatórios")
+        ns = p.parse_args(resto)
+        ns.mcp = True
+        return _normalizar_namespace(ns)
+
+    return None
+
+
+def criar_parser(usar_cores: Optional[bool] = None) -> argparse.ArgumentParser:
+    """Cria e configura o analisador de argumentos principal (organizado e retrocompatível)."""
+    cores_efetivas = _deve_usar_cores_help() if usar_cores is None else usar_cores
+    parser = argparse.ArgumentParser(
+        prog="safepatch",
+        usage="safepatch <comando> [opções]\n       safepatch --base <base> --alvo <alvo> [opções]",
+        add_help=False,
+        formatter_class=_criar_formatador_help(usar_cores=cores_efetivas),
+        description=(
+            "SafePatch: Auditoria, Comparação e Publicação Segura de Pacotes (.jar, .war, .zip)\n\n"
+            "Comandos disponíveis (use 'safepatch <comando> --help' para detalhes):\n"
+            "  comparar (compare)   Compara pacotes, pastas compiladas ou código-fonte .java\n"
+            "  remoto   (remote)    Lista ou navega diretórios remotos via SSH (listar | navegar)\n"
+            "  publicar (deploy)    Envia pacote ao servidor com backup, SHA-256 e rollback\n"
+            "  auditoria (audit)    Consulta o histórico oculto de auditoria (.auditoria.jsonl)\n"
+            "  mcp                  Inicia o servidor MCP sobre stdio (requer safepatch[mcp])"
+        ),
+        epilog=(
+            "Exemplos rápidos:\n"
+            "  safepatch comparar app-v1.jar app-v2.jar -d\n"
+            "  safepatch comparar prod.jar src/main/java -f '*UserDTO*' --html relatorio.html\n"
+            "  safepatch remoto listar deploy@servidor:/opt/app\n"
+            "  safepatch publicar dist/app.jar deploy@servidor:/opt/app/app.jar\n"
+            "  safepatch auditoria --limite 20\n"
+            "  safepatch mcp --mcp-raiz ."
+        ),
     )
 
-    # Exploração remota e publicação reversa (Passos 2 e 6)
-    parser.add_argument(
-        "--listar-remoto",
-        "--list-remote",
-        dest="listar_remoto",
-        help="Lista os arquivos e subdiretórios no servidor remoto SSH (suporta saída tabular ou JSON)",
-    )
-    parser.add_argument(
-        "--navegar-remoto",
-        "--browse-remote",
-        dest="navegar_remoto",
-        help="Abre navegação interativa pelo teclado no terminal para selecionar pacote remoto",
-    )
-    parser.add_argument(
+    geral = parser.add_argument_group("Geral")
+    geral.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
+    geral.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}", help="Exibe a versão do SafePatch e encerra")
+
+    _adicionar_opcoes_comparacao(parser.add_argument_group("Comparação e Filtros"), incluir_base_alvo=True)
+    _adicionar_opcoes_exportacao(parser.add_argument_group("Exibição e Exportação"), completo=True)
+    _adicionar_opcoes_ssh(parser.add_argument_group("Conexão Remota SSH"), incluir_exploracao=True)
+
+    grupo_pub = parser.add_argument_group("Publicação Segura (--publicar)")
+    grupo_pub.add_argument(
         "--publicar",
         "--deploy",
         nargs=2,
-        metavar=("ARQUIVO_LOCAL", "DESTINO_REMOTO"),
+        metavar=("<local>", "<remoto>"),
         dest="publicar",
-        help="Publica o pacote aprovado no servidor remoto com backup automático e validação SHA-256",
+        help="Publica pacote local no servidor remoto com backup e rollback SHA-256",
     )
-    parser.add_argument(
-        "--sem-backup",
-        "--no-backup",
-        action="store_true",
-        dest="sem_backup",
-        help="Desativa a criação de arquivo de backup (.bak) antes da substituição remota",
-    )
-    parser.add_argument(
-        "--sem-verificacao",
-        "--no-verify",
-        action="store_true",
-        dest="sem_verificacao",
-        help="Desativa a verificação de integridade pós-deploy por SHA-256",
-    )
+    grupo_pub.add_argument("--sem-backup", "--no-backup", action="store_true", dest="sem_backup", help="Desativa backup remoto .bak antes do deploy")
+    grupo_pub.add_argument("--sem-verificacao", "--no-verify", action="store_true", dest="sem_verificacao", help="Desativa validação SHA-256 pós-deploy")
 
-    # Auditoria de logs e compliance (Passo 7)
-    parser.add_argument(
-        "--sem-auditoria",
-        "--no-audit",
-        action="store_true",
-        dest="sem_auditoria",
-        help="Desativa a gravação automática no log de auditoria",
-    )
-    parser.add_argument(
-        "--arquivo-auditoria",
-        "--audit-file",
-        dest="arquivo_auditoria",
-        help="Caminho personalizado para o arquivo oculto de auditoria",
-    )
-    parser.add_argument(
-        "--listar-auditoria",
-        "--list-audit",
-        action="store_true",
-        dest="listar_auditoria",
-        help="Exibe os registros recentes gravados no arquivo de auditoria",
-    )
+    _adicionar_opcoes_auditoria(parser.add_argument_group("Auditoria"), incluir_listar=True)
 
-    # Servidor MCP (Model Context Protocol - extra opcional safepatch[mcp])
-    parser.add_argument(
-        "--mcp",
-        action="store_true",
-        dest="mcp",
-        help="Inicia o servidor MCP sobre stdio (requer pip install safepatch[mcp])",
-    )
-    parser.add_argument(
-        "--mcp-raiz",
-        "--mcp-root",
-        dest="mcp_raiz",
-        help="Diretório raiz permitido para leitura e relatórios no modo servidor MCP",
-    )
+    grupo_mcp = parser.add_argument_group("Servidor MCP (extra safepatch[mcp])")
+    grupo_mcp.add_argument("--mcp", action="store_true", dest="mcp", help="Inicia servidor MCP sobre stdio")
+    grupo_mcp.add_argument("--mcp-raiz", "--mcp-root", metavar="<pasta>", dest="mcp_raiz", help="Diretório raiz permitido no modo MCP")
 
     return parser
 
 
 def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
     """Executa o ciclo da CLI e retorna o código de saída apropriado (0, 1 ou 2)."""
-    parser = criar_parser()
+    tokens = list(argv) if argv is not None else sys.argv[1:]
+    if not tokens:
+        sys.stderr.write(
+            "Uso: safepatch <comando> [opções] | safepatch --base <base> --alvo <alvo> [opções]\n"
+            "Comandos: comparar, remoto, publicar, auditoria, mcp\n"
+            "Execute 'safepatch --help' para ver todos os comandos e exemplos.\n"
+        )
+        return 2
+
+    usar_cores_help = _deve_usar_cores_help(tokens)
+    parser = criar_parser(usar_cores=usar_cores_help)
     try:
-        args = parser.parse_args(argv)
+        if tokens[0] in _TODOS_SUBCOMANDOS:
+            args = _parsear_subcomando(tokens, usar_cores_help=usar_cores_help)
+        else:
+            args = _normalizar_namespace(parser.parse_args(tokens))
     except SystemExit as err:
         return err.code if isinstance(err.code, int) else 0
 
