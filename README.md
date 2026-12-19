@@ -53,7 +53,7 @@ Zero dependências externas: construída exclusivamente com a **biblioteca padr�
 
 ## 📋 Requisitos
 
-* **Python 3.8+** (compatível com Linux, macOS e Windows).
+* **Python 3.10+** (suportado de 3.10 a 3.15; compatível com Linux, macOS e Windows).
 * Java JRE/JDK 8+ instalado no sistema (para descompilação de arquivos `.class`).
 
 ---
@@ -68,6 +68,9 @@ pip install safepatch
 
 # Opcional: com suporte à biblioteca Paramiko para transporte SFTP programático
 pip install "safepatch[ssh]"
+
+# Opcional: com suporte ao servidor MCP (Model Context Protocol) para integração com IDEs e agentes
+pip install "safepatch[mcp]"
 ```
 
 ### Via Código-Fonte (Desenvolvimento)
@@ -383,6 +386,38 @@ safepatch --listar-auditoria --json -
 
 ---
 
+### 15. Servidor MCP para Integração com IDEs e Agentes (`safepatch[mcp]`)
+
+O SafePatch oferece um servidor **MCP (Model Context Protocol)** opcional sobre `stdio` para que agentes de IA na sua IDE (Antigravity, Cursor, VS Code, Claude Desktop) comparem pacotes `.jar`/`.war` diretamente contra o código-fonte em edição, inspecionem diffs descompilados e cruzem alterações com o histórico de commits Git:
+
+```bash
+pip install "safepatch[mcp]"
+```
+
+**Configuração no cliente MCP (`mcp_config.json` / `.mcp.json`):**
+
+```json
+{
+  "mcpServers": {
+    "safepatch": {
+      "command": "safepatch-mcp",
+      "args": ["--mcp-raiz", "/caminho/do/seu/workspace"]
+    }
+  }
+}
+```
+*(Também pode ser iniciado via `python -m safepatch --mcp --mcp-raiz /caminho/do/seu/workspace`.)*
+
+**Ferramentas (Tools) disponíveis:**
+* `comparar_pacotes`: Compara dois pacotes, diretórios compilados ou código-fonte `.java` retornando totais e listas resumidas (`limite` padrão: `50`).
+* `obter_diff_arquivo`: Gera o diff unificado (inclusive Java descompilado via CFR) de uma classe/arquivo específico — ideal para comparar um `.jar` de produção com o workspace e cruzar com `git log` / `git diff` na IDE.
+* `gerar_relatorio`: Exporta o relatório completo em `html`, `json` ou `markdown` dentro do diretório permitido.
+* `consultar_auditoria`: Lê os registros recentes de `~/.safepatch/.auditoria.jsonl`.
+
+> **Segurança**: Na v1, as ferramentas MCP operam exclusivamente em arquivos locais (destinos SSH são bloqueados) e respeitam o confinamento opcional de `--mcp-raiz` / `SAFEPATCH_MCP_ROOT`.
+
+---
+
 ## 📖 Referência de Parâmetros da CLI
 
 | Parâmetro em Português | Alias em Inglês | Tipo | Descrição |
@@ -415,6 +450,8 @@ safepatch --listar-auditoria --json -
 | `--listar-auditoria` | `--list-audit` | `flag` | Exibe os registros recentes gravados no log de auditoria. |
 | `--arquivo-auditoria`| `--audit-file` | `string` | Caminho personalizado para o arquivo de log de auditoria. |
 | `--sem-auditoria` | `--no-audit` | `flag` | Desativa temporariamente a gravação no log de auditoria. |
+| `--mcp` | - | `flag` | Inicia o servidor MCP sobre `stdio` (requer `pip install safepatch[mcp]`). |
+| `--mcp-raiz` | `--mcp-root` | `string` | Diretório raiz permitido para leitura e geração de relatórios no modo MCP. |
 | `-V`, `--version` | - | `flag` | Exibe a versão instalada do SafePatch e encerra. |
 | `-h`, `--help` | - | `flag` | Exibe a mensagem de ajuda com todos os comandos disponíveis. |
 
@@ -481,7 +518,7 @@ cli/
 │       └── bin/                       # Binários embutidos
 │           └── cfr.jar                # Descompilador CFR
 │
-└── tests/                             # Suíte de testes automatizados (149 testes)
+└── tests/                             # Suíte de testes automatizados (156 testes)
     ├── __init__.py
     ├── helpers.py                     # Fixtures e geradores temporários
     ├── unit/                          # Testes unitários (auditoria, remoto, navegador, etc.)

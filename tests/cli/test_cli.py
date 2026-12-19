@@ -563,6 +563,12 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertIn("safepatch", proc.stdout)
 
+        # 7. Flag --mcp delega para executar_servidor_mcp
+        with patch("safepatch.presentation.mcp_server.executar_servidor_mcp", return_value=0) as mock_mcp:
+            codigo_mcp = executar_cli(["--mcp", "--mcp-raiz", "."])
+            self.assertEqual(codigo_mcp, 0)
+            mock_mcp.assert_called_once_with(raiz=".")
+
 
 if __name__ == "__main__":
     unittest.main()

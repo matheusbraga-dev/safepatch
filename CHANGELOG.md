@@ -7,6 +7,25 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.4.0] - 2026-12-19
+
+### Adicionado
+- **Servidor MCP (Model Context Protocol) Opcional (`safepatch[mcp]`)**:
+  - Novo extra opcional `pip install "safepatch[mcp]"` utilizando o SDK oficial `mcp` (`FastMCP`) sobre `stdio`, mantendo o núcleo do SafePatch livre de dependências obrigatórias.
+  - Novo entrypoint `safepatch-mcp` e flags na CLI principal `--mcp` e `--mcp-raiz` / `--mcp-root` (ou variável `SAFEPATCH_MCP_ROOT`) para confinar leitura de pacotes e gravação de relatórios a um diretório específico.
+  - 4 ferramentas MCP locais integradas à IDE (Antigravity, Cursor, VS Code, Claude Desktop):
+    - `comparar_pacotes`: retorna resumo estruturado e listas truncadas por `limite` (padrão `50`), omitindo `inalterados`.
+    - `obter_diff_arquivo`: gera diff unificado (inclusive Java descompilado via CFR) sob demanda.
+    - `gerar_relatorio`: exporta relatórios completos em `html`, `json` ou `markdown`/`md`.
+    - `consultar_auditoria`: consulta o histórico recente de `~/.safepatch/.auditoria.jsonl`.
+  - Bloqueio explícito de destinos SSH nas tools MCP locais da v1 e aviso amigável caso `--mcp` ou `safepatch-mcp` seja acionado sem `safepatch[mcp]` instalado.
+
+### Alterado
+- **Suporte de Versões Python (`3.10`–`3.15`)**:
+  - Atualizado `requires-python = ">=3.10"` (encerrando suporte a Python 3.8 e 3.9) e classifiers até Python `3.15` no `pyproject.toml`, `README.md` e matriz do `.github/workflows/ci.yml`.
+
+---
+
 ## [1.3.2] - 2026-12-19
 
 ### Melhorado

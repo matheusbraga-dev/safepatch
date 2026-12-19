@@ -1,0 +1,156 @@
+"""Testes unitários para o servidor MCP (Model Context Protocol) do SafePatch."""
+
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from safepatch.infrastructure.auditoria.gravador_auditoria import GravadorAuditoriaJSONL
+from safepatch.presentation import mcp_server
+from tests.helpers import SAMPLE_ALVO, SAMPLE_BASE, criar_jar_temporario
+
+
+class TestValidacaoCaminhoMCP(unittest.TestCase):
+    def test_rejeita_vazio_ssh_e_fora_da_raiz(self):
+        with self.assertRaises(ValueError):
+            mcp_server._validar_caminho_local("   ")
+
+        with self.assertRaises(ValueError):
+            mcp_server._validar_caminho_local("ssh://deploy@servidor/opt/app.jar")
+
+        with self.assertRaises(ValueError):
+            mcp_server._validar_caminho_local("deploy@servidor:/opt/app.jar")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            raiz = Path(tmp_dir) / "workspace"
+            raiz.mkdir()
+            fora = Path(tmp_dir) / "segredo.jar"
+            fora.write_bytes(b"zip")
+
+            with self.assertRaises(ValueError):
+                mcp_server._validar_caminho_local(str(fora), raiz_permitida=raiz)
+
+            dentro = raiz / "app.jar"
+            dentro.write_bytes(b"zip")
+            self.assertEqual(mcp_server._validar_caminho_local(str(dentro), raiz_permitida=raiz), dentro.resolve())
+
+
+class TestFerramentasMCP(unittest.TestCase):
+    def test_comparar_pacotes_resumo_e_truncamento(self):
+        jar_base = criar_jar_temporario({"a.txt": "1", "b.txt": "2", "igual.txt": "ok"})
+        jar_alvo = criar_jar_temporario({"a.txt": "1_mod", "b.txt": "2_mod", "c.txt": "novo", "igual.txt": "ok"})
+
+        res = mcp_server.executar_comparar_pacotes(
+            caminho_base=str(jar_base),
+            caminho_alvo=str(jar_alvo),
+            limite=1,
+            desativar_auditoria=True,
+        )
+        self.assertTrue(res["tem_conflitos"])
+        self.assertEqual(res["totais"]["modificados"], 2)
+        self.assertEqual(res["totais"]["adicionados"], 1)
+        self.assertEqual(res["totais"]["inalterados"], 1)
+        self.assertTrue(res["truncado"])
+        self.assertEqual(len(res["modificados"]), 1)
+        self.assertNotIn("inalterados", res)
+
+    def test_obter_diff_arquivo_mcp(self):
+        res = mcp_server.executar_obter_diff_arquivo(
+            caminho_base=str(SAMPLE_BASE),
+            caminho_alvo=str(SAMPLE_ALVO),
+            caminho_interno="com/example/dto/UserDTO.class",
+            desativar_auditoria=True,
+        )
+        self.assertEqual(res["status"], "modificado")
+        self.assertIn("diff --git", res["diff"])
+
+    def test_gerar_relatorio_html_json_md_e_validacoes(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            raiz = Path(tmp_dir)
+            base = criar_jar_temporario({"a.txt": "v1\n"})
+            alvo = criar_jar_temporario({"a.txt": "v2\n"})
+
+            # Formato inválido
+            with self.assertRaises(ValueError):
+                mcp_server.executar_gerar_relatorio(str(base), str(alvo), formato="pdf", caminho_saida=str(raiz / "r.pdf"))
+
+            # Caminho de saída vazio ou '-'
+            with self.assertRaises(ValueError):
+                mcp_server.executar_gerar_relatorio(str(base), str(alvo), formato="json", caminho_saida="-")
+
+            # Geração HTML, JSON e Markdown
+            for fmt, ext in (("html", "html"), ("json", "json"), ("md", "md")):
+                saida = raiz / f"relatorio.{ext}"
+                res = mcp_server.executar_gerar_relatorio(
+                    caminho_base=str(base),
+                    caminho_alvo=str(alvo),
+                    formato=fmt,
+                    caminho_saida=str(saida),
+                    incluir_diff=True,
+                    desativar_auditoria=True,
+                )
+                self.assertEqual(res["status"], "sucesso")
+                self.assertTrue(saida.exists())
+
+            # JSON válido
+            dados_json = json.loads((raiz / "relatorio.json").read_text(encoding="utf-8"))
+            self.assertEqual(dados_json["totais"]["modificados"], 1)
+
+    def test_consultar_auditoria_mcp(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            log_path = Path(tmp_dir) / ".auditoria.jsonl"
+            gravador = GravadorAuditoriaJSONL(caminho_arquivo=log_path)
+            gravador.registrar("comparacao", {"pacote_base": "a.jar", "pacote_alvo": "b.jar"}, sucesso=True)
+
+            historico = mcp_server.executar_consultar_auditoria(
+                limite=10,
+                caminho_auditoria=str(log_path),
+                raiz_permitida=Path(tmp_dir),
+            )
+            self.assertEqual(len(historico), 1)
+            self.assertEqual(historico[0]["operacao"], "comparacao")
+
+
+class TestInicializacaoServidorMCP(unittest.TestCase):
+    def test_erro_amigavel_quando_mcp_nao_instalado(self):
+        with patch.object(mcp_server, "TEM_MCP", False), \
+             patch("sys.stderr", new_callable=io.StringIO) as mock_err:
+            codigo = mcp_server.executar_servidor_mcp()
+            self.assertEqual(codigo, 1)
+            self.assertIn('pip install "safepatch[mcp]"', mock_err.getvalue())
+
+        with patch.object(mcp_server, "TEM_MCP", False):
+            with self.assertRaises(ImportError):
+                mcp_server.criar_servidor_mcp()
+
+    def test_registro_tools_e_execucao_com_fastmcp_mockado(self):
+        tools_registradas = {}
+
+        class _FakeFastMCP:
+            def __init__(self, nome):
+                self.nome = nome
+                self.run_transport = None
+
+            def tool(self):
+                def _decorator(fn):
+                    tools_registradas[fn.__name__] = fn
+                    return fn
+                return _decorator
+
+            def run(self, transport="stdio"):
+                self.run_transport = transport
+
+        with patch.object(mcp_server, "TEM_MCP", True), \
+             patch.object(mcp_server, "FastMCP", _FakeFastMCP):
+            codigo = mcp_server.executar_servidor_mcp()
+            self.assertEqual(codigo, 0)
+            self.assertEqual(
+                set(tools_registradas.keys()),
+                {"comparar_pacotes", "obter_diff_arquivo", "gerar_relatorio", "consultar_auditoria"},
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

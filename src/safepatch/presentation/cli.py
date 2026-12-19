@@ -224,6 +224,20 @@ def criar_parser() -> argparse.ArgumentParser:
         help="Exibe os registros recentes gravados no arquivo de auditoria",
     )
 
+    # Servidor MCP (Model Context Protocol - extra opcional safepatch[mcp])
+    parser.add_argument(
+        "--mcp",
+        action="store_true",
+        dest="mcp",
+        help="Inicia o servidor MCP sobre stdio (requer pip install safepatch[mcp])",
+    )
+    parser.add_argument(
+        "--mcp-raiz",
+        "--mcp-root",
+        dest="mcp_raiz",
+        help="Diretório raiz permitido para leitura e relatórios no modo servidor MCP",
+    )
+
     return parser
 
 
@@ -237,6 +251,11 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
 
     eh_stdout_json = args.json_stdout or (args.caminho_json and str(args.caminho_json).strip() == "-")
     senha_ssh_efetiva = args.senha_ssh or os.environ.get("SAFEPATCH_SSH_PASSWORD")
+
+    # 0. Modo Servidor MCP (stdio puro)
+    if args.mcp:
+        from safepatch.presentation.mcp_server import executar_servidor_mcp
+        return executar_servidor_mcp(raiz=args.mcp_raiz)
 
     # Configuração do canal de notificação textual
     if args.silencioso:
