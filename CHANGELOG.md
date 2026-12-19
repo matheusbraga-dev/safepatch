@@ -7,6 +7,27 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.3.2] - 2026-12-19
+
+### Melhorado
+- **Arquitetura e Desacoplamento (Clean Architecture)**:
+  - Adicionados casos de uso dedicados em `application/casos_de_uso.py`: `ConsultarAuditoriaCasoDeUso`, `ListarRemotoCasoDeUso` e `PublicarPacoteCasoDeUso`, removendo a orquestração direta de infraestrutura em `cli.py`.
+  - Adicionados `ProtocoloResolvedorRemoto`, `obter_linhas()` em `ProtocoloDiferenciador` e `ler_historico()` em `ProtocoloAuditoria` (`domain/protocolos.py`).
+  - Expostos `ProtocoloDescompilador`, `ProtocoloResolvedorRemoto`, `LimiteTamanhoExcedidoError` e `DescompilacaoTimeoutError` em `safepatch.__init__.__all__`.
+  - Consolidado o comando SHA-256 remoto em `montar_comando_sha256_remoto` (`infrastructure/remoto/transporte.py`).
+- **Leitura em Streaming e Qualidade**:
+  - `ResolvedorCaminhoRemoto.publicar_remoto` atualizado para calcular SHA-256 local em streaming de 64 KB.
+  - `LeitorFonteJava._mapear_arquivo_unico` passa a validar `tamanho_maximo_descompactado` lançando `LimiteTamanhoExcedidoError`.
+  - Suíte de testes ampliada para **149 testes** (cobertura global de **91%**), incluindo testes dedicados para `DescompiladorCFR` e `escrever_arquivo_atomico`.
+
+### Corrigido
+- **Saída ANSI em `--diff-arquivo`**: Corrigida a chamada a `formatar_diff_colorido()` em `cli.py` para receber a lista completa de linhas em vez de iterar caractere por caractere.
+- **`--diff` no console para origens SSH**: `CompararPacotesCasoDeUso.executar` pré-computa os diffs (`RelatorioComparacao.diffs_precomputados`) antes da limpeza dos arquivos temporários remotos para exibição correta no `RenderizadorConsole`.
+- **Modo Headless em `--navegar-remoto`**: Tratamento de exceções em `cli.py` passa a emitir JSON estruturado no `stdout` quando `--json -` / `--json-stdout` está ativo.
+- **CI/CD**: Matriz do GitHub Actions ajustada para `ubuntu-24.04` garantindo suporte contínuo a Python 3.8 e 3.9.
+
+---
+
 ## [1.3.1] - 2026-12-19
 
 ### Segurança
