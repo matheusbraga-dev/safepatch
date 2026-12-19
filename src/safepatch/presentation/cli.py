@@ -1,4 +1,5 @@
 import argparse
+import inspect
 import io
 import json
 import os
@@ -91,6 +92,16 @@ class _FormatadorHelpColorido(argparse.RawDescriptionHelpFormatter):
 
 def _criar_formatador_help(usar_cores: bool = False):
     return lambda prog: _FormatadorHelpColorido(prog, usar_cores=usar_cores)
+
+
+_ARGPARSE_SUPORTA_COLOR = "color" in inspect.signature(argparse.ArgumentParser.__init__).parameters
+
+
+def _novo_arg_parser(**kwargs: Any) -> argparse.ArgumentParser:
+    """Instancia ArgumentParser mantendo o controle de cores unificado em _FormatadorHelpColorido."""
+    if _ARGPARSE_SUPORTA_COLOR:
+        kwargs.setdefault("color", False)
+    return argparse.ArgumentParser(**kwargs)
 
 
 def _adicionar_opcoes_comparacao(alvo: argparse._ActionsContainer, incluir_base_alvo: bool = True) -> None:
@@ -283,7 +294,7 @@ def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) ->
     fmt_help = _criar_formatador_help(usar_cores=usar_cores_help)
 
     if cmd in _SUBCOMANDOS_COMPARAR:
-        p = argparse.ArgumentParser(
+        p = _novo_arg_parser(
             prog=f"safepatch {cmd}",
             add_help=False,
             formatter_class=fmt_help,
@@ -308,7 +319,7 @@ def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) ->
         return _normalizar_namespace(ns)
 
     if cmd in _SUBCOMANDOS_REMOTO:
-        p = argparse.ArgumentParser(
+        p = _novo_arg_parser(
             prog=f"safepatch {cmd}",
             add_help=False,
             formatter_class=fmt_help,
@@ -316,14 +327,15 @@ def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) ->
         )
         p.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
         sub = p.add_subparsers(dest="acao_remota", metavar="<ação>")
+        extra_cor = {"color": False} if _ARGPARSE_SUPORTA_COLOR else {}
         for acao, ajuda in (("listar", "Lista arquivos e pastas remotas"), ("list", "Alias para listar")):
-            sp = sub.add_parser(acao, add_help=False, formatter_class=fmt_help, help=ajuda)
+            sp = sub.add_parser(acao, add_help=False, formatter_class=fmt_help, help=ajuda, **extra_cor)
             sp.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
             sp.add_argument("uri", metavar="<uri>", help="Destino SSH (ex: usuario@servidor:/opt/app)")
             _adicionar_opcoes_ssh(sp, incluir_exploracao=False)
             _adicionar_opcoes_exportacao(sp, completo=False)
         for acao, ajuda in (("navegar", "Navegador interativo pelo teclado"), ("browse", "Alias para navegar")):
-            sp = sub.add_parser(acao, add_help=False, formatter_class=fmt_help, help=ajuda)
+            sp = sub.add_parser(acao, add_help=False, formatter_class=fmt_help, help=ajuda, **extra_cor)
             sp.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
             sp.add_argument("uri", metavar="<uri>", help="Destino SSH (ex: usuario@servidor:/opt/app)")
             _adicionar_opcoes_ssh(sp, incluir_exploracao=False)
@@ -339,7 +351,7 @@ def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) ->
         return _normalizar_namespace(ns)
 
     if cmd in _SUBCOMANDOS_PUBLICAR:
-        p = argparse.ArgumentParser(
+        p = _novo_arg_parser(
             prog=f"safepatch {cmd}",
             add_help=False,
             formatter_class=fmt_help,
@@ -359,7 +371,7 @@ def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) ->
         return _normalizar_namespace(ns)
 
     if cmd in _SUBCOMANDOS_AUDITORIA:
-        p = argparse.ArgumentParser(
+        p = _novo_arg_parser(
             prog=f"safepatch {cmd}",
             add_help=False,
             formatter_class=fmt_help,
@@ -375,7 +387,7 @@ def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) ->
         return _normalizar_namespace(ns)
 
     if cmd in _SUBCOMANDOS_MCP:
-        p = argparse.ArgumentParser(
+        p = _novo_arg_parser(
             prog="safepatch mcp",
             add_help=False,
             formatter_class=fmt_help,
@@ -393,7 +405,7 @@ def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) ->
 def criar_parser(usar_cores: Optional[bool] = None) -> argparse.ArgumentParser:
     """Cria e configura o analisador de argumentos principal (organizado e retrocompatível)."""
     cores_efetivas = _deve_usar_cores_help() if usar_cores is None else usar_cores
-    parser = argparse.ArgumentParser(
+    parser = _novo_arg_parser(
         prog="safepatch",
         usage="safepatch <comando> [opções]\n       safepatch --base <base> --alvo <alvo> [opções]",
         add_help=False,

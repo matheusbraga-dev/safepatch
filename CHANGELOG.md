@@ -7,6 +7,15 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.4.2] - 2026-12-19
+
+### Corrigido
+- **Controle Unificado de Cores no `--help` (Python 3.14–3.15)**:
+  - Substituída a checagem direta de versão por *feature detection* (`inspect.signature` em `argparse.ArgumentParser.__init__`), desativando a coloração nativa do `argparse` no Python 3.14+ tanto no parser principal quanto nos subparsers (`remoto listar` / `remoto navegar`).
+  - Garante que `--no-color` e `NO_COLOR` suprimam 100% os códigos ANSI em toda a matriz Python `3.10`–`3.15`, mantendo `_FormatadorHelpColorido` como fonte única de estilo.
+
+---
+
 ## [1.4.1] - 2026-12-19
 
 ### Melhorado

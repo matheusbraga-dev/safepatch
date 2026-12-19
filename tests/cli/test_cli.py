@@ -635,6 +635,16 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(executar_cli(["--no-color", "--help"]), 0)
             self.assertNotIn("\033[", out_nocolor.getvalue())
 
+        for cmd_sem_cor in (["comparar", "--no-color", "--help"], ["remoto", "listar", "--no-color", "--help"]):
+            with patch("sys.stdout", new_callable=_TTYIOHelp) as out_sub_nc:
+                self.assertEqual(executar_cli(cmd_sem_cor), 0)
+                self.assertNotIn("\033[", out_sub_nc.getvalue())
+
+        with patch.dict("os.environ", {"NO_COLOR": "1"}), \
+             patch("sys.stdout", new_callable=_TTYIOHelp) as out_env_nc:
+            self.assertEqual(executar_cli(["--help"]), 0)
+            self.assertNotIn("\033[", out_env_nc.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
