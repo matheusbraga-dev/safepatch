@@ -1,6 +1,7 @@
 """Resolvedor de caminhos remotos que orquestra download transparente, exploração de diretórios e publicação segura."""
 
 import hashlib
+import shlex
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -78,7 +79,10 @@ class ResolvedorCaminhoRemoto:
         # Cria pasta temporária isolada para o arquivo baixado
         temp_dir = tempfile.mkdtemp(prefix="safepatch_ssh_")
         self._diretorios_temporarios.append(temp_dir)
-        destino_local = Path(temp_dir) / destino.nome_arquivo
+        temp_dir_resolvido = Path(temp_dir).resolve()
+        destino_local = (temp_dir_resolvido / destino.nome_arquivo).resolve()
+        if temp_dir_resolvido not in destino_local.parents:
+            raise TransferenciaRemotaError("Nome de arquivo remoto inválido (tentativa de path traversal).")
 
         def callback_progresso(bytes_transferidos: int, total_bytes: int) -> None:
             if total_bytes > 0:
@@ -113,9 +117,11 @@ class ResolvedorCaminhoRemoto:
 
         # Se solicitado diretório de cópia local (para manter cópia inalterada de backup)
         if dir_copia_local:
-            dir_destino = Path(dir_copia_local)
+            dir_destino = Path(dir_copia_local).resolve()
             dir_destino.mkdir(parents=True, exist_ok=True)
-            copia_persistente = dir_destino / destino.nome_arquivo
+            copia_persistente = (dir_destino / destino.nome_arquivo).resolve()
+            if dir_destino not in copia_persistente.parents:
+                raise TransferenciaRemotaError("Nome de arquivo remoto inválido para backup local.")
             shutil.copy2(caminho_baixado, copia_persistente)
             self.notificador(f"[BACKUP] Cópia local do pacote original salva em: {copia_persistente}")
 
@@ -198,9 +204,8 @@ class ResolvedorCaminhoRemoto:
                 "mensagem": f"Criando backup em {caminho_backup}...",
             })
             try:
-                codigo, _, _ = self.transporte.executar_comando(
-                    destino, f"cp -p '{destino.caminho_remoto}' '{caminho_backup}'"
-                )
+                cmd_backup = f"cp -p {shlex.quote(destino.caminho_remoto)} {shlex.quote(caminho_backup)}"
+                codigo, _, _ = self.transporte.executar_comando(destino, cmd_backup)
                 if codigo == 0:
                     backup_criado = True
                     self.notificador(f"[BACKUP] Backup remoto concluído com sucesso: {caminho_backup}")
@@ -208,6 +213,22 @@ class ResolvedorCaminhoRemoto:
                     self.notificador("[BACKUP] Aviso: O arquivo remoto ainda não existe ou não pôde ser copiado; prosseguindo com upload direto.")
             except Exception as err:
                 self.notificador(f"[BACKUP] Aviso: Não foi possível criar backup remoto prévio ({err}); continuando com a publicação.")
+
+        def _executar_rollback() -> bool:
+            if not (backup_criado and caminho_backup):
+                return False
+            self.notificador("[ROLLBACK] ALERTA: Restaurando backup remoto original...")
+            try:
+                cmd_rollback = f"cp -p {shlex.quote(caminho_backup)} {shlex.quote(destino.caminho_remoto)}"
+                codigo_rb, _, stderr_rb = self.transporte.executar_comando(destino, cmd_rollback)
+                if codigo_rb == 0:
+                    self.notificador("[ROLLBACK] Backup original restaurado com sucesso.")
+                    return True
+                self.notificador(f"[ROLLBACK] Falha ao restaurar backup (código {codigo_rb}): {stderr_rb.strip()}")
+                return False
+            except Exception as err_rollback:
+                self.notificador(f"[ROLLBACK] Falha ao restaurar backup: {err_rollback}")
+                return False
 
         # 2. Upload do novo arquivo aprovado
         self.notificador(f"Enviando pacote aprovado para o servidor: {destino.caminho_remoto}...")
@@ -226,6 +247,7 @@ class ResolvedorCaminhoRemoto:
         try:
             self.transporte.enviar_arquivo(origem, destino, notificador_progresso=callback_progresso)
         except Exception as err:
+            rollback_ok = _executar_rollback()
             if auditor:
                 auditor.registrar(
                     operacao="deploy",
@@ -234,6 +256,7 @@ class ResolvedorCaminhoRemoto:
                         "origem_local": str(origem),
                         "destino_remoto": destino.uri_segura,
                         "erro": str(err),
+                        "rollback_executado": rollback_ok,
                     },
                 )
             raise
@@ -250,18 +273,26 @@ class ResolvedorCaminhoRemoto:
             try:
                 sha_remoto = self.transporte.calcular_sha256(destino)
             except Exception as err:
-                self.notificador(f"Aviso: Não foi possível validar SHA-256 remotamente ({err}).")
-                sha_remoto = sha_local  # Prossegue se o ambiente for restrito a comandos
+                rollback_ok = _executar_rollback()
+                if auditor:
+                    auditor.registrar(
+                        operacao="deploy",
+                        sucesso=False,
+                        detalhes={
+                            "origem_local": str(origem),
+                            "destino_remoto": destino.uri_segura,
+                            "erro": f"Falha na validação SHA-256 remota: {err}",
+                            "rollback_executado": rollback_ok,
+                        },
+                    )
+                raise TransferenciaRemotaError(
+                    f"Não foi possível validar a integridade SHA-256 pós-deploy ({err}). "
+                    f"{'Rollback executado com sucesso a partir do backup.' if rollback_ok else 'Rollback não pôde ser confirmado.'}"
+                ) from err
 
             if sha_remoto != sha_local:
                 # Rollback em caso de corrupção ou falha de integridade
-                if backup_criado and caminho_backup:
-                    self.notificador("[ROLLBACK] ALERTA: Integridade violada! Restaurando backup remoto original...")
-                    try:
-                        self.transporte.executar_comando(destino, f"cp -p '{caminho_backup}' '{destino.caminho_remoto}'")
-                        self.notificador("[ROLLBACK] Backup original restaurado com sucesso.")
-                    except Exception as err_rollback:
-                        self.notificador(f"[ROLLBACK] Falha ao restaurar backup: {err_rollback}")
+                rollback_ok = _executar_rollback()
 
                 if auditor:
                     auditor.registrar(
@@ -271,13 +302,13 @@ class ResolvedorCaminhoRemoto:
                             "origem_local": str(origem),
                             "destino_remoto": destino.uri_segura,
                             "erro": f"Checksum mismatch: local={sha_local}, remoto={sha_remoto}",
-                            "rollback_executado": backup_criado,
+                            "rollback_executado": rollback_ok,
                         },
                     )
 
                 raise TransferenciaRemotaError(
                     f"Integridade violada pós-deploy! Hash local ({sha_local}) diverge do hash remoto ({sha_remoto}). "
-                    f"{'Rollback executado com sucesso a partir do backup.' if backup_criado else 'Nenhum backup disponível.'}"
+                    f"{'Rollback executado com sucesso a partir do backup.' if rollback_ok else 'Nenhum backup disponível ou falha no rollback.'}"
                 )
 
         self.notificador(f"[OK] Publicação concluída com sucesso! Pacote ativo: {destino.caminho_remoto}")

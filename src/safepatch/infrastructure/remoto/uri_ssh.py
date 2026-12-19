@@ -22,9 +22,12 @@ class InfoDestinoSSH:
 
     @property
     def nome_arquivo(self) -> str:
-        """Extrai o nome do arquivo a partir do caminho remoto."""
-        partes = self.caminho_remoto.replace("\\", "/").rstrip("/").split("/")
-        return partes[-1] if partes else "pacote_remoto.jar"
+        """Extrai o nome do arquivo a partir do caminho remoto com proteção contra path traversal."""
+        partes = [p for p in self.caminho_remoto.replace("\\", "/").rstrip("/").split("/") if p]
+        nome = partes[-1] if partes else ""
+        if not nome or nome in (".", "..") or "/" in nome or "\\" in nome:
+            return "pacote_remoto.jar"
+        return nome
 
     @property
     def uri_segura(self) -> str:
@@ -39,6 +42,15 @@ class InfoDestinoSSH:
         """Retorna no formato SCP (usuario@host:caminho)."""
         prefixo = f"{self.usuario}@" if self.usuario else ""
         return f"{prefixo}{self.host}:{self.caminho_remoto}"
+
+
+def _identificador_ssh_seguro(valor: Optional[str]) -> bool:
+    """Valida host/usuário SSH contra argument injection (prefixo '-') e caracteres de controle."""
+    if valor is None:
+        return True
+    if not valor or valor.startswith("-"):
+        return False
+    return not any(ord(ch) < 32 or ch.isspace() for ch in valor)
 
 
 def eh_destino_ssh(caminho: CaminhoPath) -> bool:
@@ -82,6 +94,9 @@ def parsear_destino_ssh(
         senha = unquote(parsed.password) if parsed.password else senha_padrao
         caminho_remoto = unquote(parsed.path)
 
+        if not _identificador_ssh_seguro(parsed.hostname) or not _identificador_ssh_seguro(usuario):
+            return None
+
         if not caminho_remoto:
             caminho_remoto = "/"
 
@@ -101,8 +116,11 @@ def parsear_destino_ssh(
     if match:
         grupos = match.groupdict()
         host = grupos["host"]
+        usuario_scp = grupos.get("usuario")
         # Se host tem apenas 1 letra (ex: C), é unidade Windows sem barra, descarta
         if len(host) == 1 and host.isalpha():
+            return None
+        if not _identificador_ssh_seguro(host) or not _identificador_ssh_seguro(usuario_scp):
             return None
 
         caminho_remoto = grupos["caminho"]
@@ -112,7 +130,7 @@ def parsear_destino_ssh(
         return InfoDestinoSSH(
             host=host,
             caminho_remoto=caminho_remoto,
-            usuario=grupos.get("usuario"),
+            usuario=usuario_scp,
             senha=senha_padrao,
             porta=porta_padrao or 22,
             chave_privada=chave_privada,

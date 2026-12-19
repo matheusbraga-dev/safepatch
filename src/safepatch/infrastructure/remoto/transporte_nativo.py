@@ -2,6 +2,7 @@
 
 import json
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -72,6 +73,7 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
 
         comando = [self.binario_scp]
         comando.extend(self._montar_opcoes_comuns(destino, flag_porta="-P"))
+        comando.append("--")
         comando.append(destino.especificador_scp)
         comando.append(str(caminho_destino_local))
 
@@ -115,6 +117,7 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
 
         comando = [self.binario_scp]
         comando.extend(self._montar_opcoes_comuns(destino, flag_porta="-P"))
+        comando.append("--")
         comando.append(str(origem))
         comando.append(destino.especificador_scp)
 
@@ -144,6 +147,7 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
         cmd.extend(self._montar_opcoes_comuns(destino, flag_porta="-p"))
 
         alvo_ssh = f"{destino.usuario}@{destino.host}" if destino.usuario else destino.host
+        cmd.append("--")
         cmd.append(alvo_ssh)
         cmd.append(comando)
 
@@ -160,10 +164,14 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
     ) -> str:
         """Calcula o hash SHA-256 do arquivo remoto executando ferramentas nativas (sha256sum/shasum/python3)."""
         alvo = caminho_remoto or destino.caminho_remoto
+        alvo_seguro = shlex.quote(alvo)
         cmd_remoto = (
-            f"sha256sum '{alvo}' 2>/dev/null || "
-            f"shasum -a 256 '{alvo}' 2>/dev/null || "
-            f"python3 -c \"import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())\" '{alvo}'"
+            f"sha256sum {alvo_seguro} 2>/dev/null || "
+            f"shasum -a 256 {alvo_seguro} 2>/dev/null || "
+            "python3 -c \"import hashlib, sys; h = hashlib.sha256(); "
+            "f = open(sys.argv[1], 'rb'); "
+            "[h.update(b) for b in iter(lambda: f.read(65536), b'')]; "
+            f"f.close(); print(h.hexdigest())\" {alvo_seguro}"
         )
         codigo, stdout, stderr = self.executar_comando(destino, cmd_remoto)
         if codigo != 0:
@@ -185,6 +193,7 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
     ) -> List[ItemRemotoInfo]:
         """Lista os arquivos e subdiretórios remotos."""
         alvo = caminho_dir or destino.caminho_remoto or "."
+        alvo_seguro = shlex.quote(alvo)
 
         # Tenta listar estruturadamente via script python one-liner remoto
         script_python = (
@@ -205,7 +214,7 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
             "    print('__SAFEPATCH_JSON__' + json.dumps(res))\n"
             "except Exception as err:\n"
             "    print('__ERR__' + str(err), file=sys.stderr)\n"
-            f"\" '{alvo}'"
+            f"\" {alvo_seguro}"
         )
 
         codigo, stdout, stderr = self.executar_comando(destino, script_python)
@@ -230,7 +239,7 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
                 pass
 
         # Fallback: comando ls -la
-        codigo_ls, stdout_ls, stderr_ls = self.executar_comando(destino, f"ls -la '{alvo}'")
+        codigo_ls, stdout_ls, stderr_ls = self.executar_comando(destino, f"ls -la {alvo_seguro}")
         if codigo_ls != 0:
             raise TransferenciaRemotaError(
                 f"Erro ao listar diretório remoto '{alvo}' no servidor '{destino.host}': {stderr_ls.strip()}"

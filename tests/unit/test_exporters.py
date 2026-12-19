@@ -82,7 +82,8 @@ class TestExporters(unittest.TestCase):
         self.assertIn("base&lt;script&gt;.jar", html)
         self.assertIn("&lt;img src=x", html)
 
-        # Deve conter componentes interativos
+        # Deve conter componentes interativos e meta CSP
+        self.assertIn('http-equiv="Content-Security-Policy"', html)
         self.assertIn('id="filtro-busca"', html)
         self.assertIn('class="btn-filtro', html)
         self.assertIn('data-tipo="adicionados"', html)

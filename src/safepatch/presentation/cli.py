@@ -1,6 +1,7 @@
 import argparse
 import io
 import json
+import os
 import sys
 from typing import Optional, Sequence
 
@@ -10,6 +11,7 @@ from safepatch.application.dtos import ParametrosComparacao
 from safepatch.domain.excecoes import PacoteInvalidoError, SafePatchError
 from safepatch.infrastructure.sistema_arquivos.escritor_atomico import escrever_arquivo_atomico
 from safepatch.presentation.console import RenderizadorConsole
+from safepatch.shared.sanitizacao import mascarar_uri_ssh
 
 
 def criar_parser() -> argparse.ArgumentParser:
@@ -150,7 +152,7 @@ def criar_parser() -> argparse.ArgumentParser:
         "--senha-ssh",
         "--ssh-password",
         dest="senha_ssh",
-        help="Senha para autenticação no servidor SSH (se aplicável)",
+        help="Senha para autenticação no servidor SSH (prefira a variável de ambiente SAFEPATCH_SSH_PASSWORD)",
     )
     parser.add_argument(
         "--salvar-copia-local",
@@ -229,6 +231,7 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
         return err.code if isinstance(err.code, int) else 0
 
     eh_stdout_json = args.json_stdout or (args.caminho_json and str(args.caminho_json).strip() == "-")
+    senha_ssh_efetiva = args.senha_ssh or os.environ.get("SAFEPATCH_SSH_PASSWORD")
 
     # Configuração do canal de notificação textual
     if args.silencioso:
@@ -260,14 +263,15 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"=== HISTÓRICO DE AUDITORIA ({len(historico)} registros) ===")
                 for reg in historico:
                     status = "OK" if reg.get("sucesso") else "FALHA"
-                    print(f"[{reg.get('timestamp')}] {reg.get('usuario')}@{reg.get('maquina')} - {reg.get('operacao').upper()} ({status})")
+                    operacao_nome = (reg.get("operacao") or "desconhecida").upper()
+                    print(f"[{reg.get('timestamp')}] {reg.get('usuario')}@{reg.get('maquina')} - {operacao_nome} ({status})")
                     detalhes = reg.get("detalhes", {})
                     if "pacote_base" in detalhes:
-                        print(f"    Base: {detalhes['pacote_base']} | Alvo: {detalhes.get('pacote_alvo')}")
+                        print(f"    Base: {mascarar_uri_ssh(str(detalhes['pacote_base']))} | Alvo: {mascarar_uri_ssh(str(detalhes.get('pacote_alvo', '')))}")
                     if "total_modificados" in detalhes:
                         print(f"    Modificados: {detalhes['total_modificados']} | Conflitos: {detalhes.get('tem_conflitos')}")
                     if "origem_local" in detalhes:
-                        print(f"    Origem: {detalhes['origem_local']} -> Remoto: {detalhes.get('destino_remoto')}")
+                        print(f"    Origem: {detalhes['origem_local']} -> Remoto: {mascarar_uri_ssh(str(detalhes.get('destino_remoto', '')))}")
         return 0
 
     # 2. Modo de Exploração de Diretório Remoto SSH
@@ -284,12 +288,12 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                 destino_uri=args.listar_remoto,
                 chave_ssh=args.chave_ssh,
                 porta_ssh=args.porta_ssh,
-                senha_ssh=args.senha_ssh,
+                senha_ssh=senha_ssh_efetiva,
             )
             if eh_stdout_json:
                 resultado = {
                     "status": "sucesso",
-                    "destino": args.listar_remoto,
+                    "destino": mascarar_uri_ssh(args.listar_remoto),
                     "total": len(itens),
                     "itens": [item.to_dict() for item in itens],
                 }
@@ -300,7 +304,7 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                     destino_uri=args.listar_remoto,
                     chave_ssh=args.chave_ssh,
                     porta_ssh=args.porta_ssh,
-                    senha_ssh=args.senha_ssh,
+                    senha_ssh=senha_ssh_efetiva,
                 )
             return 0
         except Exception as err:
@@ -331,7 +335,7 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                 destino_uri=args.navegar_remoto,
                 chave_ssh=args.chave_ssh,
                 porta_ssh=args.porta_ssh,
-                senha_ssh=args.senha_ssh,
+                senha_ssh=senha_ssh_efetiva,
             )
             if selecionado:
                 if eh_stdout_json:
@@ -364,7 +368,7 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                 destino_uri=destino_remoto,
                 chave_ssh=args.chave_ssh,
                 porta_ssh=args.porta_ssh,
-                senha_ssh=args.senha_ssh,
+                senha_ssh=senha_ssh_efetiva,
                 criar_backup=not args.sem_backup,
                 verificar_integridade=not args.sem_verificacao,
                 auditor=auditor,
@@ -413,7 +417,7 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                 caminho_interno=args.diff_arquivo,
                 chave_ssh=args.chave_ssh,
                 porta_ssh=args.porta_ssh,
-                senha_ssh=args.senha_ssh,
+                senha_ssh=senha_ssh_efetiva,
                 desativar_auditoria=args.sem_auditoria,
             )
         except SafePatchError as err:
@@ -472,7 +476,7 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
         diff_arquivo=None,
         chave_ssh=args.chave_ssh,
         porta_ssh=args.porta_ssh,
-        senha_ssh=args.senha_ssh,
+        senha_ssh=senha_ssh_efetiva,
         dir_copia_local=args.dir_copia_local,
         desativar_auditoria=args.sem_auditoria,
         caminho_auditoria=args.arquivo_auditoria,
@@ -524,8 +528,8 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
             limite=args.limite,
             verbose=args.verbose,
             mostrar_diff=args.diff,
-            caminho_base=args.base,
-            caminho_alvo=args.alvo,
+            caminho_base=mascarar_uri_ssh(args.base),
+            caminho_alvo=mascarar_uri_ssh(args.alvo),
         )
         renderizador.renderizar(relatorio)
 

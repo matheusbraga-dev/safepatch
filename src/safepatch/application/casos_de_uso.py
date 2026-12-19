@@ -21,6 +21,7 @@ from safepatch.infrastructure.exportadores.exportador_json import ExportadorJSON
 from safepatch.infrastructure.exportadores.exportador_markdown import ExportadorMarkdown
 from safepatch.infrastructure.leitores.leitor_universal import LeitorPacoteUniversal
 from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
+from safepatch.shared.sanitizacao import mascarar_uri_ssh
 
 CaminhoPath = Union[str, Path]
 
@@ -174,8 +175,8 @@ class CompararPacotesCasoDeUso:
                     auditor.registrar(
                         operacao="comparacao",
                         detalhes={
-                            "pacote_base": str(parametros.caminho_base),
-                            "pacote_alvo": str(parametros.caminho_alvo),
+                            "pacote_base": mascarar_uri_ssh(str(parametros.caminho_base)),
+                            "pacote_alvo": mascarar_uri_ssh(str(parametros.caminho_alvo)),
                             "total_modificados": relatorio.total_modificados,
                             "total_adicionados": relatorio.total_adicionados,
                             "total_removidos": relatorio.total_removidos,
@@ -192,11 +193,11 @@ class CompararPacotesCasoDeUso:
                 auditor.registrar(
                     operacao="comparacao",
                     detalhes={
-                        "pacote_base": str(parametros.caminho_base),
-                        "pacote_alvo": str(parametros.caminho_alvo),
+                        "pacote_base": mascarar_uri_ssh(str(parametros.caminho_base)),
+                        "pacote_alvo": mascarar_uri_ssh(str(parametros.caminho_alvo)),
                     },
                     sucesso=False,
-                    erro=str(err),
+                    erro=mascarar_uri_ssh(str(err)),
                 )
             raise
 
@@ -298,8 +299,8 @@ class CompararPacotesCasoDeUso:
                     auditor.registrar(
                         operacao="diff_arquivo",
                         detalhes={
-                            "pacote_base": str(caminho_base),
-                            "pacote_alvo": str(caminho_alvo),
+                            "pacote_base": mascarar_uri_ssh(str(caminho_base)),
+                            "pacote_alvo": mascarar_uri_ssh(str(caminho_alvo)),
                             "caminho_interno": caminho_resolvido,
                             "status": resultado["status"],
                         },
@@ -312,11 +313,11 @@ class CompararPacotesCasoDeUso:
                 auditor.registrar(
                     operacao="diff_arquivo",
                     detalhes={
-                        "pacote_base": str(caminho_base),
-                        "pacote_alvo": str(caminho_alvo),
+                        "pacote_base": mascarar_uri_ssh(str(caminho_base)),
+                        "pacote_alvo": mascarar_uri_ssh(str(caminho_alvo)),
                         "caminho_interno": caminho_interno,
                     },
                     sucesso=False,
-                    erro=str(err),
+                    erro=mascarar_uri_ssh(str(err)),
                 )
             raise

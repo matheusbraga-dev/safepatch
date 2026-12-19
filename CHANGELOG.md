@@ -7,6 +7,31 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.3.1] - 2026-12-19
+
+### Segurança
+- **Prevenção de Command Injection e Argument Injection em SSH/SFTP**:
+  - Aplicado `shlex.quote()` em todos os caminhos e argumentos remotos executados via `ssh` e `scp` (`TransporteNativoOpenSSH`, `TransporteParamiko` e `ResolvedorCaminhoRemoto`).
+  - Inserido separador de opções `--` antes de argumentos posicionais em comandos `ssh` e `scp` e bloqueio de hosts/usuários iniciando com `-` ou contendo espaços/caracteres de controle em `parsear_destino_ssh()`.
+  - Leitura remota de SHA-256 via fallback `python3` atualizada para streaming em blocos de 64 KB.
+- **Proteção de Credenciais e Auditoria**:
+  - Mascaramento automático de senhas em URIs SSH/SFTP (`ssh://usuario:***@host`) no log `.auditoria.jsonl`, eventos NDJSON, mensagens de erro e saídas da CLI (`mascarar_uri_ssh`).
+  - Suporte à variável de ambiente `SAFEPATCH_SSH_PASSWORD` como alternativa segura ao parâmetro `--senha-ssh`.
+  - Restrição de permissões POSIX (`0o700` no diretório `~/.safepatch` e `0o600` no arquivo `.auditoria.jsonl`).
+- **Validação de Host Key no Paramiko**:
+  - Carregamento de `known_hosts` do sistema (`load_system_host_keys()`) com `paramiko.RejectPolicy()` como política padrão contra ataques MITM.
+- **Proteção contra Path Traversal e CSP no HTML**:
+  - Sanitização de `InfoDestinoSSH.nome_arquivo` e validação de caminhos resolvidos em `ResolvedorCaminhoRemoto` e listagem SFTP.
+  - Adicionada diretiva `Content-Security-Policy` no cabeçalho dos relatórios gerados pelo `ExportadorHTML`.
+
+### Corrigido
+- **Integridade Pós-Deploy e Rollback em `--publicar`**:
+  - Removido o bypass silencioso quando o cálculo remoto de SHA-256 falha: agora dispara rollback automático e lança `TransferenciaRemotaError`.
+  - Validação do código de retorno do comando de rollback (`cp -p`) antes de reportar restauração bem-sucedida na CLI e na auditoria.
+  - Tratamento defensivo para registros de auditoria com campo `operacao` ausente/nulo em `--listar-auditoria`.
+
+---
+
 ## [1.3.0] - 2026-10-28
 
 ### Adicionado

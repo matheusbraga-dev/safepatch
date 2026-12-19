@@ -187,6 +187,30 @@ class TestCLIAuditoria(unittest.TestCase):
             # Não deve lançar exceção devido ao failsafe
             gravador.registrar("operacao", {"teste": 1})
 
+    def test_mascara_senha_uri_ssh_em_detalhes_e_erro(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            caminho_log = Path(tmp_dir) / ".auditoria.jsonl"
+            gravador = GravadorAuditoriaJSONL(caminho_arquivo=caminho_log)
+            gravador.registrar(
+                "comparacao",
+                {"pacote_base": "ssh://admin:MinhaSenha123@prod.local:2222/opt/app.jar"},
+                sucesso=False,
+                erro="Falha ao conectar em ssh://admin:MinhaSenha123@prod.local:2222/opt/app.jar",
+            )
+
+            conteudo = caminho_log.read_text(encoding="utf-8")
+            self.assertNotIn("MinhaSenha123", conteudo)
+            self.assertIn("ssh://admin:***@prod.local:2222/opt/app.jar", conteudo)
+
+    def test_cli_listar_auditoria_operacao_none_nao_quebra(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            caminho_log = Path(tmp_dir) / ".auditoria.jsonl"
+            caminho_log.write_text('{"timestamp": "2026-01-01", "operacao": null, "sucesso": true}\n', encoding="utf-8")
+            with patch("sys.stdout", new_callable=io.StringIO) as mock_stdout:
+                codigo = executar_cli(["--listar-auditoria", "--arquivo-auditoria", str(caminho_log)])
+                self.assertEqual(codigo, 0)
+                self.assertIn("DESCONHECIDA", mock_stdout.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

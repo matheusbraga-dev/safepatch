@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+import shlex
 import stat
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,18 +27,24 @@ except ImportError:
 class TransporteParamiko(ProtocoloTransporteSSH):
     """Implementação do transporte SSH utilizando Paramiko e SFTP."""
 
-    def __init__(self, timeout: int = 30):
+    def __init__(self, timeout: int = 30, politica_host_key: Optional[object] = None):
         if not TEM_PARAMIKO:
             raise ImportError(
                 "A biblioteca 'paramiko' não está instalada. "
                 "Instale via 'pip install safepatch[ssh]' ou utilize o transporte nativo do sistema."
             )
         self.timeout = timeout
+        self.politica_host_key = politica_host_key
 
     def _criar_cliente(self, destino: InfoDestinoSSH) -> "paramiko.SSHClient":
-        """Instancia e conecta o cliente SSH com as credenciais fornecidas."""
+        """Instancia e conecta o cliente SSH com validação de known_hosts."""
         cliente = paramiko.SSHClient()
-        cliente.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        try:
+            cliente.load_system_host_keys()
+        except Exception:
+            pass
+        politica = self.politica_host_key if self.politica_host_key is not None else paramiko.RejectPolicy()
+        cliente.set_missing_host_key_policy(politica)
 
         kwargs = {
             "hostname": destino.host,
@@ -181,10 +188,14 @@ class TransporteParamiko(ProtocoloTransporteSSH):
         cliente = self._criar_cliente(destino)
         try:
             # 1. Tenta calcular rapidamente via utilitários do SO remoto
+            alvo_seguro = shlex.quote(alvo)
             cmd_remoto = (
-                f"sha256sum '{alvo}' 2>/dev/null || "
-                f"shasum -a 256 '{alvo}' 2>/dev/null || "
-                f"python3 -c \"import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())\" '{alvo}'"
+                f"sha256sum {alvo_seguro} 2>/dev/null || "
+                f"shasum -a 256 {alvo_seguro} 2>/dev/null || "
+                "python3 -c \"import hashlib, sys; h = hashlib.sha256(); "
+                "f = open(sys.argv[1], 'rb'); "
+                "[h.update(b) for b in iter(lambda: f.read(65536), b'')]; "
+                f"f.close(); print(h.hexdigest())\" {alvo_seguro}"
             )
             stdin, stdout, stderr = cliente.exec_command(cmd_remoto, timeout=self.timeout)
             codigo = stdout.channel.recv_exit_status()
@@ -234,7 +245,7 @@ class TransporteParamiko(ProtocoloTransporteSSH):
 
             for attr in attrs:
                 nome = attr.filename
-                if nome in (".", ".."):
+                if not nome or nome in (".", "..") or "/" in nome or "\\" in nome:
                     continue
 
                 eh_dir = stat.S_ISDIR(attr.st_mode) if attr.st_mode else False

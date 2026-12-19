@@ -534,5 +534,109 @@ class TestTransporteNativoErros(unittest.TestCase):
         self.assertIn("Saída inesperada ao calcular SHA-256", str(ctx.exception))
 
 
+class TestSegurancaRemotaSSH(unittest.TestCase):
+    def test_rejeita_host_e_usuario_com_hifen_inicial(self):
+        self.assertIsNone(parsear_destino_ssh("ssh://-oProxyCommand=calc/opt/app.jar"))
+        self.assertIsNone(parsear_destino_ssh("-oProxyCommand=calc:/opt/app.jar"))
+        self.assertIsNone(parsear_destino_ssh("-admin@servidor:/opt/app.jar"))
+        self.assertIsNone(parsear_destino_ssh("ssh://-admin@servidor/opt/app.jar"))
+
+    def test_nome_arquivo_protegido_contra_path_traversal(self):
+        destino_pai = InfoDestinoSSH(host="servidor", caminho_remoto="/opt/..")
+        self.assertEqual(destino_pai.nome_arquivo, "pacote_remoto.jar")
+        destino_ponto = InfoDestinoSSH(host="servidor", caminho_remoto="/opt/.")
+        self.assertEqual(destino_ponto.nome_arquivo, "pacote_remoto.jar")
+
+    @patch("subprocess.run")
+    def test_transporte_nativo_insere_separador_opcoes(self, mock_run):
+        mock_run.return_value = MagicMock(returncode=0, stdout="ok", stderr="")
+        transporte = TransporteNativoOpenSSH(binario_ssh="/usr/bin/ssh", binario_scp="/usr/bin/scp")
+        destino = InfoDestinoSSH(host="servidor", caminho_remoto="/opt/app.jar", usuario="deploy")
+
+        transporte.executar_comando(destino, "ls")
+        args_ssh = mock_run.call_args[0][0]
+        self.assertIn("--", args_ssh)
+        self.assertLess(args_ssh.index("--"), args_ssh.index("deploy@servidor"))
+
+    @patch.object(TransporteNativoOpenSSH, "executar_comando")
+    def test_calcular_sha256_escapa_aspas_simples(self, mock_exec):
+        mock_exec.return_value = (0, ("b" * 64) + "  ok\n", "")
+        transporte = TransporteNativoOpenSSH()
+        destino = InfoDestinoSSH(host="servidor", caminho_remoto="/opt/app';id;#.jar")
+
+        sha = transporte.calcular_sha256(destino)
+        self.assertEqual(sha, "b" * 64)
+        cmd_enviado = mock_exec.call_args[0][1]
+        self.assertNotIn("'/opt/app';id;#.jar'", cmd_enviado)
+
+    def test_paramiko_carrega_known_hosts_e_usa_reject_policy_padrao(self):
+        mock_paramiko = MagicMock()
+        mock_cliente = MagicMock()
+        mock_paramiko.SSHClient.return_value = mock_cliente
+        mock_paramiko.RejectPolicy.return_value = "REJECT_POLICY"
+
+        with patch("safepatch.infrastructure.remoto.transporte_paramiko.TEM_PARAMIKO", True), \
+             patch("safepatch.infrastructure.remoto.transporte_paramiko.paramiko", mock_paramiko):
+            from safepatch.infrastructure.remoto.transporte_paramiko import TransporteParamiko
+            transporte = TransporteParamiko()
+            destino = InfoDestinoSSH(host="servidor", caminho_remoto="/opt/app.jar", usuario="user")
+            transporte._criar_cliente(destino)
+
+            mock_cliente.load_system_host_keys.assert_called_once()
+            mock_cliente.set_missing_host_key_policy.assert_called_with("REJECT_POLICY")
+
+    def test_publicar_remoto_nao_faz_bypass_quando_sha256_falha(self):
+        transporte_mock = MagicMock()
+        auditor_mock = MagicMock()
+        transporte_mock.executar_comando.return_value = (0, "ok", "")
+        transporte_mock.calcular_sha256.side_effect = TransferenciaRemotaError("timeout sha256")
+
+        with tempfile.NamedTemporaryFile(delete=False) as tmp:
+            tmp.write(b"conteudo")
+            tmp_path = Path(tmp.name)
+
+        try:
+            with ResolvedorCaminhoRemoto(transporte=transporte_mock) as resolvedor:
+                with self.assertRaises(TransferenciaRemotaError) as ctx:
+                    resolvedor.publicar_remoto(
+                        caminho_origem_local=tmp_path,
+                        destino_uri="deploy@servidor.com:/var/app/app.jar",
+                        criar_backup=True,
+                        verificar_integridade=True,
+                        auditor=auditor_mock,
+                    )
+                self.assertIn("Não foi possível validar a integridade SHA-256", str(ctx.exception))
+                auditor_mock.registrar.assert_called_once()
+                self.assertFalse(auditor_mock.registrar.call_args[1]["sucesso"])
+                self.assertTrue(auditor_mock.registrar.call_args[1]["detalhes"]["rollback_executado"])
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    def test_publicar_remoto_registra_falha_quando_rollback_retorna_erro(self):
+        transporte_mock = MagicMock()
+        auditor_mock = MagicMock()
+        # Primeiro comando (backup) retorna 0; segundo (rollback) retorna 1
+        transporte_mock.executar_comando.side_effect = [(0, "ok", ""), (1, "", "permission denied")]
+        transporte_mock.calcular_sha256.return_value = "0" * 64
+
+        with tempfile.NamedTemporaryFile(delete=False) as tmp:
+            tmp.write(b"conteudo")
+            tmp_path = Path(tmp.name)
+
+        try:
+            with ResolvedorCaminhoRemoto(transporte=transporte_mock) as resolvedor:
+                with self.assertRaises(TransferenciaRemotaError):
+                    resolvedor.publicar_remoto(
+                        caminho_origem_local=tmp_path,
+                        destino_uri="deploy@servidor.com:/var/app/app.jar",
+                        criar_backup=True,
+                        verificar_integridade=True,
+                        auditor=auditor_mock,
+                    )
+                self.assertFalse(auditor_mock.registrar.call_args[1]["detalhes"]["rollback_executado"])
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     unittest.main()
