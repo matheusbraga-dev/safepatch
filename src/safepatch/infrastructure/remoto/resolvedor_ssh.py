@@ -178,7 +178,14 @@ class ResolvedorCaminhoRemoto:
         if not destino:
             raise TransferenciaRemotaError(f"Destino remoto SSH inválido: {destino_uri}")
 
-        sha_local = hashlib.sha256(origem.read_bytes()).hexdigest().lower()
+        hasher = hashlib.sha256()
+        with open(origem, "rb") as fp:
+            while True:
+                bloco = fp.read(65536)
+                if not bloco:
+                    break
+                hasher.update(bloco)
+        sha_local = hasher.hexdigest().lower()
         tamanho_origem = origem.stat().st_size
 
         self.notificador(f"Iniciando deploy de '{origem.name}' para '{destino.uri_segura}'...")

@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from tests.helpers import SRC_PATH
+from tests.helpers import SRC_PATH, criar_jar_temporario
 
 from safepatch.domain.modelos import (
     ArquivoInfo,
@@ -92,6 +92,32 @@ class TestExporters(unittest.TestCase):
             caminho_arquivo = Path(tmp_dir) / "saida.html"
             exporter.exportar(relatorio_xss, caminho_arquivo)
             self.assertTrue(caminho_arquivo.exists())
+
+    def test_html_e_markdown_com_diff_adicionados_e_removidos(self):
+        jar_base = criar_jar_temporario({"removido.txt": "linha antiga\n"})
+        jar_alvo = criar_jar_temporario({"adicionado.txt": "linha nova\n"})
+
+        relatorio = RelatorioComparacao(
+            pacote_base="base.jar",
+            pacote_alvo="alvo.jar",
+            adicionados=[ArquivoInfo("adicionado.txt", "ha", 11)],
+            removidos=[ArquivoInfo("removido.txt", "hr", 13)],
+        )
+
+        html = ExportadorHTML().para_html(
+            relatorio, incluir_diff=True, caminho_base=jar_base, caminho_alvo=jar_alvo
+        )
+        self.assertIn("diff --git", html)
+        self.assertIn("+linha nova", html)
+        self.assertIn("-linha antiga", html)
+
+        md = ExportadorMarkdown().para_markdown(
+            relatorio, incluir_diff=True, caminho_base=jar_base, caminho_alvo=jar_alvo
+        )
+        self.assertIn("<b>Novo:</b> <code>adicionado.txt</code>", md)
+        self.assertIn("<b>Removido:</b> <code>removido.txt</code>", md)
+        self.assertIn("+linha nova", md)
+        self.assertIn("-linha antiga", md)
 
 
 if __name__ == "__main__":

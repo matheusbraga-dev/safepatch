@@ -484,6 +484,85 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(codigo, 0)
             self.assertIn("está inalterado", mock_stdout.getvalue())
 
+    def test_cli_erros_remotos_e_diff_arquivo_e_modulo_main(self):
+        from safepatch.domain.excecoes import SafePatchError
+
+        # 1. Erro em --listar-remoto (console e JSON)
+        with patch("safepatch.infrastructure.remoto.resolvedor_ssh.ResolvedorCaminhoRemoto.listar_remoto", side_effect=RuntimeError("ssh fora")):
+            with patch("sys.stdout", new_callable=io.StringIO) as out_txt:
+                self.assertEqual(executar_cli(["--listar-remoto", "deploy@srv:/opt"]), 1)
+                self.assertIn("Erro ao listar destino remoto", out_txt.getvalue())
+
+            with patch("sys.stdout", new_callable=io.StringIO) as out_json:
+                self.assertEqual(executar_cli(["--listar-remoto", "deploy@srv:/opt", "--json", "-"]), 1)
+                self.assertEqual(json.loads(out_json.getvalue())["status"], "erro")
+
+        # 2. Erro em --navegar-remoto (console e JSON)
+        with patch("safepatch.presentation.navegador_cli.NavegadorRemotoTerminal.navegar_interativo", side_effect=RuntimeError("tty erro")):
+            with patch("sys.stdout", new_callable=io.StringIO) as out_nav:
+                self.assertEqual(executar_cli(["--navegar-remoto", "deploy@srv:/opt"]), 1)
+                self.assertIn("Erro na navegação remota", out_nav.getvalue())
+            with patch("sys.stdout", new_callable=io.StringIO) as out_nav_json:
+                self.assertEqual(executar_cli(["--navegar-remoto", "deploy@srv:/opt", "--json", "-"]), 1)
+                self.assertEqual(json.loads(out_nav_json.getvalue())["status"], "erro")
+
+        # 2b. --diff-arquivo no terminal com TTY simulado (não pode colorir caractere por caractere)
+        class _TTYIO(io.StringIO):
+            def isatty(self) -> bool:
+                return True
+
+        res_diff_tty = {"status": "modificado", "caminho": "a.txt", "diff": "+linha nova\n", "linhas": ["+linha nova\n"]}
+        with patch("safepatch.application.casos_de_uso.CompararPacotesCasoDeUso.obter_diff_arquivo", return_value=res_diff_tty), \
+             patch("sys.stdout", new_callable=_TTYIO) as out_tty:
+            self.assertEqual(executar_cli([
+                "--base", str(SAMPLE_BASE),
+                "--alvo", str(SAMPLE_ALVO),
+                "--diff-arquivo", "a.txt",
+            ]), 0)
+            self.assertIn("\033[92m+linha nova\n\033[0m", out_tty.getvalue())
+
+        # 3. --diff-arquivo com --json <arquivo>
+        res_diff = {"status": "modificado", "caminho": "a.txt", "diff": "+x", "linhas": ["+x"]}
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            arq_json = Path(tmp_dir) / "diff.json"
+            with patch("safepatch.application.casos_de_uso.CompararPacotesCasoDeUso.obter_diff_arquivo", return_value=res_diff), \
+                 patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(executar_cli([
+                    "--base", str(SAMPLE_BASE),
+                    "--alvo", str(SAMPLE_ALVO),
+                    "--diff-arquivo", "a.txt",
+                    "--json", str(arq_json),
+                ]), 0)
+                self.assertEqual(json.loads(arq_json.read_text(encoding="utf-8"))["caminho"], "a.txt")
+
+        # 4. Erros em --diff-arquivo (SafePatchError e Exception)
+        for exc in (SafePatchError("falha conhecida"), RuntimeError("falha inesperada")):
+            with patch("safepatch.application.casos_de_uso.CompararPacotesCasoDeUso.obter_diff_arquivo", side_effect=exc):
+                with patch("sys.stdout", new_callable=io.StringIO):
+                    self.assertEqual(executar_cli(["--base", str(SAMPLE_BASE), "--alvo", str(SAMPLE_ALVO), "--diff-arquivo", "a.txt"]), 1)
+                with patch("sys.stdout", new_callable=io.StringIO) as out_err:
+                    self.assertEqual(executar_cli(["--base", str(SAMPLE_BASE), "--alvo", str(SAMPLE_ALVO), "--diff-arquivo", "a.txt", "--json", "-"]), 1)
+                    self.assertEqual(json.loads(out_err.getvalue())["status"], "erro")
+
+        # 5. Erros no executar principal (SafePatchError e Exception)
+        for exc in (SafePatchError("erro op"), RuntimeError("erro bruto")):
+            with patch("safepatch.application.casos_de_uso.CompararPacotesCasoDeUso.executar", side_effect=exc):
+                with patch("sys.stdout", new_callable=io.StringIO):
+                    self.assertEqual(executar_cli(["--base", str(SAMPLE_BASE), "--alvo", str(SAMPLE_ALVO)]), 1)
+                with patch("sys.stdout", new_callable=io.StringIO) as out_err:
+                    self.assertEqual(executar_cli(["--base", str(SAMPLE_BASE), "--alvo", str(SAMPLE_ALVO), "--json", "-"]), 1)
+                    self.assertEqual(json.loads(out_err.getvalue())["status"], "erro")
+
+        # 6. Execução via python -m safepatch --version (cobre __main__.py)
+        proc = subprocess.run(
+            [sys.executable, "-m", "safepatch", "--version"],
+            cwd=str(WORKSPACE_ROOT),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("safepatch", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

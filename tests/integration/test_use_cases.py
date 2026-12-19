@@ -194,6 +194,41 @@ class TestCompararPacotesCasoDeUso(unittest.TestCase):
         self.assertFalse(args["sucesso"])
         self.assertIsNotNone(args.get("erro"))
 
+    def test_execucao_remota_com_incluir_diff_precomputa_para_console(self):
+        import io
+        from unittest.mock import MagicMock
+        from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
+        from safepatch.presentation.console import RenderizadorConsole
+
+        transporte_mock = MagicMock()
+
+        def simular_download(destino, caminho_destino_local, notificador_progresso=None):
+            caminho_destino_local.write_bytes(SAMPLE_BASE.read_bytes())
+            return caminho_destino_local
+
+        transporte_mock.baixar_arquivo.side_effect = simular_download
+        resolvedor = ResolvedorCaminhoRemoto(transporte=transporte_mock)
+        caso_de_uso = CompararPacotesCasoDeUso(resolvedor_remoto=resolvedor, desativar_auditoria=True)
+
+        parametros = ParametrosComparacao(
+            caminho_base="deploy@servidor.com:/opt/app-base.jar",
+            caminho_alvo=SAMPLE_ALVO,
+            incluir_diff=True,
+        )
+        relatorio = caso_de_uso.executar(parametros)
+        self.assertTrue(len(relatorio.diffs_precomputados) > 0)
+
+        saida = io.StringIO()
+        renderizador = RenderizadorConsole(
+            usar_cores=False,
+            mostrar_diff=True,
+            caminho_base="ssh://deploy@servidor.com/opt/app-base.jar",
+            caminho_alvo=SAMPLE_ALVO,
+            saida=saida,
+        )
+        renderizador.renderizar(relatorio)
+        self.assertIn("diff --git", saida.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

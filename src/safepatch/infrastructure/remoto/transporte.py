@@ -2,11 +2,25 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import shlex
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 from safepatch.infrastructure.remoto.uri_ssh import InfoDestinoSSH
 
 # Callback de progresso: (bytes_transferidos, total_bytes)
 CallbackProgressoBytes = Callable[[int, int], None]
+
+
+def montar_comando_sha256_remoto(caminho_remoto: str) -> str:
+    """Monta comando shell remoto seguro para cálculo SHA-256 em streaming."""
+    alvo_seguro = shlex.quote(caminho_remoto)
+    return (
+        f"sha256sum {alvo_seguro} 2>/dev/null || "
+        f"shasum -a 256 {alvo_seguro} 2>/dev/null || "
+        "python3 -c \"import hashlib, sys; h = hashlib.sha256(); "
+        "f = open(sys.argv[1], 'rb'); "
+        "[h.update(b) for b in iter(lambda: f.read(65536), b'')]; "
+        f"f.close(); print(h.hexdigest())\" {alvo_seguro}"
+    )
 
 
 @dataclass(frozen=True)

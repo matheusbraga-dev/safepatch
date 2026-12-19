@@ -2,7 +2,6 @@
 
 import hashlib
 import re
-import shlex
 import stat
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +12,7 @@ from safepatch.infrastructure.remoto.transporte import (
     CallbackProgressoBytes,
     ItemRemotoInfo,
     ProtocoloTransporteSSH,
+    montar_comando_sha256_remoto,
 )
 from safepatch.infrastructure.remoto.uri_ssh import InfoDestinoSSH
 
@@ -188,15 +188,7 @@ class TransporteParamiko(ProtocoloTransporteSSH):
         cliente = self._criar_cliente(destino)
         try:
             # 1. Tenta calcular rapidamente via utilitários do SO remoto
-            alvo_seguro = shlex.quote(alvo)
-            cmd_remoto = (
-                f"sha256sum {alvo_seguro} 2>/dev/null || "
-                f"shasum -a 256 {alvo_seguro} 2>/dev/null || "
-                "python3 -c \"import hashlib, sys; h = hashlib.sha256(); "
-                "f = open(sys.argv[1], 'rb'); "
-                "[h.update(b) for b in iter(lambda: f.read(65536), b'')]; "
-                f"f.close(); print(h.hexdigest())\" {alvo_seguro}"
-            )
+            cmd_remoto = montar_comando_sha256_remoto(alvo)
             stdin, stdout, stderr = cliente.exec_command(cmd_remoto, timeout=self.timeout)
             codigo = stdout.channel.recv_exit_status()
             if codigo == 0:

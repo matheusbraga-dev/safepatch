@@ -60,6 +60,12 @@ class ProtocoloDiferenciador(Protocol):
         """Gera diff unificado para arquivo removido da base."""
         ...
 
+    def obter_linhas(
+        self, caminho_pacote: CaminhoPath, caminho_interno: str
+    ) -> Optional[List[str]]:
+        """Extrai as linhas de texto ou código descompilado de um arquivo interno."""
+        ...
+
 
 class ProtocoloExportador(Protocol):
     """Contrato para exportadores de relatórios em arquivos de saída."""
@@ -87,4 +93,54 @@ class ProtocoloAuditoria(Protocol):
         erro: Optional[str] = None,
     ) -> None:
         """Registra um evento de auditoria imutável."""
+        ...
+
+    def ler_historico(self, limite: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Lê os registros recentes da trilha de auditoria."""
+        ...
+
+
+class ProtocoloResolvedorRemoto(Protocol):
+    """Contrato para resolução, listagem e publicação segura de pacotes remotos."""
+
+    def __enter__(self) -> "ProtocoloResolvedorRemoto":
+        ...
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        ...
+
+    def eh_remoto(self, caminho: CaminhoPath) -> bool:
+        ...
+
+    def resolver(
+        self,
+        caminho: CaminhoPath,
+        chave_ssh: Optional[str] = None,
+        porta_ssh: Optional[int] = None,
+        senha_ssh: Optional[str] = None,
+        dir_copia_local: Optional[CaminhoPath] = None,
+    ) -> Path:
+        ...
+
+    def listar_remoto(
+        self,
+        destino_uri: CaminhoPath,
+        caminho_dir: Optional[str] = None,
+        chave_ssh: Optional[str] = None,
+        porta_ssh: Optional[int] = None,
+        senha_ssh: Optional[str] = None,
+    ) -> List[Any]:
+        ...
+
+    def publicar_remoto(
+        self,
+        caminho_origem_local: CaminhoPath,
+        destino_uri: CaminhoPath,
+        chave_ssh: Optional[str] = None,
+        porta_ssh: Optional[int] = None,
+        senha_ssh: Optional[str] = None,
+        criar_backup: bool = True,
+        verificar_integridade: bool = True,
+        auditor: Optional[ProtocoloAuditoria] = None,
+    ) -> Dict[str, Any]:
         ...

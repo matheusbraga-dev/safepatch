@@ -13,6 +13,7 @@ from safepatch.infrastructure.remoto.transporte import (
     CallbackProgressoBytes,
     ItemRemotoInfo,
     ProtocoloTransporteSSH,
+    montar_comando_sha256_remoto,
 )
 from safepatch.infrastructure.remoto.uri_ssh import InfoDestinoSSH
 
@@ -164,15 +165,7 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
     ) -> str:
         """Calcula o hash SHA-256 do arquivo remoto executando ferramentas nativas (sha256sum/shasum/python3)."""
         alvo = caminho_remoto or destino.caminho_remoto
-        alvo_seguro = shlex.quote(alvo)
-        cmd_remoto = (
-            f"sha256sum {alvo_seguro} 2>/dev/null || "
-            f"shasum -a 256 {alvo_seguro} 2>/dev/null || "
-            "python3 -c \"import hashlib, sys; h = hashlib.sha256(); "
-            "f = open(sys.argv[1], 'rb'); "
-            "[h.update(b) for b in iter(lambda: f.read(65536), b'')]; "
-            f"f.close(); print(h.hexdigest())\" {alvo_seguro}"
-        )
+        cmd_remoto = montar_comando_sha256_remoto(alvo)
         codigo, stdout, stderr = self.executar_comando(destino, cmd_remoto)
         if codigo != 0:
             raise TransferenciaRemotaError(

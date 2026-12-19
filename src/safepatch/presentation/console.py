@@ -87,12 +87,15 @@ class RenderizadorConsole:
 
                 self._imprimir(f"    {arq.caminho}{origem_extra} {self.cor_ciano}{detalhe_delta}{self.reset}")
 
-                if self.mostrar_diff and self.diferenciador and self.caminho_base and self.caminho_alvo:
-                    linhas_diff = self.diferenciador.diff_modificado(
-                        self.caminho_base, self.caminho_alvo, arq.caminho
-                    )
-                    texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
-                    self._imprimir(texto_diff.rstrip("\n"))
+                if self.mostrar_diff:
+                    linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
+                    if linhas_diff is None and self.diferenciador and self.caminho_base and self.caminho_alvo:
+                        linhas_diff = self.diferenciador.diff_modificado(
+                            self.caminho_base, self.caminho_alvo, arq.caminho
+                        )
+                    if linhas_diff is not None:
+                        texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
+                        self._imprimir(texto_diff.rstrip("\n"))
 
             if self.limite and len(relatorio.modificados) > self.limite:
                 sobrando = len(relatorio.modificados) - self.limite
@@ -104,10 +107,13 @@ class RenderizadorConsole:
             itens = relatorio.adicionados if self.limite is None else relatorio.adicionados[: self.limite]
             for arq in itens:
                 self._imprimir(f"    {arq.caminho} ({arq.tamanho_formatado})")
-                if self.mostrar_diff and self.diferenciador and self.caminho_alvo:
-                    linhas_diff = self.diferenciador.diff_adicionado(self.caminho_alvo, arq.caminho)
-                    texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
-                    self._imprimir(texto_diff.rstrip("\n"))
+                if self.mostrar_diff:
+                    linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
+                    if linhas_diff is None and self.diferenciador and self.caminho_alvo:
+                        linhas_diff = self.diferenciador.diff_adicionado(self.caminho_alvo, arq.caminho)
+                    if linhas_diff is not None:
+                        texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
+                        self._imprimir(texto_diff.rstrip("\n"))
 
             if self.limite and len(relatorio.adicionados) > self.limite:
                 sobrando = len(relatorio.adicionados) - self.limite
@@ -119,10 +125,13 @@ class RenderizadorConsole:
             itens = relatorio.removidos if self.limite is None else relatorio.removidos[: self.limite]
             for arq in itens:
                 self._imprimir(f"    {arq.caminho} ({arq.tamanho_formatado})")
-                if self.mostrar_diff and self.diferenciador and self.caminho_base:
-                    linhas_diff = self.diferenciador.diff_removido(self.caminho_base, arq.caminho)
-                    texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
-                    self._imprimir(texto_diff.rstrip("\n"))
+                if self.mostrar_diff:
+                    linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
+                    if linhas_diff is None and self.diferenciador and self.caminho_base:
+                        linhas_diff = self.diferenciador.diff_removido(self.caminho_base, arq.caminho)
+                    if linhas_diff is not None:
+                        texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
+                        self._imprimir(texto_diff.rstrip("\n"))
 
             if self.limite and len(relatorio.removidos) > self.limite:
                 sobrando = len(relatorio.removidos) - self.limite

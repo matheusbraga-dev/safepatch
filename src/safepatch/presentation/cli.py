@@ -6,7 +6,12 @@ import sys
 from typing import Optional, Sequence
 
 from safepatch import __version__
-from safepatch.application.casos_de_uso import CompararPacotesCasoDeUso
+from safepatch.application.casos_de_uso import (
+    CompararPacotesCasoDeUso,
+    ConsultarAuditoriaCasoDeUso,
+    ListarRemotoCasoDeUso,
+    PublicarPacoteCasoDeUso,
+)
 from safepatch.application.dtos import ParametrosComparacao
 from safepatch.domain.excecoes import PacoteInvalidoError, SafePatchError
 from safepatch.infrastructure.sistema_arquivos.escritor_atomico import escrever_arquivo_atomico
@@ -251,9 +256,8 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
 
     # 1. Modo de Consulta ao Histórico de Auditoria
     if args.listar_auditoria:
-        from safepatch.infrastructure.auditoria.gravador_auditoria import GravadorAuditoriaJSONL
-        gravador = GravadorAuditoriaJSONL(caminho_arquivo=args.arquivo_auditoria)
-        historico = gravador.ler_historico(limite=args.limite or 50)
+        caso_auditoria = ConsultarAuditoriaCasoDeUso(caminho_auditoria=args.arquivo_auditoria)
+        historico = caso_auditoria.executar(limite=args.limite or 50)
         if eh_stdout_json:
             sys.stdout.write(json.dumps(historico, indent=2, ensure_ascii=False) + "\n")
         else:
@@ -276,15 +280,14 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
 
     # 2. Modo de Exploração de Diretório Remoto SSH
     if args.listar_remoto:
-        from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
         from safepatch.presentation.navegador_cli import NavegadorRemotoTerminal
 
-        resolvedor = ResolvedorCaminhoRemoto(
+        caso_listar = ListarRemotoCasoDeUso(
             notificador=notificador_texto,
             notificador_evento=notificar_evento,
         )
         try:
-            itens = resolvedor.listar_remoto(
+            itens = caso_listar.executar(
                 destino_uri=args.listar_remoto,
                 chave_ssh=args.chave_ssh,
                 porta_ssh=args.porta_ssh,
@@ -299,7 +302,7 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                 }
                 sys.stdout.write(json.dumps(resultado, indent=2, ensure_ascii=False) + "\n")
             else:
-                navegador = NavegadorRemotoTerminal(resolvedor)
+                navegador = NavegadorRemotoTerminal(caso_listar.resolvedor_remoto)
                 navegador.exibir_listagem(
                     destino_uri=args.listar_remoto,
                     chave_ssh=args.chave_ssh,
@@ -322,14 +325,13 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
 
     # 3. Modo de Navegação Interativa no Terminal
     if args.navegar_remoto:
-        from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
         from safepatch.presentation.navegador_cli import NavegadorRemotoTerminal
 
-        resolvedor = ResolvedorCaminhoRemoto(
+        caso_nav = ListarRemotoCasoDeUso(
             notificador=notificador_texto,
             notificador_evento=notificar_evento,
         )
-        navegador = NavegadorRemotoTerminal(resolvedor)
+        navegador = NavegadorRemotoTerminal(caso_nav.resolvedor_remoto)
         try:
             selecionado = navegador.navegar_interativo(
                 destino_uri=args.navegar_remoto,
@@ -345,25 +347,29 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                     )
             return 0
         except Exception as err:
-            print(f"Erro na navegação remota: {err}")
+            if eh_stdout_json:
+                sys.stdout.write(
+                    json.dumps(
+                        {"status": "erro", "tipo": type(err).__name__, "mensagem": mascarar_uri_ssh(str(err))},
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+            else:
+                print(f"Erro na navegação remota: {mascarar_uri_ssh(str(err))}")
             return 1
 
     # 4. Modo de Publicação / Deploy Reverso Seguro (Passo 6)
     if args.publicar:
-        from safepatch.infrastructure.auditoria.gravador_auditoria import GravadorAuditoriaJSONL
-        from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
-
         arquivo_local, destino_remoto = args.publicar[0], args.publicar[1]
-        auditor = None
-        if not args.sem_auditoria:
-            auditor = GravadorAuditoriaJSONL(caminho_arquivo=args.arquivo_auditoria)
-
-        resolvedor = ResolvedorCaminhoRemoto(
+        caso_publicar = PublicarPacoteCasoDeUso(
+            desativar_auditoria=args.sem_auditoria,
+            caminho_auditoria=args.arquivo_auditoria,
             notificador=notificador_texto,
             notificador_evento=notificar_evento,
         )
         try:
-            resultado_deploy = resolvedor.publicar_remoto(
+            resultado_deploy = caso_publicar.executar(
                 caminho_origem_local=arquivo_local,
                 destino_uri=destino_remoto,
                 chave_ssh=args.chave_ssh,
@@ -371,7 +377,6 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                 senha_ssh=senha_ssh_efetiva,
                 criar_backup=not args.sem_backup,
                 verificar_integridade=not args.sem_verificacao,
-                auditor=auditor,
             )
             if eh_stdout_json:
                 sys.stdout.write(json.dumps(resultado_deploy, indent=2, ensure_ascii=False) + "\n")
@@ -458,8 +463,9 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
             else:
                 from safepatch.shared.formatacao import formatar_diff_colorido
                 is_tty = hasattr(sys.stdout, "isatty") and sys.stdout.isatty() and not args.no_color
-                for linha in resultado_diff["linhas"]:
-                    print(formatar_diff_colorido(linha) if is_tty else linha, end="")
+                texto_colorido = formatar_diff_colorido(resultado_diff["linhas"], usar_cores=is_tty)
+                if texto_colorido:
+                    print(texto_colorido, end="" if texto_colorido.endswith("\n") else "\n")
             return 0
 
     # 3. Modo Comparação Completa de Pacotes

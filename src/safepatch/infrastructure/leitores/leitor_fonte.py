@@ -63,9 +63,16 @@ class LeitorFonteJava(ProtocoloLeitor):
 
     def _mapear_arquivo_unico(self, arquivo: Path) -> Dict[str, ArquivoInfo]:
         """Mapeia um único arquivo .java para sua respectiva chave de classe."""
+        tamanho = arquivo.stat().st_size
+        if tamanho > self.configuracoes.tamanho_maximo_descompactado:
+            raise LimiteTamanhoExcedidoError(
+                arquivo.name,
+                tamanho,
+                self.configuracoes.tamanho_maximo_descompactado,
+            )
+
         if not arquivo.name.endswith(".java"):
             # Arquivo único de texto/recurso
-            tamanho = arquivo.stat().st_size
             hash_sha256 = self._calcular_hash_conteudo(arquivo.read_bytes())
             info = ArquivoInfo(
                 caminho=arquivo.name,

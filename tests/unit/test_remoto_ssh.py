@@ -637,6 +637,79 @@ class TestSegurancaRemotaSSH(unittest.TestCase):
         finally:
             tmp_path.unlink(missing_ok=True)
 
+    def test_publicar_remoto_falha_upload_dispara_rollback_e_validacoes_iniciais(self):
+        transporte_mock = MagicMock()
+        auditor_mock = MagicMock()
+        transporte_mock.executar_comando.return_value = (0, "ok", "")
+        transporte_mock.enviar_arquivo.side_effect = TransferenciaRemotaError("queda de rede")
+
+        with tempfile.NamedTemporaryFile(delete=False) as tmp:
+            tmp.write(b"conteudo")
+            tmp_path = Path(tmp.name)
+
+        try:
+            with ResolvedorCaminhoRemoto(transporte=transporte_mock) as resolvedor:
+                # Validações iniciais
+                with self.assertRaises(TransferenciaRemotaError):
+                    resolvedor.publicar_remoto("nao_existe.jar", "deploy@srv:/opt/app.jar")
+                with self.assertRaises(TransferenciaRemotaError):
+                    resolvedor.publicar_remoto(tmp_path, "caminho_local_invalido.jar")
+                with self.assertRaises(TransferenciaRemotaError):
+                    resolvedor.listar_remoto("caminho_local_invalido")
+
+                # Falha no upload dispara rollback
+                with self.assertRaises(TransferenciaRemotaError):
+                    resolvedor.publicar_remoto(
+                        caminho_origem_local=tmp_path,
+                        destino_uri="deploy@srv:/opt/app.jar",
+                        criar_backup=True,
+                        auditor=auditor_mock,
+                    )
+                self.assertTrue(auditor_mock.registrar.call_args[1]["detalhes"]["rollback_executado"])
+
+                # Backup retorna código != 0 prossegue sem backup_criado
+                transporte_mock.enviar_arquivo.side_effect = None
+                transporte_mock.executar_comando.return_value = (1, "", "no such file")
+                res = resolvedor.publicar_remoto(
+                    caminho_origem_local=tmp_path,
+                    destino_uri="deploy@srv:/opt/app.jar",
+                    criar_backup=True,
+                    verificar_integridade=False,
+                )
+                self.assertIsNone(res["backup_remoto"])
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    def test_paramiko_listar_diretorio_filtra_separadores_e_erro_download(self):
+        mock_paramiko = MagicMock()
+        mock_cliente = MagicMock()
+        mock_paramiko.SSHClient.return_value = mock_cliente
+        mock_sftp = MagicMock()
+        mock_cliente.open_sftp.return_value = mock_sftp
+
+        import stat as _stat
+        attr_dir = MagicMock(st_mode=_stat.S_IFDIR | 0o755, st_size=0, st_mtime=1700000000)
+        attr_dir.filename = "sub"
+        attr_malicioso = MagicMock(st_mode=_stat.S_IFREG | 0o644, st_size=10, st_mtime=1700000000)
+        attr_malicioso.filename = "../../evil"
+        attr_jar = MagicMock(st_mode=_stat.S_IFREG | 0o644, st_size=500, st_mtime=1700000000)
+        attr_jar.filename = "app.jar"
+        mock_sftp.listdir_attr.return_value = [attr_jar, attr_malicioso, attr_dir]
+
+        with patch("safepatch.infrastructure.remoto.transporte_paramiko.TEM_PARAMIKO", True), \
+             patch("safepatch.infrastructure.remoto.transporte_paramiko.paramiko", mock_paramiko):
+            from safepatch.infrastructure.remoto.transporte_paramiko import TransporteParamiko
+            transporte = TransporteParamiko()
+            destino = InfoDestinoSSH(host="servidor", caminho_remoto="/opt", usuario="user")
+
+            itens = transporte.listar_diretorio(destino)
+            self.assertEqual([i.nome for i in itens], ["sub", "app.jar"])
+
+            mock_sftp.get.side_effect = FileNotFoundError("ausente")
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                with self.assertRaises(TransferenciaRemotaError):
+                    transporte.baixar_arquivo(destino, Path(tmp_dir) / "app.jar")
+
 
 if __name__ == "__main__":
     unittest.main()

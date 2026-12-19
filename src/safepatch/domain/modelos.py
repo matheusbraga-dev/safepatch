@@ -1,7 +1,7 @@
 """Modelos de dados imutáveis do domínio SafePatch."""
 
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Dict, List, Optional
 from safepatch.shared.formatacao import formatar_bytes, formatar_delta
 
 
@@ -58,6 +58,7 @@ class RelatorioComparacao:
     inalterados: List[ArquivoInfo] = field(default_factory=list)
     modificados: List[ArquivoModificadoInfo] = field(default_factory=list)
     ignorados: List[str] = field(default_factory=list)
+    diffs_precomputados: Dict[str, List[str]] = field(default_factory=dict)
 
     @property
     def tem_conflitos(self) -> bool:

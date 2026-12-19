@@ -1,7 +1,7 @@
 """Casos de uso para orquestração da auditoria de pacotes."""
 
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union
 
 from safepatch.application.dtos import ParametrosComparacao
 from safepatch.domain.excecoes import ArquivoNaoEncontradoError
@@ -12,6 +12,7 @@ from safepatch.domain.protocolos import (
     ProtocoloDiferenciador,
     ProtocoloExportador,
     ProtocoloLeitor,
+    ProtocoloResolvedorRemoto,
 )
 from safepatch.infrastructure.auditoria.gravador_auditoria import GravadorAuditoriaJSONL
 from safepatch.infrastructure.comparacao.comparador_conjuntos import ComparadorPacotesConjuntos
@@ -39,7 +40,7 @@ class CompararPacotesCasoDeUso:
         notificador: Optional[Callable[[str], None]] = None,
         notificador_evento: Optional[Callable[[Dict[str, Any]], None]] = None,
         motor_diff: Optional[ProtocoloDiferenciador] = None,
-        resolvedor_remoto: Optional[ResolvedorCaminhoRemoto] = None,
+        resolvedor_remoto: Optional[ProtocoloResolvedorRemoto] = None,
         auditor: Optional[ProtocoloAuditoria] = None,
         desativar_auditoria: bool = False,
     ):
@@ -168,6 +169,24 @@ class CompararPacotesCasoDeUso:
                         caminho_alvo=alvo_path,
                     )
                     self.notificador(f"[OK] Relatório HTML exportado para: {parametros.caminho_html}")
+
+                # Pré-computa diffs quando há origem remota SSH (antes do cleanup do resolvedor)
+                if parametros.incluir_diff and (
+                    resolvedor.eh_remoto(parametros.caminho_base)
+                    or resolvedor.eh_remoto(parametros.caminho_alvo)
+                ):
+                    for m in relatorio.modificados:
+                        relatorio.diffs_precomputados[m.caminho] = self.motor_diff.diff_modificado(
+                            base_path, alvo_path, m.caminho
+                        )
+                    for a in relatorio.adicionados:
+                        relatorio.diffs_precomputados[a.caminho] = self.motor_diff.diff_adicionado(
+                            alvo_path, a.caminho
+                        )
+                    for r in relatorio.removidos:
+                        relatorio.diffs_precomputados[r.caminho] = self.motor_diff.diff_removido(
+                            base_path, r.caminho
+                        )
 
                 self._notificar_etapa("concluido", 100.0, "Comparação concluída com sucesso.")
 
@@ -321,3 +340,100 @@ class CompararPacotesCasoDeUso:
                     erro=mascarar_uri_ssh(str(err)),
                 )
             raise
+
+
+class ConsultarAuditoriaCasoDeUso:
+    """Consulta os registros recentes na trilha de auditoria."""
+
+    def __init__(
+        self,
+        auditor: Optional[ProtocoloAuditoria] = None,
+        caminho_auditoria: Optional[CaminhoPath] = None,
+    ):
+        self.auditor = auditor or GravadorAuditoriaJSONL(caminho_arquivo=caminho_auditoria)
+
+    def executar(self, limite: Optional[int] = 50) -> List[Dict[str, Any]]:
+        """Retorna os registros de auditoria mais recentes."""
+        return self.auditor.ler_historico(limite=limite)
+
+
+class ListarRemotoCasoDeUso:
+    """Lista arquivos e diretórios em um destino remoto SSH."""
+
+    def __init__(
+        self,
+        resolvedor_remoto: Optional[ProtocoloResolvedorRemoto] = None,
+        notificador: Optional[Callable[[str], None]] = None,
+        notificador_evento: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ):
+        self.notificador = notificador or (lambda msg: None)
+        self.notificador_evento = notificador_evento or (lambda evt: None)
+        self.resolvedor_remoto = resolvedor_remoto or ResolvedorCaminhoRemoto(
+            notificador=self.notificador,
+            notificador_evento=self.notificador_evento,
+        )
+
+    def executar(
+        self,
+        destino_uri: CaminhoPath,
+        caminho_dir: Optional[str] = None,
+        chave_ssh: Optional[str] = None,
+        porta_ssh: Optional[int] = None,
+        senha_ssh: Optional[str] = None,
+    ) -> List[Any]:
+        """Executa a listagem do diretório remoto."""
+        return self.resolvedor_remoto.listar_remoto(
+            destino_uri=destino_uri,
+            caminho_dir=caminho_dir,
+            chave_ssh=chave_ssh,
+            porta_ssh=porta_ssh,
+            senha_ssh=senha_ssh,
+        )
+
+
+class PublicarPacoteCasoDeUso:
+    """Orquestra a publicação segura de pacote local em destino remoto SSH."""
+
+    def __init__(
+        self,
+        resolvedor_remoto: Optional[ProtocoloResolvedorRemoto] = None,
+        auditor: Optional[ProtocoloAuditoria] = None,
+        desativar_auditoria: bool = False,
+        caminho_auditoria: Optional[CaminhoPath] = None,
+        notificador: Optional[Callable[[str], None]] = None,
+        notificador_evento: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ):
+        self.notificador = notificador or (lambda msg: None)
+        self.notificador_evento = notificador_evento or (lambda evt: None)
+        self.resolvedor_remoto = resolvedor_remoto or ResolvedorCaminhoRemoto(
+            notificador=self.notificador,
+            notificador_evento=self.notificador_evento,
+        )
+        if auditor is not None:
+            self.auditor: Optional[ProtocoloAuditoria] = auditor
+        elif desativar_auditoria:
+            self.auditor = None
+        else:
+            self.auditor = GravadorAuditoriaJSONL(caminho_arquivo=caminho_auditoria)
+
+    def executar(
+        self,
+        caminho_origem_local: CaminhoPath,
+        destino_uri: CaminhoPath,
+        chave_ssh: Optional[str] = None,
+        porta_ssh: Optional[int] = None,
+        senha_ssh: Optional[str] = None,
+        criar_backup: bool = True,
+        verificar_integridade: bool = True,
+    ) -> Dict[str, Any]:
+        """Executa o deploy com backup, validação SHA-256 e auditoria."""
+        return self.resolvedor_remoto.publicar_remoto(
+            caminho_origem_local=caminho_origem_local,
+            destino_uri=destino_uri,
+            chave_ssh=chave_ssh,
+            porta_ssh=porta_ssh,
+            senha_ssh=senha_ssh,
+            criar_backup=criar_backup,
+            verificar_integridade=verificar_integridade,
+            auditor=self.auditor,
+        )

@@ -184,6 +184,53 @@ class TestLeitorFonteJava(unittest.TestCase):
             self.assertNotIn(".git/config", inventario)
             self.assertNotIn("target/output.log", inventario)
 
+    def test_leitor_fonte_casos_de_borda(self):
+        from safepatch.config.configuracoes import ConfiguracoesSafePatch
+        from safepatch.domain.excecoes import LimiteTamanhoExcedidoError
+        from safepatch.infrastructure.leitores.leitor_fonte import LeitorFonteJava
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+
+            # 1. Arquivo único que não é .java
+            arq_xml = root / "config.xml"
+            arq_xml.write_text("<cfg/>", encoding="utf-8")
+            inv_xml = self.leitor.mapear(arq_xml)
+            self.assertIn("config.xml", inv_xml)
+
+            # 2. Arquivo único .java sem package
+            arq_sem_pkg = root / "Raiz.java"
+            arq_sem_pkg.write_text("public class Raiz {}", encoding="utf-8")
+            inv_sem_pkg = self.leitor.mapear(arq_sem_pkg)
+            self.assertIn("Raiz.class", inv_sem_pkg)
+
+            # 3. Workspace com prefixos src/main/java/, src/ e recurso fora de Maven
+            (root / "src" / "main" / "java" / "pacote").mkdir(parents=True)
+            (root / "src" / "main" / "java" / "pacote" / "SemPkg.java").write_text(
+                "public class SemPkg {}", encoding="utf-8"
+            )
+            (root / "src" / "Outra.java").write_text("public class Outra {}", encoding="utf-8")
+            (root / "recursos").mkdir()
+            (root / "recursos" / "app.yml").write_text("k: v", encoding="utf-8")
+
+            inv_ws = self.leitor.mapear(root)
+            self.assertIn("pacote/SemPkg.class", inv_ws)
+            self.assertIn("Outra.class", inv_ws)
+
+            # 3b. Pasta sem layout Maven mapeia recursos relativos diretamente
+            pasta_simples = Path(tmp_dir) / "simples"
+            (pasta_simples / "recursos").mkdir(parents=True)
+            (pasta_simples / "recursos" / "app.yml").write_text("k: v", encoding="utf-8")
+            inv_simples = self.leitor.mapear(pasta_simples)
+            self.assertIn("recursos/app.yml", inv_simples)
+
+            # 4. Limite de tamanho excedido (workspace e arquivo único)
+            leitor_limitado = LeitorFonteJava(ConfiguracoesSafePatch(tamanho_maximo_descompactado=5))
+            with self.assertRaises(LimiteTamanhoExcedidoError):
+                leitor_limitado.mapear(root)
+            with self.assertRaises(LimiteTamanhoExcedidoError):
+                leitor_limitado.mapear(arq_sem_pkg)
+
 
 if __name__ == "__main__":
     unittest.main()
