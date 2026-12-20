@@ -427,9 +427,15 @@ pip install "safepatch[mcp]"
 * `obter_diff_arquivo`: Gera o diff unificado (inclusive Java descompilado via CFR) de uma classe/arquivo específico — ideal para comparar um `.jar` de produção com o workspace e cruzar com `git log` / `git diff` na IDE.
 * `gerar_relatorio`: Exporta o relatório completo em `html`, `json` ou `markdown` dentro do diretório permitido.
 * `consultar_auditoria`: Lê os registros recentes de `~/.safepatch/.auditoria.jsonl`.
-* `rastrear_commits`: Rastreia os últimos commits Git associados às classes ou arquivos alterados (com `limite_commits` e `caminho_repo_git` configuráveis).
+* `rastrear_commits`: Rastreia os commits Git associados às classes ou arquivos alterados (com `limite_commits`, `caminho_repo_git` e suporte a `diffs_por_arquivo` para atribuição exata via `git blame`).
 
-> **Correlação Git na CLI**: Use `--com-commits` (`--limite-commits <n>` e `--repo-git <pasta>`) no `safepatch comparar` para exibir os commits no Console, JSON, Markdown e HTML.
+> **Correlação Exata com Git (`--com-commits` + `git blame`)**:
+> Ao usar `safepatch comparar` com `--com-commits` (e opcionalmente `--limite-commits <n>` e `--repo-git <pasta>`), o SafePatch executa `git blame --porcelain` sobre as linhas alteradas do diff para identificar **exatamente qual commit** (ou alteração local ainda não commitada, marcada como `WORKING`) modificou cada trecho, destacando `[MODIFICOU O DIFF · N linha(s)]` no Console, Markdown, HTML e JSON (`origem_diff: true`).
+>
+> ```bash
+> safepatch comparar "target/app.jar" "src/main/java/com/empresa/Controller.java" \
+>   --diff --com-commits --limite-commits 3 --repo-git "." --html relatorio.html
+> ```
 
 > **Segurança**: Na v1, as ferramentas MCP operam exclusivamente em arquivos locais (destinos SSH são bloqueados) e respeitam o confinamento opcional de `--mcp-raiz` / `SAFEPATCH_MCP_ROOT`.
 
@@ -455,9 +461,10 @@ pip install "safepatch[mcp]"
 | `--md`, `--markdown` | - | `string` | Caminho do arquivo para salvar o relatório em formato Markdown. |
 | `--html` | - | `string` | Caminho do arquivo para salvar o dashboard interativo em HTML. |
 | `--fail-on-conflict` | - | `flag` | Encerra com código de saída `2` caso haja arquivos modificados. |
-| `--com-commits` | `--with-commits` | `flag` | Correlaciona arquivos alterados com os últimos commits no Git local. |
+| `--com-commits` | `--with-commits` | `flag` | Correlaciona arquivos alterados com o histórico Git e identifica via `git blame` o commit exato de cada trecho do diff. |
 | `--limite-commits` | `--commits-limit` | `int` | Quantidade máxima de commits por arquivo com `--com-commits` (padrão: `5`). |
 | `--repo-git` | `--git-repo` | `string` | Caminho do repositório Git local (quando diferente de `--alvo`/diretório atual). |
+| `--sem-auditoria` | `--no-audit` | `flag` | Desativa a gravação da operação no log `~/.safepatch/.auditoria.jsonl`. |
 | `--chave-ssh` | `--ssh-key` | `string` | Caminho para a chave privada SSH (`~/.ssh/id_rsa`, `.pem`). |
 | `--porta-ssh` | `--ssh-port` | `int` | Porta do servidor SSH remoto (padrão: `22`). |
 | `--senha-ssh` | `--ssh-password` | `string` | Senha para autenticação no servidor SSH (se aplicável). |
