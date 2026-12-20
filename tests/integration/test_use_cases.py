@@ -229,6 +229,36 @@ class TestCompararPacotesCasoDeUso(unittest.TestCase):
         renderizador.renderizar(relatorio)
         self.assertIn("diff --git", saida.getvalue())
 
+    def test_execucao_com_commits_preenche_antes_da_exportacao_json(self):
+        import json
+        import tempfile
+        from unittest.mock import MagicMock
+        from safepatch.domain.modelos import CommitGitInfo
+
+        rastreador_mock = MagicMock()
+        rastreador_mock.obter_commits_arquivos.return_value = {
+            "com/example/dto/UserDTO.class": [
+                CommitGitInfo("deadbee", "Matheus", "2026-12-20T01:00:00", "feat: commit no json")
+            ]
+        }
+        caso_de_uso = CompararPacotesCasoDeUso(rastreador_git=rastreador_mock, desativar_auditoria=True)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            saida_json = Path(tmp_dir) / "relatorio.json"
+            relatorio = caso_de_uso.executar(
+                ParametrosComparacao(
+                    caminho_base=SAMPLE_BASE,
+                    caminho_alvo=SAMPLE_ALVO,
+                    caminho_json=saida_json,
+                    incluir_commits=True,
+                    limite_commits=4,
+                    caminho_repo_git=tmp_dir,
+                )
+            )
+            self.assertIn("com/example/dto/UserDTO.class", relatorio.commits_por_arquivo)
+            dados = json.loads(saida_json.read_text(encoding="utf-8"))
+            self.assertEqual(dados["modificados"][0]["commits"][0]["hash"], "deadbee")
+
 
 if __name__ == "__main__":
     unittest.main()

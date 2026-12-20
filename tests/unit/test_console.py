@@ -125,6 +125,31 @@ class TestRenderizadorConsole(unittest.TestCase):
         self.assertIn("[*] ARQUIVOS IGNORADOS POR PADRÃO DE EXCLUSÃO:", saida_verbose.getvalue())
         self.assertIn("META-INF/MANIFEST.MF", saida_verbose.getvalue())
 
+    def test_console_exibe_commits_correlacionados(self):
+        from safepatch.domain.modelos import CommitGitInfo
+
+        relatorio = RelatorioComparacao(
+            pacote_base="base.jar",
+            pacote_alvo="alvo.jar",
+            modificados=[
+                ArquivoModificadoInfo(
+                    "UserDTO.class",
+                    ArquivoInfo("UserDTO.class", "h1", 10),
+                    ArquivoInfo("UserDTO.class", "h2", 12),
+                )
+            ],
+            adicionados=[ArquivoInfo("Novo.class", "h3", 15)],
+            commits_por_arquivo={
+                "UserDTO.class": [CommitGitInfo("a1b2c3d", "Matheus", "2026-12-20T01:00:00", "feat: campo novo")],
+                "Novo.class": [CommitGitInfo("9f8e7d6", "Ana", "2026-12-19T10:00:00", "feat: classe nova")],
+            },
+        )
+        saida = io.StringIO()
+        RenderizadorConsole(usar_cores=False, saida=saida).renderizar(relatorio)
+        texto = saida.getvalue()
+        self.assertIn("a1b2c3d | 2026-12-20 | Matheus | feat: campo novo", texto)
+        self.assertIn("9f8e7d6 | 2026-12-19 | Ana | feat: classe nova", texto)
+
 
 if __name__ == "__main__":
     unittest.main()

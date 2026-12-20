@@ -152,6 +152,29 @@ def _adicionar_opcoes_comparacao(alvo: argparse._ActionsContainer, incluir_base_
         action="store_true",
         help="Encerra com código 2 se houver arquivos modificados (ideal para CI/CD)",
     )
+    alvo.add_argument(
+        "--com-commits",
+        "--with-commits",
+        action="store_true",
+        dest="com_commits",
+        help="Correlaciona arquivos alterados com os últimos commits no Git local",
+    )
+    alvo.add_argument(
+        "--limite-commits",
+        "--commits-limit",
+        metavar="<n>",
+        type=int,
+        default=5,
+        dest="limite_commits",
+        help="Quantidade máxima de commits por arquivo com --com-commits (padrão: 5)",
+    )
+    alvo.add_argument(
+        "--repo-git",
+        "--git-repo",
+        metavar="<pasta>",
+        dest="repo_git",
+        help="Caminho do repositório Git local (quando diferente de --alvo/diretório atual)",
+    )
 
 
 def _adicionar_opcoes_exportacao(alvo: argparse._ActionsContainer, completo: bool = True) -> None:
@@ -278,6 +301,9 @@ def _normalizar_namespace(ns: argparse.Namespace) -> argparse.Namespace:
         "listar_auditoria": False,
         "mcp": False,
         "mcp_raiz": None,
+        "com_commits": False,
+        "limite_commits": 5,
+        "repo_git": None,
     }
     for chave, valor_padrao in defaults.items():
         if not hasattr(ns, chave):
@@ -736,6 +762,9 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
         dir_copia_local=args.dir_copia_local,
         desativar_auditoria=args.sem_auditoria,
         caminho_auditoria=args.arquivo_auditoria,
+        incluir_commits=args.com_commits,
+        limite_commits=args.limite_commits,
+        caminho_repo_git=args.repo_git,
     )
 
     try:

@@ -1,8 +1,8 @@
 """Protocolos (interfaces estruturais) do domínio SafePatch."""
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Protocol, Union
-from safepatch.domain.modelos import ArquivoInfo, RelatorioComparacao
+from typing import Any, Dict, List, Optional, Protocol, Sequence, Union
+from safepatch.domain.modelos import ArquivoInfo, CommitGitInfo, RelatorioComparacao
 
 CaminhoPath = Union[str, Path]
 
@@ -143,4 +143,20 @@ class ProtocoloResolvedorRemoto(Protocol):
         verificar_integridade: bool = True,
         auditor: Optional[ProtocoloAuditoria] = None,
     ) -> Dict[str, Any]:
+        ...
+
+
+class ProtocoloRastreadorGit(Protocol):
+    """Contrato para correlação de arquivos de pacotes com histórico de commits Git."""
+
+    def obter_commits_arquivos(
+        self,
+        caminhos: Sequence[str],
+        caminho_repo: Optional[CaminhoPath] = None,
+        caminhos_referencia: Sequence[CaminhoPath] = (),
+        limite_commits: int = 5,
+        mapa_origens: Optional[Dict[str, str]] = None,
+        diffs_por_arquivo: Optional[Dict[str, Sequence[str]]] = None,
+    ) -> Dict[str, List[CommitGitInfo]]:
+        """Retorna os últimos commits associados a cada caminho informado."""
         ...

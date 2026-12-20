@@ -2,9 +2,11 @@
 
 import unittest
 from safepatch.shared.normalizador_java import (
+    candidatos_caminho_interno,
     extrair_declaracao_pacote,
     normalizar_codigo_java,
     remover_cabecalho_cfr,
+    remover_prefixo_container_java,
     sao_codigos_java_equivalentes,
 )
 
@@ -149,6 +151,78 @@ class TestNormalizadorJava(unittest.TestCase):
         }
         """
         self.assertTrue(sao_codigos_java_equivalentes(codigo_descompilado, codigo_humano))
+
+    def test_equivalencia_java_record_multilinha_e_anotacao_value(self):
+        codigo_cfr = """
+        package com.project.dto;
+        import com.fasterxml.jackson.annotation.JsonProperty;
+        public record OverviewResponse(@JsonProperty(value="scope") String scope, @JsonProperty(value="window_days") int windowDays) {
+        }
+        """
+        codigo_humano = """
+        package com.project.dto;
+
+        import com.fasterxml.jackson.annotation.JsonProperty;
+
+        public record OverviewResponse(
+                @JsonProperty("scope") String scope,
+                @JsonProperty("window_days") int windowDays) {}
+        """
+        self.assertTrue(sao_codigos_java_equivalentes(codigo_cfr, codigo_humano))
+
+    def test_remover_prefixo_container_e_candidatos(self):
+        self.assertEqual(
+            remover_prefixo_container_java("BOOT-INF/classes/com/app/Main.class"),
+            "com/app/Main.class",
+        )
+        self.assertEqual(
+            remover_prefixo_container_java("WEB-INF/classes/com/app/Main.class"),
+            "com/app/Main.class",
+        )
+        self.assertEqual(
+            candidatos_caminho_interno("com/app/Main.class"),
+            [
+                "com/app/Main.class",
+                "BOOT-INF/classes/com/app/Main.class",
+                "WEB-INF/classes/com/app/Main.class",
+            ],
+        )
+        self.assertEqual(
+            candidatos_caminho_interno("BOOT-INF/classes/com/app/Main.class"),
+            ["BOOT-INF/classes/com/app/Main.class", "com/app/Main.class"],
+        )
+
+    def test_equivalencia_ruidos_cfr_unicode_anotacoes_duplicadas_encadeamento_e_if(self):
+        codigo_cfr = """
+        package com.app.api;
+        import org.springframework.web.bind.annotation.RequestParam;
+        public class DemoController {
+            @GetMapping(value={"/{id}"})
+            public ResponseEntity<String> get(@RequestParam(name="days", defaultValue="30") int days) {
+                String msg = "campo \\u00e9 obrigat\\u00f3rio";
+                if (msg == null) {
+                    return null;
+                }
+                return ResponseEntity.status((HttpStatusCode)HttpStatus.CREATED).body((Object)msg);
+            }
+            public record Req(@NotNull(message="x") @JsonProperty("id") @NotNull(message="x") String id) {}
+        }
+        """
+        codigo_humano = """
+        package com.app.api;
+        import org.springframework.web.bind.annotation.*;
+        public class DemoController {
+            @GetMapping("/{id}")
+            public ResponseEntity<String> get(@RequestParam(name = "days", defaultValue = "30") int days) {
+                String msg = "campo é obrigatório";
+                if (msg == null) return null;
+                return ResponseEntity.status(HttpStatus.CREATED)
+                        .body(msg);
+            }
+            public record Req(@NotNull(message = "x") @JsonProperty("id") String id) {}
+        }
+        """
+        self.assertTrue(sao_codigos_java_equivalentes(codigo_cfr, codigo_humano))
 
 
 if __name__ == "__main__":

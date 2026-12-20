@@ -3,7 +3,11 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Union
 from safepatch.domain.modelos import ArquivoInfo, ArquivoModificadoInfo, RelatorioComparacao
 from safepatch.domain.protocolos import ProtocoloComparador, ProtocoloDiferenciador
-from safepatch.shared.normalizador_java import sao_codigos_java_equivalentes
+from safepatch.shared.normalizador_java import (
+    PREFIXOS_CONTAINER_JAVA,
+    remover_prefixo_container_java,
+    sao_codigos_java_equivalentes,
+)
 
 CaminhoPath = Union[str, Path]
 
@@ -39,6 +43,42 @@ class ComparadorPacotesConjuntos(ProtocoloComparador):
                 return True
         return False
 
+    @staticmethod
+    def _possui_prefixo_container(inventario: Dict[str, ArquivoInfo]) -> bool:
+        """Verifica se o inventário contém caminhos sob BOOT-INF/classes/ ou WEB-INF/classes/."""
+        return any(caminho.startswith(PREFIXOS_CONTAINER_JAVA) for caminho in inventario)
+
+    @classmethod
+    def _deve_normalizar_prefixos(
+        cls,
+        inventario_base: Dict[str, ArquivoInfo],
+        inventario_alvo: Dict[str, ArquivoInfo],
+    ) -> bool:
+        """Ativa pareamento canônico quando um dos lados é fonte .java ou diverge no prefixo de container."""
+        tem_fonte_java = any(arq.eh_fonte_java for arq in inventario_base.values()) or any(
+            arq.eh_fonte_java for arq in inventario_alvo.values()
+        )
+        if tem_fonte_java:
+            return True
+        return cls._possui_prefixo_container(inventario_base) != cls._possui_prefixo_container(
+            inventario_alvo
+        )
+
+    @staticmethod
+    def _indexar_inventario(
+        inventario: Dict[str, ArquivoInfo], normalizar_prefixos: bool
+    ) -> Dict[str, ArquivoInfo]:
+        """Indexa o inventário pela chave canônica quando necessário, preservando ArquivoInfo original."""
+        if not normalizar_prefixos:
+            return dict(inventario)
+
+        indexado: Dict[str, ArquivoInfo] = {}
+        for caminho, arq in inventario.items():
+            chave = remover_prefixo_container_java(caminho)
+            if chave not in indexado:
+                indexado[chave] = arq
+        return indexado
+
     def comparar(
         self,
         nome_base: str,
@@ -53,7 +93,11 @@ class ComparadorPacotesConjuntos(ProtocoloComparador):
         relatorio = RelatorioComparacao(pacote_base=nome_base, pacote_alvo=nome_alvo)
         diff_engine = diferenciador or self.diferenciador
 
-        todos_caminhos = set(inventario_base.keys()) | set(inventario_alvo.keys())
+        normalizar = self._deve_normalizar_prefixos(inventario_base, inventario_alvo)
+        mapa_base = self._indexar_inventario(inventario_base, normalizar)
+        mapa_alvo = self._indexar_inventario(inventario_alvo, normalizar)
+
+        todos_caminhos = set(mapa_base.keys()) | set(mapa_alvo.keys())
         caminhos_filtrados_base = set()
         caminhos_filtrados_alvo = set()
 
@@ -63,14 +107,14 @@ class ComparadorPacotesConjuntos(ProtocoloComparador):
             if self._deve_ignorar(caminho):
                 relatorio.ignorados.append(caminho)
                 continue
-            if caminho in inventario_base:
+            if caminho in mapa_base:
                 caminhos_filtrados_base.add(caminho)
-            if caminho in inventario_alvo:
+            if caminho in mapa_alvo:
                 caminhos_filtrados_alvo.add(caminho)
 
         # 1. Adicionados: presentes no alvo mas não na base
         for caminho in sorted(caminhos_filtrados_alvo - caminhos_filtrados_base):
-            relatorio.adicionados.append(inventario_alvo[caminho])
+            relatorio.adicionados.append(mapa_alvo[caminho])
 
         # 2. Removidos: presentes na base mas não no alvo
         for caminho in sorted(caminhos_filtrados_base - caminhos_filtrados_alvo):
@@ -79,18 +123,18 @@ class ComparadorPacotesConjuntos(ProtocoloComparador):
                 classe_externa = caminho.split("$")[0] + ".class"
                 if classe_externa in caminhos_filtrados_alvo:
                     continue
-            relatorio.removidos.append(inventario_base[caminho])
+            relatorio.removidos.append(mapa_base[caminho])
 
         # 3. Intersecção: presentes em ambos
         for caminho in sorted(caminhos_filtrados_base & caminhos_filtrados_alvo):
-            arq_base = inventario_base[caminho]
-            arq_alvo = inventario_alvo[caminho]
+            arq_base = mapa_base[caminho]
+            arq_alvo = mapa_alvo[caminho]
 
             if arq_base.hash_sha256 == arq_alvo.hash_sha256:
                 relatorio.inalterados.append(arq_alvo)
             elif (arq_base.eh_fonte_java or arq_alvo.eh_fonte_java) and diff_engine and caminho_base and caminho_alvo:
-                linhas_base = diff_engine.obter_linhas(caminho_base, caminho)
-                linhas_alvo = diff_engine.obter_linhas(caminho_alvo, caminho)
+                linhas_base = diff_engine.obter_linhas(caminho_base, arq_base.caminho)
+                linhas_alvo = diff_engine.obter_linhas(caminho_alvo, arq_alvo.caminho)
                 if (
                     linhas_base is not None
                     and linhas_alvo is not None

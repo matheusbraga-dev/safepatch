@@ -9,7 +9,17 @@ from safepatch.config.configuracoes import CONFIGURACOES_PADRAO, ConfiguracoesSa
 from safepatch.domain.excecoes import LimiteTamanhoExcedidoError
 from safepatch.domain.protocolos import ProtocoloDescompilador, ProtocoloDiferenciador
 from safepatch.infrastructure.descompilador.executor_cfr import DescompiladorCFR
-from safepatch.shared.normalizador_java import remover_cabecalho_cfr
+from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import (
+    caminho_dentro_da_raiz,
+    ler_entrada_zip_segura,
+)
+from safepatch.shared.normalizador_java import (
+    candidatos_caminho_interno,
+    extrair_declaracao_pacote,
+    normalizar_linhas_para_diff_java,
+    remover_cabecalho_cfr,
+    remover_prefixo_container_java,
+)
 
 CaminhoPath = Union[str, Path]
 
@@ -29,31 +39,65 @@ class MotorDiff(ProtocoloDiferenciador):
         self, caminho_dir: Path, caminho_interno: str
     ) -> Optional[Path]:
         """Localiza o arquivo correspondente em um diretório ou workspace (mapeando .class -> .java e resources)."""
-        # 1. Caminho direto
-        candidato = caminho_dir / caminho_interno
-        if candidato.is_file():
-            return candidato
+        # Rejeita caminhos absolutos ou com escape via '..' fora da raiz
+        if Path(caminho_interno).is_absolute():
+            return None
+
+        # 1. Caminho direto (com e sem prefixo de container)
+        for candidato_rel in (caminho_interno, remover_prefixo_container_java(caminho_interno)):
+            candidato = caminho_dir / candidato_rel
+            if caminho_dentro_da_raiz(caminho_dir, candidato) and candidato.is_file():
+                return candidato
+
+        caminho_sem_prefixo = remover_prefixo_container_java(caminho_interno)
+        if Path(caminho_sem_prefixo).is_absolute() or ".." in Path(caminho_sem_prefixo).parts:
+            return None
 
         # 2. Se for .class, procura a versão correspondente em .java
-        if caminho_interno.endswith(".class"):
-            caminho_java = caminho_interno[:-6] + ".java"
-            # 2.1 Direto na pasta
-            candidato_java = caminho_dir / caminho_java
-            if candidato_java.is_file():
-                return candidato_java
-            # 2.2 Sob src/main/java
-            candidato_maven = caminho_dir / "src" / "main" / "java" / caminho_java
-            if candidato_maven.is_file():
-                return candidato_maven
-            # 2.3 Sob src/test/java
-            candidato_test = caminho_dir / "src" / "test" / "java" / caminho_java
-            if candidato_test.is_file():
-                return candidato_test
+        if caminho_sem_prefixo.endswith(".class"):
+            caminho_java = caminho_sem_prefixo[:-6] + ".java"
+            nome_java = Path(caminho_java).name
+            # 2.1 Direto na pasta e estruturas padrão Maven/Gradle
+            for base_rel in ("", "src/main/java", "src/test/java", "main/java", "test/java"):
+                candidato_java = (caminho_dir / base_rel / caminho_java) if base_rel else (caminho_dir / caminho_java)
+                if caminho_dentro_da_raiz(caminho_dir, candidato_java) and candidato_java.is_file():
+                    return candidato_java
+
+            # 2.2 Busca direta pelo nome do arquivo quando caminho_dir já aponta para um subpacote (ex: .../content/api)
+            candidato_direto_nome = caminho_dir / nome_java
+            if caminho_dentro_da_raiz(caminho_dir, candidato_direto_nome) and candidato_direto_nome.is_file():
+                pacote_esperado = caminho_java[: -len(nome_java)].strip("/").replace("/", ".")
+                pacote_real = extrair_declaracao_pacote(
+                    candidato_direto_nome.read_text(encoding="utf-8-sig", errors="replace")
+                )
+                if not pacote_esperado or pacote_real == pacote_esperado:
+                    return candidato_direto_nome
+
+            # 2.3 Busca recursiva por sufixo ou pacote (ex: workspace raiz multi-módulo ou .../src)
+            for encontrado in caminho_dir.rglob(nome_java):
+                if not encontrado.is_file() or not caminho_dentro_da_raiz(caminho_dir, encontrado):
+                    continue
+                if encontrado.as_posix().endswith(caminho_java):
+                    return encontrado
+
+            # 2.4 Fallback para .class em diretórios como target/ ou target/classes
+            nome_class = Path(caminho_sem_prefixo).name
+            candidato_classes = caminho_dir / "classes" / caminho_sem_prefixo
+            if caminho_dentro_da_raiz(caminho_dir, candidato_classes) and candidato_classes.is_file():
+                return candidato_classes
+            for encontrado in caminho_dir.rglob(nome_class):
+                if (
+                    encontrado.is_file()
+                    and caminho_dentro_da_raiz(caminho_dir, encontrado)
+                    and encontrado.as_posix().endswith(caminho_sem_prefixo)
+                ):
+                    return encontrado
 
         # 3. Se for recurso, procura sob src/main/resources
-        candidato_res = caminho_dir / "src" / "main" / "resources" / caminho_interno
-        if candidato_res.is_file():
-            return candidato_res
+        for base_rel in ("src/main/resources", "main/resources"):
+            candidato_res = caminho_dir / base_rel / caminho_sem_prefixo
+            if caminho_dentro_da_raiz(caminho_dir, candidato_res) and candidato_res.is_file():
+                return candidato_res
 
         return None
 
@@ -78,14 +122,15 @@ class MotorDiff(ProtocoloDiferenciador):
                 raw_bytes = arquivo_alvo.read_bytes()
             else:
                 with zipfile.ZipFile(caminho_pacote_path, "r") as zf:
-                    info = zf.getinfo(caminho_interno)
-                    if info.file_size > self.configuracoes.tamanho_maximo_descompactado:
-                        raise LimiteTamanhoExcedidoError(
-                            caminho_interno,
-                            info.file_size,
-                            self.configuracoes.tamanho_maximo_descompactado,
-                        )
-                    raw_bytes = zf.read(caminho_interno)
+                    raw_bytes = ler_entrada_zip_segura(
+                        zf,
+                        candidatos_caminho_interno(caminho_interno),
+                        caminho_interno,
+                        self.configuracoes.tamanho_maximo_descompactado,
+                        self.configuracoes.tamanho_bloco,
+                    )
+                    if raw_bytes is None:
+                        return None
 
             # Se contiver bytes nulos, consideramos arquivo binário
             if b"\x00" in raw_bytes:
@@ -97,6 +142,8 @@ class MotorDiff(ProtocoloDiferenciador):
                     return [linha + "\n" for linha in texto.splitlines()]
                 except UnicodeDecodeError:
                     continue
+        except LimiteTamanhoExcedidoError:
+            raise
         except Exception:
             return None
 
@@ -121,7 +168,10 @@ class MotorDiff(ProtocoloDiferenciador):
             arquivo_disco = self._localizar_arquivo_em_diretorio(caminho_pacote_path, caminho_interno)
             if arquivo_disco and arquivo_disco.is_file():
                 if arquivo_disco.name.endswith(".class"):
-                    linhas = self.descompilador.descompilar(caminho_pacote_path, caminho_interno)
+                    if arquivo_disco == caminho_pacote_path / caminho_interno:
+                        linhas = self.descompilador.descompilar(caminho_pacote_path, caminho_interno)
+                    else:
+                        linhas = self.descompilador.descompilar(arquivo_disco.parent, arquivo_disco.name)
                     return remover_cabecalho_cfr(linhas) if linhas else None
                 try:
                     texto = arquivo_disco.read_text(encoding="utf-8-sig", errors="replace").lstrip("\ufeff")
@@ -165,16 +215,25 @@ class MotorDiff(ProtocoloDiferenciador):
         if caminho_interno.endswith(".class") and caminho_base_path.is_file():
             label_a = f"a/{caminho_interno} (descompilado)"
 
-        # Se o pacote alvo for um diretório/workspace com arquivo .java, rotula com caminho do fonte local
+        # Se o pacote alvo for um diretório/workspace ou arquivo .java, rotula e reduz ruído CFR no diff
+        eh_java_vs_class = False
         caminho_alvo_path = Path(caminho_alvo).resolve()
-        if caminho_alvo_path.is_dir():
+        if caminho_alvo_path.is_file() and caminho_alvo_path.name.endswith(".java"):
+            eh_java_vs_class = True
+            label_b = f"b/{caminho_alvo_path.name}"
+        elif caminho_alvo_path.is_dir():
             arquivo_disco = self._localizar_arquivo_em_diretorio(caminho_alvo_path, caminho_interno)
             if arquivo_disco and arquivo_disco.name.endswith(".java"):
+                eh_java_vs_class = True
                 try:
                     rel_alvo = arquivo_disco.relative_to(caminho_alvo_path).as_posix()
                     label_b = f"b/{rel_alvo}"
                 except ValueError:
                     label_b = f"b/{arquivo_disco.name}"
+
+        if eh_java_vs_class and caminho_interno.endswith(".class"):
+            linhas_base = normalizar_linhas_para_diff_java(linhas_base)
+            linhas_alvo = normalizar_linhas_para_diff_java(linhas_alvo)
 
         diff = list(
             difflib.unified_diff(

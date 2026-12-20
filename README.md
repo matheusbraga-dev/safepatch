@@ -427,6 +427,9 @@ pip install "safepatch[mcp]"
 * `obter_diff_arquivo`: Gera o diff unificado (inclusive Java descompilado via CFR) de uma classe/arquivo específico — ideal para comparar um `.jar` de produção com o workspace e cruzar com `git log` / `git diff` na IDE.
 * `gerar_relatorio`: Exporta o relatório completo em `html`, `json` ou `markdown` dentro do diretório permitido.
 * `consultar_auditoria`: Lê os registros recentes de `~/.safepatch/.auditoria.jsonl`.
+* `rastrear_commits`: Rastreia os últimos commits Git associados às classes ou arquivos alterados (com `limite_commits` e `caminho_repo_git` configuráveis).
+
+> **Correlação Git na CLI**: Use `--com-commits` (`--limite-commits <n>` e `--repo-git <pasta>`) no `safepatch comparar` para exibir os commits no Console, JSON, Markdown e HTML.
 
 > **Segurança**: Na v1, as ferramentas MCP operam exclusivamente em arquivos locais (destinos SSH são bloqueados) e respeitam o confinamento opcional de `--mcp-raiz` / `SAFEPATCH_MCP_ROOT`.
 
@@ -452,6 +455,9 @@ pip install "safepatch[mcp]"
 | `--md`, `--markdown` | - | `string` | Caminho do arquivo para salvar o relatório em formato Markdown. |
 | `--html` | - | `string` | Caminho do arquivo para salvar o dashboard interativo em HTML. |
 | `--fail-on-conflict` | - | `flag` | Encerra com código de saída `2` caso haja arquivos modificados. |
+| `--com-commits` | `--with-commits` | `flag` | Correlaciona arquivos alterados com os últimos commits no Git local. |
+| `--limite-commits` | `--commits-limit` | `int` | Quantidade máxima de commits por arquivo com `--com-commits` (padrão: `5`). |
+| `--repo-git` | `--git-repo` | `string` | Caminho do repositório Git local (quando diferente de `--alvo`/diretório atual). |
 | `--chave-ssh` | `--ssh-key` | `string` | Caminho para a chave privada SSH (`~/.ssh/id_rsa`, `.pem`). |
 | `--porta-ssh` | `--ssh-port` | `int` | Porta do servidor SSH remoto (padrão: `22`). |
 | `--senha-ssh` | `--ssh-password` | `string` | Senha para autenticação no servidor SSH (se aplicável). |

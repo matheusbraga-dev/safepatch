@@ -67,8 +67,11 @@ class ExportadorMarkdown(ProtocoloExportador):
             if incluir_diff and diff_motor and caminho_base and caminho_alvo:
                 linhas.append("### Detalhes das Alterações (Diff Estilo Git)\n")
                 for m in relatorio.modificados:
+                    linhas_pre = relatorio.diffs_precomputados.get(m.caminho)
                     diff_linhas = "".join(
-                        diff_motor.diff_modificado(caminho_base, caminho_alvo, m.caminho)
+                        linhas_pre
+                        if linhas_pre is not None
+                        else diff_motor.diff_modificado(caminho_base, caminho_alvo, m.caminho)
                     )
                     linhas.append(
                         f"<details><summary><b>Diff:</b> <code>{m.caminho}</code></summary>\n"
@@ -122,6 +125,21 @@ class ExportadorMarkdown(ProtocoloExportador):
             linhas.append("## [*] Arquivos Ignorados\n")
             for ig in relatorio.ignorados:
                 linhas.append(f"- `{ig}`")
+            linhas.append("")
+
+        # 5. Commits Git correlacionados
+        if relatorio.commits_por_arquivo:
+            linhas.append("## Histórico de Commits Git (Correlação)\n")
+            for caminho_arq, commits in relatorio.commits_por_arquivo.items():
+                linhas.append(f"- **`{caminho_arq}`**")
+                for c in commits:
+                    data_curta = c.data_iso[:10] if len(c.data_iso) >= 10 else c.data_iso
+                    marcador = ""
+                    if getattr(c, "origem_diff", False):
+                        qtd = getattr(c, "linhas_no_diff", 0)
+                        detalhe = f" · {qtd} linha(s)" if qtd > 0 else ""
+                        marcador = f" **[MODIFICOU O DIFF{detalhe}]**"
+                    linhas.append(f"  - `{c.hash_curto}`{marcador} | {data_curta} | {c.autor} — {c.mensagem}")
             linhas.append("")
 
         return "\n".join(linhas)

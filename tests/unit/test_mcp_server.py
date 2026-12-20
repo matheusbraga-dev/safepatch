@@ -112,6 +112,34 @@ class TestFerramentasMCP(unittest.TestCase):
             self.assertEqual(len(historico), 1)
             self.assertEqual(historico[0]["operacao"], "comparacao")
 
+    def test_rastrear_commits_e_comparar_com_commits_mcp(self):
+        from safepatch.domain.modelos import CommitGitInfo
+
+        mock_commits = {
+            "com/example/dto/UserDTO.class": [
+                CommitGitInfo("abc1234", "Matheus", "2026-12-20T01:00:00", "feat: ajuste DTO")
+            ]
+        }
+        with patch(
+            "safepatch.infrastructure.git.rastreador_git.RastreadorGit.obter_commits_arquivos",
+            return_value=mock_commits,
+        ):
+            res_git = mcp_server.executar_rastrear_commits(
+                caminhos=["com/example/dto/UserDTO.class"],
+                limite_commits=3,
+            )
+            self.assertEqual(res_git["limite_commits"], 3)
+            self.assertEqual(res_git["commits_por_arquivo"]["com/example/dto/UserDTO.class"][0]["hash"], "abc1234")
+
+            res_comp = mcp_server.executar_comparar_pacotes(
+                caminho_base=str(SAMPLE_BASE),
+                caminho_alvo=str(SAMPLE_ALVO),
+                incluir_commits=True,
+                limite_commits=3,
+                desativar_auditoria=True,
+            )
+            self.assertEqual(res_comp["modificados"][0]["commits"][0]["hash"], "abc1234")
+
 
 class TestInicializacaoServidorMCP(unittest.TestCase):
     def test_erro_amigavel_quando_mcp_nao_instalado(self):
@@ -148,7 +176,13 @@ class TestInicializacaoServidorMCP(unittest.TestCase):
             self.assertEqual(codigo, 0)
             self.assertEqual(
                 set(tools_registradas.keys()),
-                {"comparar_pacotes", "obter_diff_arquivo", "gerar_relatorio", "consultar_auditoria"},
+                {
+                    "comparar_pacotes",
+                    "obter_diff_arquivo",
+                    "gerar_relatorio",
+                    "consultar_auditoria",
+                    "rastrear_commits",
+                },
             )
 
 

@@ -87,6 +87,8 @@ class RenderizadorConsole:
 
                 self._imprimir(f"    {arq.caminho}{origem_extra} {self.cor_ciano}{detalhe_delta}{self.reset}")
 
+                self._imprimir_commits(relatorio.commits_por_arquivo.get(arq.caminho, []))
+
                 if self.mostrar_diff:
                     linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
                     if linhas_diff is None and self.diferenciador and self.caminho_base and self.caminho_alvo:
@@ -107,6 +109,7 @@ class RenderizadorConsole:
             itens = relatorio.adicionados if self.limite is None else relatorio.adicionados[: self.limite]
             for arq in itens:
                 self._imprimir(f"    {arq.caminho} ({arq.tamanho_formatado})")
+                self._imprimir_commits(relatorio.commits_por_arquivo.get(arq.caminho, []))
                 if self.mostrar_diff:
                     linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
                     if linhas_diff is None and self.diferenciador and self.caminho_alvo:
@@ -125,6 +128,7 @@ class RenderizadorConsole:
             itens = relatorio.removidos if self.limite is None else relatorio.removidos[: self.limite]
             for arq in itens:
                 self._imprimir(f"    {arq.caminho} ({arq.tamanho_formatado})")
+                self._imprimir_commits(relatorio.commits_por_arquivo.get(arq.caminho, []))
                 if self.mostrar_diff:
                     linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
                     if linhas_diff is None and self.diferenciador and self.caminho_base:
@@ -144,3 +148,16 @@ class RenderizadorConsole:
                 self._imprimir(f"    {ig}")
 
         self._imprimir("\n")
+
+    def _imprimir_commits(self, commits) -> None:
+        """Exibe commits correlacionados, destacando os autores diretos do diff."""
+        for c in commits:
+            data_curta = c.data_iso[:10] if len(c.data_iso) >= 10 else c.data_iso
+            marcador_diff = ""
+            if getattr(c, "origem_diff", False):
+                qtd = getattr(c, "linhas_no_diff", 0)
+                detalhe_linhas = f" · {qtd} linha(s)" if qtd > 0 else ""
+                marcador_diff = f" {self.cor_amarelo}[MODIFICOU O DIFF{detalhe_linhas}]{self.reset}"
+            self._imprimir(
+                f"      {self.cor_azul}• {c.hash_curto}{self.reset}{marcador_diff} | {data_curta} | {c.autor} | {c.mensagem}"
+            )

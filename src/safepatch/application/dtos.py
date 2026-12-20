@@ -26,3 +26,6 @@ class ParametrosComparacao:
     dir_copia_local: Optional[str] = None
     desativar_auditoria: bool = False
     caminho_auditoria: Optional[CaminhoPath] = None
+    incluir_commits: bool = False
+    limite_commits: int = 5
+    caminho_repo_git: Optional[CaminhoPath] = None

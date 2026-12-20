@@ -1,7 +1,178 @@
 """Utilitários de normalização e extração semântica para código-fonte Java."""
 
 import re
-from typing import List, Optional
+from typing import List, Optional, Tuple
+
+PREFIXOS_CONTAINER_JAVA: Tuple[str, ...] = ("BOOT-INF/classes/", "WEB-INF/classes/")
+
+
+def remover_prefixo_container_java(caminho: str) -> str:
+    """Remove prefixos padrão de containers Java (BOOT-INF/classes/, WEB-INF/classes/)."""
+    limpo = caminho.replace("\\", "/").lstrip("/")
+    for prefixo in PREFIXOS_CONTAINER_JAVA:
+        if limpo.startswith(prefixo):
+            return limpo[len(prefixo) :]
+    return limpo
+
+
+def candidatos_caminho_interno(caminho_interno: str) -> List[str]:
+    """Gera candidatos de caminho interno considerando prefixos de fat JAR/WAR."""
+    limpo = caminho_interno.replace("\\", "/").lstrip("/")
+    candidatos = [limpo]
+    sem_prefixo = remover_prefixo_container_java(limpo)
+    if sem_prefixo != limpo:
+        candidatos.append(sem_prefixo)
+    else:
+        for prefixo in PREFIXOS_CONTAINER_JAVA:
+            candidatos.append(f"{prefixo}{sem_prefixo}")
+    return candidatos
+
+
+def _decodificar_escapes_unicode(codigo: str) -> str:
+    """Converte escapes Unicode \\uXXXX emitidos pelo CFR para caracteres equivalentes."""
+    return re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), codigo)
+
+
+def _normalizar_espacos_anotacao(match: re.Match) -> str:
+    """Remove espaços ao redor de '=' fora de strings nos atributos de uma anotação."""
+    nome = match.group(1)
+    corpo = match.group(2)
+    partes: List[str] = []
+    em_str: Optional[str] = None
+    i = 0
+    while i < len(corpo):
+        ch = corpo[i]
+        if em_str:
+            partes.append(ch)
+            if ch == "\\" and i + 1 < len(corpo):
+                partes.append(corpo[i + 1])
+                i += 2
+                continue
+            if ch == em_str:
+                em_str = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            em_str = ch
+            partes.append(ch)
+            i += 1
+            continue
+        if ch == "=":
+            while partes and partes[-1] == " ":
+                partes.pop()
+            partes.append("=")
+            i += 1
+            while i < len(corpo) and corpo[i] == " ":
+                i += 1
+            continue
+        partes.append(ch)
+        i += 1
+    return f"@{nome}({''.join(partes)})"
+
+
+def _normalizar_anotacoes_valor_unico(codigo: str) -> str:
+    """Padroniza @Anotacao(value=...), @Anotacao(value={...}) e espaços em atributos."""
+    codigo = re.sub(r'@(\w+)\(\s*(?:value\s*=\s*)?\{\s*("[^"]*")\s*\}\s*\)', r"@\1(\2)", codigo)
+    codigo = re.sub(r"@(\w+)\(\s*value\s*=\s*", r"@\1(", codigo)
+    return re.sub(r"@(\w+)\(([^()]*)\)", _normalizar_espacos_anotacao, codigo)
+
+
+def _remover_anotacoes_duplicadas_cfr(codigo: str) -> str:
+    """Remove anotações idênticas repetidas pelo CFR em componentes de record."""
+    padrao_seq = re.compile(r"((?:@\w+(?:\([^)]*\))?[ \t]+){2,})")
+
+    def dedup(m: re.Match) -> str:
+        tokens = re.findall(r"@\w+(?:\([^)]*\))?", m.group(1))
+        vistos = set()
+        unicos: List[str] = []
+        for tok in tokens:
+            if tok not in vistos:
+                vistos.add(tok)
+                unicos.append(tok)
+        return " ".join(unicos) + " "
+
+    return padrao_seq.sub(dedup, codigo)
+
+
+def _unir_chamadas_encadeadas(codigo: str) -> str:
+    """Une chamadas encadeadas quebradas em múltiplas linhas (ex: '\\n    .orElse(null)')."""
+    return re.sub(r"\r?\n[ \t]*(\.)", r"\1", codigo)
+
+
+def _normalizar_if_instrucao_unica(codigo: str) -> str:
+    """Padroniza 'if (cond) { stmt; }' de linha única para 'if (cond) stmt;'."""
+    return re.sub(
+        r"\bif\s*\(([^()\n]+)\)\s*\{\s*\r?\n?\s*([^\n{};]+;)\s*\r?\n?\s*\}",
+        r"if (\1) \2",
+        codigo,
+    )
+
+
+def _compactar_cabecalhos_multilinhas(codigo: str) -> str:
+    """Compacta declarações de record/métodos com parênteses balanceados em múltiplas linhas."""
+    resultado: List[str] = []
+    i = 0
+    tamanho = len(codigo)
+    em_string: Optional[str] = None
+
+    while i < tamanho:
+        ch = codigo[i]
+        if em_string:
+            resultado.append(ch)
+            if ch == "\\" and i + 1 < tamanho:
+                resultado.append(codigo[i + 1])
+                i += 2
+                continue
+            if ch == em_string:
+                em_string = None
+            i += 1
+            continue
+
+        if ch in ('"', "'"):
+            em_string = ch
+            resultado.append(ch)
+            i += 1
+            continue
+
+        if ch == "(":
+            # Verifica se há quebra de linha dentro deste grupo de parênteses balanceados
+            profundidade = 1
+            j = i + 1
+            str_interna: Optional[str] = None
+            tem_quebra = False
+            while j < tamanho and profundidade > 0:
+                c = codigo[j]
+                if str_interna:
+                    if c == "\\" and j + 1 < tamanho:
+                        j += 2
+                        continue
+                    if c == str_interna:
+                        str_interna = None
+                else:
+                    if c in ('"', "'"):
+                        str_interna = c
+                    elif c == "(":
+                        profundidade += 1
+                    elif c == ")":
+                        profundidade -= 1
+                    elif c in ("\n", "\r"):
+                        tem_quebra = True
+                j += 1
+
+            if profundidade == 0 and tem_quebra:
+                conteudo_interno = codigo[i + 1 : j - 1]
+                # Compacta apenas fora de literais de string
+                compactado = " ".join(conteudo_interno.split())
+                compactado = re.sub(r"\(\s+", "(", compactado)
+                compactado = re.sub(r"\s+\)", ")", compactado)
+                resultado.append(f"({compactado})")
+                i = j
+                continue
+
+        resultado.append(ch)
+        i += 1
+
+    return "".join(resultado)
 
 
 def extrair_declaracao_pacote(conteudo: str) -> str:
@@ -35,10 +206,10 @@ def _normalizar_parametros_metodos(codigo: str) -> str:
 
     codigo_mascarado = re.sub(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'', mascarar_str, codigo)
 
-    # 2. Padrão para cabeçalho de método ou construtor Java
+    # 2. Padrão para cabeçalho de método ou construtor Java (sem quantificadores \s sobrepostos)
     padrao_cabecalho = re.compile(
-        r"((?:public|protected|private|static|final|synchronized|abstract|\s)*"
-        r"[\w<>\[\],\s]+\s+(\w+)\s*\(([^)]*)\)\s*(?:throws\s+[\w\s,]+)?\s*\{)",
+        r"((?:(?:public|protected|private|static|final|synchronized|abstract)\s+)*"
+        r"[\w<>\[\],]+(?:\s+[\w<>\[\],]+)*\s+(\w+)\s*\(([^)]*)\)\s*(?:throws\s+[\w\s,]+)?\s*\{)",
         re.MULTILINE,
     )
 
@@ -137,13 +308,23 @@ def normalizar_codigo_java(codigo: str) -> str:
     # os tipos reais utilizados continuam validados nas declarações e corpos de métodos)
     codigo = re.sub(r"^\s*import\s+[\w\.\*]+;\s*$", "", codigo, flags=re.MULTILINE)
 
-    # 6. Normaliza nomes de parâmetros de métodos/construtores
+    # 6. Padroniza escapes Unicode, anotações, cabeçalhos multilinhas e chamadas encadeadas
+    codigo = _decodificar_escapes_unicode(codigo)
+    codigo = _normalizar_anotacoes_valor_unico(codigo)
+    codigo = _compactar_cabecalhos_multilinhas(codigo)
+    codigo = _remover_anotacoes_duplicadas_cfr(codigo)
+    codigo = _unir_chamadas_encadeadas(codigo)
+    codigo = _normalizar_if_instrucao_unica(codigo)
+
+    # 7. Normaliza nomes de parâmetros de métodos/construtores
     codigo = _normalizar_parametros_metodos(codigo)
 
-    # 7. Normaliza uso do qualificador 'this.'
+    # 8. Normaliza uso do qualificador 'this.', casts sintéticos do CFR e chaves vazias
     codigo = re.sub(r"\bthis\.", "", codigo)
+    codigo = re.sub(r"\((?:Object|HttpStatusCode|CharSequence|Serializable)\)\s*", "", codigo)
+    codigo = re.sub(r"\{\s*\}", "{}", codigo)
 
-    # 8. Normaliza espaçamento linha a linha
+    # 9. Normaliza espaçamento linha a linha
     linhas_normalizadas: List[str] = []
     for linha in codigo.splitlines():
         linha_limpa = " ".join(linha.strip().split())
@@ -151,6 +332,32 @@ def normalizar_codigo_java(codigo: str) -> str:
             linhas_normalizadas.append(linha_limpa)
 
     return "\n".join(linhas_normalizadas)
+
+
+def normalizar_linhas_para_diff_java(linhas: List[str]) -> List[str]:
+    """Normaliza ruídos de descompilação CFR mantendo indentação e nomes originais para diff legível."""
+    codigo = "".join(linhas).replace("\ufeff", "")
+    codigo = re.sub(r"/\*.*?\*/", "", codigo, flags=re.DOTALL)
+    codigo = re.sub(r"//.*", "", codigo)
+    codigo = re.sub(r"^\s*@Override\b\s*", "", codigo, flags=re.MULTILINE)
+    codigo = re.sub(r"^\s*import\s+[\w\.\*]+;\s*$", "", codigo, flags=re.MULTILINE)
+    codigo = _decodificar_escapes_unicode(codigo)
+    codigo = _normalizar_anotacoes_valor_unico(codigo)
+    codigo = _compactar_cabecalhos_multilinhas(codigo)
+    codigo = _remover_anotacoes_duplicadas_cfr(codigo)
+    codigo = _unir_chamadas_encadeadas(codigo)
+    codigo = _normalizar_if_instrucao_unica(codigo)
+    codigo = re.sub(r"\bthis\.", "", codigo)
+    codigo = re.sub(r"\((?:Object|HttpStatusCode|CharSequence|Serializable)\)\s*", "", codigo)
+
+    resultado: List[str] = []
+    for linha in codigo.splitlines():
+        conteudo = " ".join(linha.strip().split())
+        if not conteudo:
+            continue
+        indent = linha[: len(linha) - len(linha.lstrip(" \t"))]
+        resultado.append(f"{indent}{conteudo}\n")
+    return resultado
 
 
 def remover_cabecalho_cfr(linhas: List[str]) -> List[str]:

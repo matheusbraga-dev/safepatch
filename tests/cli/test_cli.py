@@ -645,6 +645,30 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(executar_cli(["--help"]), 0)
             self.assertNotIn("\033[", out_env_nc.getvalue())
 
+        # 9. --com-commits com --limite-commits e --repo-git em comparar
+        from safepatch.domain.modelos import CommitGitInfo
+        mock_git = {
+            "com/example/dto/UserDTO.class": [
+                CommitGitInfo("123abcd", "Dev", "2026-12-20T01:00:00", "fix: ajuste via CLI")
+            ]
+        }
+        with patch("safepatch.infrastructure.git.rastreador_git.RastreadorGit.obter_commits_arquivos", return_value=mock_git) as mock_obter, \
+             patch("sys.stdout", new_callable=io.StringIO) as out_cli_git, \
+             patch("sys.stderr", new_callable=io.StringIO):
+            codigo_git = executar_cli([
+                "comparar",
+                str(SAMPLE_BASE),
+                str(SAMPLE_ALVO),
+                "--com-commits",
+                "--limite-commits", "3",
+                "--repo-git", ".",
+                "--json", "-",
+            ])
+            self.assertEqual(codigo_git, 0)
+            dados_git = json.loads(out_cli_git.getvalue())
+            self.assertEqual(dados_git["modificados"][0]["commits"][0]["hash"], "123abcd")
+            self.assertEqual(mock_obter.call_args[1]["limite_commits"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

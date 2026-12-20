@@ -119,6 +119,43 @@ class TestExporters(unittest.TestCase):
         self.assertIn("+linha nova", md)
         self.assertIn("-linha antiga", md)
 
+    def test_exportadores_incluem_commits_git_com_sanitizacao_html(self):
+        from safepatch.domain.modelos import CommitGitInfo
+
+        arq_mod = ArquivoModificadoInfo(
+            "com/ex/UserDTO.class",
+            ArquivoInfo("com/ex/UserDTO.class", "hb", 10),
+            ArquivoInfo("com/ex/UserDTO.class", "ha", 12),
+        )
+        arq_add = ArquivoInfo("Novo.java", "hn", 20)
+        commits = [
+            CommitGitInfo("abc1234", "Ana<script>", "2026-12-20T01:00:00-03:00", 'feat: ajusta <img src=x onerror=alert(1)>', origem_diff=True, linhas_no_diff=3),
+        ]
+        relatorio = RelatorioComparacao(
+            pacote_base="base.jar",
+            pacote_alvo="alvo.jar",
+            modificados=[arq_mod],
+            adicionados=[arq_add],
+            commits_por_arquivo={"com/ex/UserDTO.class": commits, "Novo.java": commits},
+        )
+
+        dados_json = ExportadorJSON().para_dict(relatorio)
+        self.assertEqual(dados_json["modificados"][0]["commits"][0]["hash"], "abc1234")
+        self.assertTrue(dados_json["modificados"][0]["commits"][0]["origem_diff"])
+        self.assertEqual(dados_json["modificados"][0]["commits"][0]["linhas_no_diff"], 3)
+        self.assertEqual(dados_json["adicionados"][0]["commits"][0]["hash"], "abc1234")
+
+        md = ExportadorMarkdown().para_markdown(relatorio)
+        self.assertIn("Histórico de Commits Git", md)
+        self.assertIn("`abc1234` **[MODIFICOU O DIFF · 3 linha(s)]**", md)
+
+        html = ExportadorHTML().para_html(relatorio)
+        self.assertIn("Commits Git (1)", html)
+        self.assertIn("[MODIFICOU O DIFF · 3 linha(s)]", html)
+        self.assertNotIn("Ana<script>", html)
+        self.assertNotIn("<img src=x", html)
+        self.assertIn("Ana&lt;script&gt;", html)
+
 
 if __name__ == "__main__":
     unittest.main()

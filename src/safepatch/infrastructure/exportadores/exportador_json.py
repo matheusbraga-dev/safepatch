@@ -59,6 +59,9 @@ class ExportadorJSON(ProtocoloExportador):
             }
             if incluir_diff and diff_motor and caminho_alvo:
                 item["diff"] = "".join(diff_motor.diff_adicionado(caminho_alvo, a.caminho))
+            commits_arq = relatorio.commits_por_arquivo.get(a.caminho)
+            if commits_arq:
+                item["commits"] = [c.to_dict() for c in commits_arq]
             resultado["adicionados"].append(item)
 
         for r in relatorio.removidos:
@@ -89,9 +92,13 @@ class ExportadorJSON(ProtocoloExportador):
                 "delta_formatado": m.delta_formatado,
             }
             if incluir_diff and diff_motor and caminho_base and caminho_alvo:
-                item["diff"] = "".join(
-                    diff_motor.diff_modificado(caminho_base, caminho_alvo, m.caminho)
-                )
+                linhas_diff = relatorio.diffs_precomputados.get(m.caminho)
+                if linhas_diff is None:
+                    linhas_diff = diff_motor.diff_modificado(caminho_base, caminho_alvo, m.caminho)
+                item["diff"] = "".join(linhas_diff)
+            commits_arq = relatorio.commits_por_arquivo.get(m.caminho)
+            if commits_arq:
+                item["commits"] = [c.to_dict() for c in commits_arq]
             resultado["modificados"].append(item)
 
         return resultado

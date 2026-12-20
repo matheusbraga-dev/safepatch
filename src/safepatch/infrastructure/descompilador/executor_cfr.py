@@ -10,6 +10,11 @@ from typing import List, Optional, Union
 from safepatch.config.configuracoes import CONFIGURACOES_PADRAO, ConfiguracoesSafePatch
 from safepatch.domain.excecoes import LimiteTamanhoExcedidoError
 from safepatch.domain.protocolos import ProtocoloDescompilador
+from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import (
+    caminho_dentro_da_raiz,
+    ler_entrada_zip_segura,
+)
+from safepatch.shared.normalizador_java import candidatos_caminho_interno
 
 CaminhoPath = Union[str, Path]
 
@@ -54,8 +59,10 @@ class DescompiladorCFR(ProtocoloDescompilador):
 
         try:
             if caminho_pacote_path.is_dir():
+                if Path(caminho_interno).is_absolute():
+                    return None
                 arquivo_alvo = caminho_pacote_path / caminho_interno
-                if not arquivo_alvo.is_file():
+                if not caminho_dentro_da_raiz(caminho_pacote_path, arquivo_alvo) or not arquivo_alvo.is_file():
                     return None
                 tamanho = arquivo_alvo.stat().st_size
                 if tamanho > self.configuracoes.tamanho_maximo_descompactado:
@@ -67,14 +74,15 @@ class DescompiladorCFR(ProtocoloDescompilador):
                 dados_bytecode = arquivo_alvo.read_bytes()
             else:
                 with zipfile.ZipFile(caminho_pacote_path, "r") as zf:
-                    info = zf.getinfo(caminho_interno)
-                    if info.file_size > self.configuracoes.tamanho_maximo_descompactado:
-                        raise LimiteTamanhoExcedidoError(
-                            caminho_interno,
-                            info.file_size,
-                            self.configuracoes.tamanho_maximo_descompactado,
-                        )
-                    dados_bytecode = zf.read(caminho_interno)
+                    dados_bytecode = ler_entrada_zip_segura(
+                        zf,
+                        candidatos_caminho_interno(caminho_interno),
+                        caminho_interno,
+                        self.configuracoes.tamanho_maximo_descompactado,
+                        self.configuracoes.tamanho_bloco,
+                    )
+                    if dados_bytecode is None:
+                        return None
         except Exception:
             return None
 

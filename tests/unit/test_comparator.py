@@ -123,6 +123,90 @@ class TestComparadorPacotesConjuntos(unittest.TestCase):
         self.assertEqual(relatorio.inalterados[0].caminho, "com/example/dto/UserDTO.class")
         self.assertEqual(len(relatorio.modificados), 0)
 
+    def test_comparacao_fat_jar_boot_inf_contra_fonte_java_inalterado(self):
+        from unittest.mock import MagicMock
+
+        base = {
+            "BOOT-INF/classes/com/project/dto/OverviewResponse.class": ArquivoInfo(
+                caminho="BOOT-INF/classes/com/project/dto/OverviewResponse.class",
+                hash_sha256="h_jar",
+                tamanho_bytes=500,
+            ),
+            "BOOT-INF/classes/com/project/dto/OverviewResponse$Item.class": ArquivoInfo(
+                caminho="BOOT-INF/classes/com/project/dto/OverviewResponse$Item.class",
+                hash_sha256="h_inner",
+                tamanho_bytes=300,
+            ),
+        }
+        alvo = {
+            "com/project/dto/OverviewResponse.class": ArquivoInfo(
+                caminho="com/project/dto/OverviewResponse.class",
+                hash_sha256="h_java",
+                tamanho_bytes=420,
+                caminho_origem="OverviewResponse.java",
+            ),
+        }
+
+        diff_mock = MagicMock()
+        diff_mock.obter_linhas.side_effect = [
+            [
+                "package com.project.dto;\n",
+                'public record OverviewResponse(@JsonProperty(value="scope") String scope) {\n',
+                "}\n",
+            ],
+            [
+                "package com.project.dto;\n",
+                "public record OverviewResponse(\n",
+                '        @JsonProperty("scope") String scope) {}\n',
+            ],
+        ]
+
+        comparador = ComparadorPacotesConjuntos(diferenciador=diff_mock)
+        relatorio = comparador.comparar(
+            "app.jar",
+            base,
+            "OverviewResponse.java",
+            alvo,
+            caminho_base="app.jar",
+            caminho_alvo="OverviewResponse.java",
+        )
+
+        self.assertEqual(len(relatorio.adicionados), 0)
+        self.assertEqual(len(relatorio.removidos), 0)
+        self.assertEqual(len(relatorio.modificados), 0)
+        self.assertEqual(len(relatorio.inalterados), 1)
+        diff_mock.obter_linhas.assert_any_call(
+            "app.jar", "BOOT-INF/classes/com/project/dto/OverviewResponse.class"
+        )
+        diff_mock.obter_linhas.assert_any_call(
+            "OverviewResponse.java", "com/project/dto/OverviewResponse.class"
+        )
+
+    def test_comparacao_dois_fat_jars_preserva_prefixo_boot_inf(self):
+        base = {
+            "BOOT-INF/classes/com/app/A.class": ArquivoInfo(
+                caminho="BOOT-INF/classes/com/app/A.class",
+                hash_sha256="h1",
+                tamanho_bytes=10,
+            )
+        }
+        alvo = {
+            "BOOT-INF/classes/com/app/A.class": ArquivoInfo(
+                caminho="BOOT-INF/classes/com/app/A.class",
+                hash_sha256="h2",
+                tamanho_bytes=12,
+            )
+        }
+
+        comparador = ComparadorPacotesConjuntos()
+        relatorio = comparador.comparar("v1.jar", base, "v2.jar", alvo)
+
+        self.assertEqual(len(relatorio.modificados), 1)
+        self.assertEqual(
+            relatorio.modificados[0].caminho,
+            "BOOT-INF/classes/com/app/A.class",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

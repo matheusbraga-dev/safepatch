@@ -7,6 +7,30 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.5.0] - 2026-12-20
+
+### Adicionado
+- **Correlação Exata de Commits Git (`--com-commits` / `git blame`)**:
+  - Novas flags na CLI `--com-commits` (`--with-commits`), `--limite-commits` (`--commits-limit`) e `--repo-git` (`--git-repo`) para associar arquivos divergentes ao histórico Git local.
+  - Atribuição exata via `git blame --porcelain` identificando o commit autor das linhas alteradas no diff (ou alterações locais não commitadas no *working tree* como `WORKING`), com destaque `[MODIFICOU O DIFF · N linha(s)]` no console, Markdown, HTML e JSON.
+  - Nova tool MCP `rastrear_commits` e suporte a `incluir_commits`, `limite_commits` e `caminho_repo_git` em `comparar_pacotes` e `gerar_relatorio` (`RastrearCommitsCasoDeUso` e `ProtocoloRastreadorGit`).
+
+### Corrigido
+- **Pareamento Fat JAR/WAR (`BOOT-INF/classes/`, `WEB-INF/classes/`) vs `.java`**:
+  - `ComparadorPacotesConjuntos` agora realiza pareamento canônico quando um dos lados é código-fonte `.java` ou diverge no prefixo de container, evitando falsos adicionados/removidos e corrigindo a supressão de inner classes (`$`).
+  - `MotorDiff` e `DescompiladorCFR` resolvem entradas com ou sem prefixo de container e localizam arquivos `.java`/`.class` em subdiretórios intermediários (`src/`, `target/`, subpacotes).
+- **Redução de Ruídos de Descompilação CFR**:
+  - `normalizador_java.py` agora normaliza `record`s multilinhas, anotações `@Anotacao(value=...)` / `value={...}` e espaçamento em atributos, anotações duplicadas pelo CFR em `record`s, escapes `\uXXXX`, chamadas encadeadas (`.orElse(...)`), `if` de instrução única e upcasts sintéticos (`(Object)`, `(HttpStatusCode)`, `(CharSequence)`, `(Serializable)`).
+  - Reaproveitamento de `diffs_precomputados` nos exportadores JSON, Markdown e HTML para evitar descompilações duplicadas.
+
+### Segurança
+- **Proteção contra Path Traversal, Zip Bomb e ReDoS**:
+  - Validação `is_relative_to` (`caminho_dentro_da_raiz`) em `MotorDiff` e `DescompiladorCFR` ao resolver arquivos em diretórios locais.
+  - Leitura limitada em blocos (`ler_entrada_zip_segura`) para entradas ZIP contra `file_size` forjado e propagação explícita de `LimiteTamanhoExcedidoError` no `MotorDiff`.
+  - Remoção de quantificadores `\s` sobrepostos em `_normalizar_parametros_metodos` para prevenir backtracking exponencial (ReDoS).
+
+---
+
 ## [1.4.2] - 2026-12-19
 
 ### Corrigido

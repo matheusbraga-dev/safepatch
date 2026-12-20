@@ -6,6 +6,31 @@ from safepatch.shared.formatacao import formatar_bytes, formatar_delta
 
 
 @dataclass(frozen=True)
+class CommitGitInfo:
+    """Metadados resumidos de um commit Git associado a um arquivo."""
+
+    hash_curto: str
+    autor: str
+    data_iso: str
+    mensagem: str
+    origem_diff: bool = False
+    linhas_no_diff: int = 0
+
+    def to_dict(self) -> Dict[str, object]:
+        """Converte o commit para dicionário serializável."""
+        dados: Dict[str, object] = {
+            "hash": self.hash_curto,
+            "autor": self.autor,
+            "data": self.data_iso,
+            "mensagem": self.mensagem,
+        }
+        if self.origem_diff:
+            dados["origem_diff"] = True
+            dados["linhas_no_diff"] = self.linhas_no_diff
+        return dados
+
+
+@dataclass(frozen=True)
 class ArquivoInfo:
     """Metadados de um arquivo contido dentro de um pacote compactado ou código-fonte."""
 
@@ -59,6 +84,7 @@ class RelatorioComparacao:
     modificados: List[ArquivoModificadoInfo] = field(default_factory=list)
     ignorados: List[str] = field(default_factory=list)
     diffs_precomputados: Dict[str, List[str]] = field(default_factory=dict)
+    commits_por_arquivo: Dict[str, List[CommitGitInfo]] = field(default_factory=dict)
 
     @property
     def tem_conflitos(self) -> bool:

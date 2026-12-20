@@ -1,8 +1,11 @@
 """SafePatch: Ferramenta de auditoria e comparação de pacotes compactados (.jar, .war, .zip)."""
 
-__version__ = "1.4.2"
+__version__ = "1.5.0"
 
-from safepatch.application.casos_de_uso import CompararPacotesCasoDeUso
+from safepatch.application.casos_de_uso import (
+    CompararPacotesCasoDeUso,
+    RastrearCommitsCasoDeUso,
+)
 from safepatch.application.dtos import ParametrosComparacao
 from safepatch.domain.excecoes import (
     ArquivoNaoEncontradoError,
@@ -21,6 +24,7 @@ from safepatch.domain.excecoes import (
 from safepatch.domain.modelos import (
     ArquivoInfo,
     ArquivoModificadoInfo,
+    CommitGitInfo,
     RelatorioComparacao,
 )
 from safepatch.domain.protocolos import (
@@ -30,6 +34,7 @@ from safepatch.domain.protocolos import (
     ProtocoloDiferenciador,
     ProtocoloExportador,
     ProtocoloLeitor,
+    ProtocoloRastreadorGit,
     ProtocoloResolvedorRemoto,
 )
 from safepatch.infrastructure.auditoria.gravador_auditoria import (
@@ -44,6 +49,7 @@ from safepatch.infrastructure.diff.motor_diff import MotorDiff
 from safepatch.infrastructure.exportadores.exportador_html import ExportadorHTML
 from safepatch.infrastructure.exportadores.exportador_json import ExportadorJSON
 from safepatch.infrastructure.exportadores.exportador_markdown import ExportadorMarkdown
+from safepatch.infrastructure.git.rastreador_git import RastreadorGit
 from safepatch.infrastructure.leitores.leitor_diretorio import LeitorDiretorio
 from safepatch.infrastructure.leitores.leitor_fonte import LeitorFonteJava
 from safepatch.infrastructure.leitores.leitor_universal import LeitorPacoteUniversal
@@ -61,9 +67,11 @@ __all__ = [
     "__version__",
     "ArquivoInfo",
     "ArquivoModificadoInfo",
+    "CommitGitInfo",
     "RelatorioComparacao",
     "ParametrosComparacao",
     "CompararPacotesCasoDeUso",
+    "RastrearCommitsCasoDeUso",
     "LeitorPacoteZip",
     "LeitorDiretorio",
     "LeitorFonteJava",
@@ -81,7 +89,9 @@ __all__ = [
     "ResolvedorCaminhoRemoto",
     "ProtocoloAuditoria",
     "ProtocoloDescompilador",
+    "ProtocoloRastreadorGit",
     "ProtocoloResolvedorRemoto",
+    "RastreadorGit",
     "GravadorAuditoriaJSONL",
     "CAMINHO_PADRAO_AUDITORIA",
     "SafePatchError",

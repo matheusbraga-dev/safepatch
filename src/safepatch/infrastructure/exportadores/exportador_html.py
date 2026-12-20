@@ -19,6 +19,36 @@ class ExportadorHTML(ProtocoloExportador):
     def __init__(self, diferenciador: Optional[ProtocoloDiferenciador] = None):
         self.diferenciador = diferenciador
 
+    @staticmethod
+    def _renderizar_linha_commits(caminho_escapado: str, commits_arq, tipo: str, colspan: int) -> str:
+        """Renderiza a linha expansível de commits Git para um arquivo."""
+        if not commits_arq:
+            return ""
+        partes = []
+        for c in commits_arq:
+            badge_diff = ""
+            if getattr(c, "origem_diff", False):
+                qtd = getattr(c, "linhas_no_diff", 0)
+                detalhe = f" · {qtd} linha(s)" if qtd > 0 else ""
+                badge_diff = f" <strong style='color:#d97706;'>[MODIFICOU O DIFF{escapar_html(detalhe)}]</strong>"
+            data_curta = c.data_iso[:10] if len(c.data_iso) >= 10 else c.data_iso
+            partes.append(
+                f"<li><code>{escapar_html(c.hash_curto)}</code>{badge_diff} · "
+                f"<span>{escapar_html(data_curta)}</span> · "
+                f"<strong>{escapar_html(c.autor)}</strong> — {escapar_html(c.mensagem)}</li>"
+            )
+        itens_commit = "".join(partes)
+        return f"""
+                <tr class="diff-row" data-tipo="{escapar_html(tipo)}" data-caminho="{caminho_escapado}">
+                    <td colspan="{colspan}">
+                        <details class="diff-details">
+                            <summary>Commits Git ({len(commits_arq)})</summary>
+                            <ul style="margin:0.5rem 0 0 1.25rem;font-size:0.85rem;color:var(--text-muted);">{itens_commit}</ul>
+                        </details>
+                    </td>
+                </tr>
+                """
+
     def para_html(
         self,
         relatorio: RelatorioComparacao,
@@ -50,7 +80,9 @@ class ExportadorHTML(ProtocoloExportador):
                 rotulo_origem = f'<br><small style="color:var(--text-muted)">Fonte: {escapar_html(m.alvo.caminho_origem)}</small>'
 
             if incluir_diff and diff_motor and caminho_base and caminho_alvo:
-                diff_linhas = diff_motor.diff_modificado(caminho_base, caminho_alvo, m.caminho)
+                diff_linhas = relatorio.diffs_precomputados.get(m.caminho)
+                if diff_linhas is None:
+                    diff_linhas = diff_motor.diff_modificado(caminho_base, caminho_alvo, m.caminho)
                 diff_formatado = formatar_diff_html(diff_linhas)
                 diff_row = f"""
                 <tr class="diff-row" data-tipo="modificados" data-caminho="{caminho_escapado}">
@@ -63,6 +95,9 @@ class ExportadorHTML(ProtocoloExportador):
                 </tr>
                 """
 
+            commits_arq = relatorio.commits_por_arquivo.get(m.caminho) or []
+            commits_row = self._renderizar_linha_commits(caminho_escapado, commits_arq, "modificados", colspan=6)
+
             modificados_html += f"""
             <tr class="data-row" data-tipo="modificados" data-caminho="{caminho_escapado}">
                 <td class="col-file"><code title="{caminho_escapado}">{caminho_escapado}</code>{rotulo_origem}</td>
@@ -73,6 +108,7 @@ class ExportadorHTML(ProtocoloExportador):
                 <td><code title="{escapar_html(m.alvo.hash_sha256)}">{escapar_html(m.alvo.hash_sha256[:10])}...</code></td>
             </tr>
             {diff_row}
+            {commits_row}
             """
 
         # 2. Adicionados
@@ -95,6 +131,9 @@ class ExportadorHTML(ProtocoloExportador):
                 </tr>
                 """
 
+            commits_arq = relatorio.commits_por_arquivo.get(a.caminho) or []
+            commits_row = self._renderizar_linha_commits(caminho_escapado, commits_arq, "adicionados", colspan=3)
+
             adicionados_html += f"""
             <tr class="data-row" data-tipo="adicionados" data-caminho="{caminho_escapado}">
                 <td class="col-file"><code title="{caminho_escapado}">{caminho_escapado}</code></td>
@@ -102,6 +141,7 @@ class ExportadorHTML(ProtocoloExportador):
                 <td><code title="{escapar_html(a.hash_sha256)}">{escapar_html(a.hash_sha256[:10])}...</code></td>
             </tr>
             {diff_row}
+            {commits_row}
             """
 
         # 3. Removidos

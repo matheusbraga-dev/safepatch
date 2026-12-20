@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 from safepatch.application.casos_de_uso import (
     CompararPacotesCasoDeUso,
     ConsultarAuditoriaCasoDeUso,
+    RastrearCommitsCasoDeUso,
 )
 from safepatch.application.dtos import ParametrosComparacao
 from safepatch.infrastructure.remoto.uri_ssh import eh_destino_ssh
@@ -48,11 +49,15 @@ def executar_comparar_pacotes(
     ignorar: Optional[List[str]] = None,
     limite: int = 50,
     desativar_auditoria: bool = False,
+    incluir_commits: bool = False,
+    limite_commits: int = 5,
+    caminho_repo_git: Optional[str] = None,
     raiz_permitida: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Compara dois pacotes/diretórios/fontes locais retornando resumo estruturado para contexto de LLM."""
     base = _validar_caminho_local(caminho_base, raiz_permitida)
     alvo = _validar_caminho_local(caminho_alvo, raiz_permitida)
+    repo_git = _validar_caminho_local(caminho_repo_git, raiz_permitida) if caminho_repo_git else None
     limite_efetivo = max(1, int(limite))
 
     caso_de_uso = CompararPacotesCasoDeUso(desativar_auditoria=desativar_auditoria)
@@ -63,11 +68,14 @@ def executar_comparar_pacotes(
         padroes_ignorar=list(ignorar or []),
         incluir_diff=False,
         desativar_auditoria=desativar_auditoria,
+        incluir_commits=incluir_commits,
+        limite_commits=max(1, int(limite_commits)),
+        caminho_repo_git=repo_git,
     )
     relatorio = caso_de_uso.executar(parametros)
 
-    modificados = [
-        {
+    def _serializar_modificado(m: Any) -> Dict[str, Any]:
+        item: Dict[str, Any] = {
             "caminho": m.caminho,
             "tamanho_base": m.base.tamanho_bytes,
             "tamanho_alvo": m.alvo.tamanho_bytes,
@@ -76,12 +84,20 @@ def executar_comparar_pacotes(
             "comparando_fonte_com_bytecode": m.comparando_fonte_com_bytecode,
             "caminho_origem": m.alvo.caminho_origem,
         }
-        for m in relatorio.modificados[:limite_efetivo]
-    ]
-    adicionados = [
-        {"caminho": a.caminho, "tamanho_bytes": a.tamanho_bytes}
-        for a in relatorio.adicionados[:limite_efetivo]
-    ]
+        commits_arq = relatorio.commits_por_arquivo.get(m.caminho)
+        if commits_arq:
+            item["commits"] = [c.to_dict() for c in commits_arq]
+        return item
+
+    def _serializar_adicionado(a: Any) -> Dict[str, Any]:
+        item: Dict[str, Any] = {"caminho": a.caminho, "tamanho_bytes": a.tamanho_bytes}
+        commits_arq = relatorio.commits_por_arquivo.get(a.caminho)
+        if commits_arq:
+            item["commits"] = [c.to_dict() for c in commits_arq]
+        return item
+
+    modificados = [_serializar_modificado(m) for m in relatorio.modificados[:limite_efetivo]]
+    adicionados = [_serializar_adicionado(a) for a in relatorio.adicionados[:limite_efetivo]]
     removidos = [
         {"caminho": r.caminho, "tamanho_bytes": r.tamanho_bytes}
         for r in relatorio.removidos[:limite_efetivo]
@@ -203,6 +219,29 @@ def executar_consultar_auditoria(
     return caso_auditoria.executar(limite=max(1, int(limite)))
 
 
+def executar_rastrear_commits(
+    caminhos: List[str],
+    caminho_repo_git: Optional[str] = None,
+    limite_commits: int = 5,
+    raiz_permitida: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Correlaciona caminhos de arquivos/classes com os últimos commits no Git local."""
+    repo_validado = _validar_caminho_local(caminho_repo_git, raiz_permitida) if caminho_repo_git else None
+    caso_git = RastrearCommitsCasoDeUso()
+    commits_map = caso_git.executar(
+        caminhos=caminhos,
+        caminho_repo_git=repo_validado,
+        limite_commits=max(1, int(limite_commits)),
+    )
+    return {
+        "limite_commits": max(1, int(limite_commits)),
+        "commits_por_arquivo": {
+            arq: [c.to_dict() for c in lista]
+            for arq, lista in commits_map.items()
+        },
+    }
+
+
 def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
     """Instancia e registra todas as tools no servidor FastMCP."""
     if not TEM_MCP or FastMCP is None:
@@ -222,6 +261,9 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
         ignorar: Optional[List[str]] = None,
         limite: int = 50,
         desativar_auditoria: bool = False,
+        incluir_commits: bool = False,
+        limite_commits: int = 5,
+        caminho_repo_git: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Compara pacotes (.jar, .war, .zip), pastas compiladas ou código-fonte .java."""
         return executar_comparar_pacotes(
@@ -231,6 +273,9 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
             ignorar=ignorar,
             limite=limite,
             desativar_auditoria=desativar_auditoria,
+            incluir_commits=incluir_commits,
+            limite_commits=limite_commits,
+            caminho_repo_git=caminho_repo_git,
             raiz_permitida=raiz_path,
         )
 
@@ -283,6 +328,20 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
         return executar_consultar_auditoria(
             limite=limite,
             caminho_auditoria=caminho_auditoria,
+            raiz_permitida=raiz_path,
+        )
+
+    @servidor.tool()
+    def rastrear_commits(
+        caminhos: List[str],
+        caminho_repo_git: Optional[str] = None,
+        limite_commits: int = 5,
+    ) -> Dict[str, Any]:
+        """Rastreia os últimos commits Git associados aos arquivos ou classes informados."""
+        return executar_rastrear_commits(
+            caminhos=caminhos,
+            caminho_repo_git=caminho_repo_git,
+            limite_commits=limite_commits,
             raiz_permitida=raiz_path,
         )
 

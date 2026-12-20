@@ -1,17 +1,18 @@
 """Casos de uso para orquestração da auditoria de pacotes."""
 
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from safepatch.application.dtos import ParametrosComparacao
 from safepatch.domain.excecoes import ArquivoNaoEncontradoError
-from safepatch.domain.modelos import RelatorioComparacao
+from safepatch.domain.modelos import CommitGitInfo, RelatorioComparacao
 from safepatch.domain.protocolos import (
     ProtocoloAuditoria,
     ProtocoloComparador,
     ProtocoloDiferenciador,
     ProtocoloExportador,
     ProtocoloLeitor,
+    ProtocoloRastreadorGit,
     ProtocoloResolvedorRemoto,
 )
 from safepatch.infrastructure.auditoria.gravador_auditoria import GravadorAuditoriaJSONL
@@ -20,6 +21,7 @@ from safepatch.infrastructure.diff.motor_diff import MotorDiff
 from safepatch.infrastructure.exportadores.exportador_html import ExportadorHTML
 from safepatch.infrastructure.exportadores.exportador_json import ExportadorJSON
 from safepatch.infrastructure.exportadores.exportador_markdown import ExportadorMarkdown
+from safepatch.infrastructure.git.rastreador_git import RastreadorGit
 from safepatch.infrastructure.leitores.leitor_universal import LeitorPacoteUniversal
 from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
 from safepatch.shared.sanitizacao import mascarar_uri_ssh
@@ -43,6 +45,7 @@ class CompararPacotesCasoDeUso:
         resolvedor_remoto: Optional[ProtocoloResolvedorRemoto] = None,
         auditor: Optional[ProtocoloAuditoria] = None,
         desativar_auditoria: bool = False,
+        rastreador_git: Optional[ProtocoloRastreadorGit] = None,
     ):
         self.leitor = leitor or LeitorPacoteUniversal()
         self.motor_diff = motor_diff or MotorDiff()
@@ -63,6 +66,7 @@ class CompararPacotesCasoDeUso:
             notificador_evento=self.notificador_evento,
         )
         self.auditor = auditor if auditor is not None else (None if desativar_auditoria else GravadorAuditoriaJSONL())
+        self.rastreador_git = rastreador_git or RastreadorGit(notificador=self.notificador)
 
     def _notificar_etapa(self, etapa: str, percentual: float, mensagem: str) -> None:
         """Emite notificação de texto e evento estruturado para a GUI."""
@@ -133,6 +137,44 @@ class CompararPacotesCasoDeUso:
                         inventario_base=inventario_base,
                         nome_alvo=alvo_path.name,
                         inventario_alvo=inventario_alvo,
+                    )
+
+                # 3b. Correlação opcional com histórico Git local (antes das exportações)
+                if parametros.incluir_commits and (relatorio.modificados or relatorio.adicionados):
+                    self._notificar_etapa("git", 82.0, "Correlacionando arquivos com histórico Git...")
+                    caminhos_git = [m.caminho for m in relatorio.modificados] + [a.caminho for a in relatorio.adicionados]
+                    mapa_origens: Dict[str, str] = {}
+                    for m in relatorio.modificados:
+                        if m.alvo.caminho_origem:
+                            mapa_origens[m.caminho] = m.alvo.caminho_origem
+                    for a in relatorio.adicionados:
+                        if a.caminho_origem:
+                            mapa_origens[a.caminho] = a.caminho_origem
+
+                    diffs_git: Dict[str, Sequence[str]] = {}
+                    for m in relatorio.modificados:
+                        if m.caminho in relatorio.diffs_precomputados:
+                            diffs_git[m.caminho] = relatorio.diffs_precomputados[m.caminho]
+                        else:
+                            diff_linhas = self.motor_diff.diff_modificado(
+                                base_path, alvo_path, m.caminho
+                            )
+                            diffs_git[m.caminho] = diff_linhas
+                            if parametros.incluir_diff:
+                                relatorio.diffs_precomputados[m.caminho] = diff_linhas
+
+                    kwargs_git: Dict[str, Any] = {
+                        "caminhos": caminhos_git,
+                        "caminho_repo": parametros.caminho_repo_git,
+                        "caminhos_referencia": (alvo_path, base_path),
+                        "limite_commits": parametros.limite_commits,
+                        "mapa_origens": mapa_origens,
+                    }
+                    if diffs_git:
+                        kwargs_git["diffs_por_arquivo"] = diffs_git
+
+                    relatorio.commits_por_arquivo.update(
+                        self.rastreador_git.obter_commits_arquivos(**kwargs_git)
                     )
 
                 # 4. Exportações condicionais
@@ -436,4 +478,29 @@ class PublicarPacoteCasoDeUso:
             criar_backup=criar_backup,
             verificar_integridade=verificar_integridade,
             auditor=self.auditor,
+        )
+
+
+class RastrearCommitsCasoDeUso:
+    """Correlaciona uma lista de caminhos de pacote/código com commits recentes no Git local."""
+
+    def __init__(
+        self,
+        rastreador_git: Optional[ProtocoloRastreadorGit] = None,
+        notificador: Optional[Callable[[str], None]] = None,
+    ):
+        self.notificador = notificador or (lambda msg: None)
+        self.rastreador_git = rastreador_git or RastreadorGit(notificador=self.notificador)
+
+    def executar(
+        self,
+        caminhos: Sequence[str],
+        caminho_repo_git: Optional[CaminhoPath] = None,
+        limite_commits: int = 5,
+    ) -> Dict[str, List[CommitGitInfo]]:
+        """Retorna os commits recentes por arquivo informado."""
+        return self.rastreador_git.obter_commits_arquivos(
+            caminhos=caminhos,
+            caminho_repo=caminho_repo_git,
+            limite_commits=limite_commits,
         )
