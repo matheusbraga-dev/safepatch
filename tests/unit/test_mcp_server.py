@@ -140,6 +140,62 @@ class TestFerramentasMCP(unittest.TestCase):
             )
             self.assertEqual(res_comp["modificados"][0]["commits"][0]["hash"], "abc1234")
 
+    def test_mcp_git_blame_em_diff_relatorio_e_rastrear_commits(self):
+        from safepatch.domain.modelos import CommitGitInfo
+
+        blame_commits = {
+            "com/example/dto/UserDTO.class": [
+                CommitGitInfo(
+                    "WORKING",
+                    "Local",
+                    "2026-12-20T03:00:00-03:00",
+                    "Alteração local não commitada (working tree)",
+                    origem_diff=True,
+                    linhas_no_diff=2,
+                )
+            ]
+        }
+        jar1 = SAMPLE_BASE
+        jar2 = SAMPLE_ALVO
+        with tempfile.TemporaryDirectory() as tmp_dir, patch(
+            "safepatch.infrastructure.git.rastreador_git.RastreadorGit.obter_commits_arquivos",
+            return_value=blame_commits,
+        ) as mock_git:
+            saida_json = Path(tmp_dir) / "rel.json"
+            res_rel = mcp_server.executar_gerar_relatorio(
+                caminho_base=str(jar1),
+                caminho_alvo=str(jar2),
+                formato="json",
+                caminho_saida=str(saida_json),
+                incluir_commits=True,
+                limite_commits=2,
+                desativar_auditoria=True,
+                raiz_permitida=None,
+            )
+            self.assertEqual(res_rel["status"], "sucesso")
+            self.assertTrue(saida_json.is_file())
+            self.assertIn("WORKING", saida_json.read_text(encoding="utf-8"))
+
+            res_diff = mcp_server.executar_obter_diff_arquivo(
+                caminho_base=str(jar1),
+                caminho_alvo=str(jar2),
+                caminho_interno="com/example/dto/UserDTO.class",
+                desativar_auditoria=True,
+                incluir_commits=True,
+                limite_commits=2,
+            )
+            self.assertTrue(res_diff["commits"][0]["origem_diff"])
+            self.assertEqual(res_diff["commits"][0]["linhas_no_diff"], 2)
+
+            res_rastreio = mcp_server.executar_rastrear_commits(
+                caminhos=["com/example/dto/UserDTO.class"],
+                caminho_base=str(jar1),
+                caminho_alvo=str(jar2),
+                limite_commits=2,
+            )
+            self.assertEqual(res_rastreio["commits_por_arquivo"]["com/example/dto/UserDTO.class"][0]["hash"], "WORKING")
+            self.assertGreaterEqual(mock_git.call_count, 3)
+
 
 class TestInicializacaoServidorMCP(unittest.TestCase):
     def test_erro_amigavel_quando_mcp_nao_instalado(self):

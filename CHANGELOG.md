@@ -7,6 +7,29 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.6.0] - 2026-12-20
+
+### Adicionado
+- **Descompilação CFR em Lote/Paralela e Cache em Memória na Sessão**:
+  - `DescompiladorCFR` agora oferece `descompilar_lote` via `--outputdir` + `ThreadPoolExecutor` com fallback automático por arquivo (`cfr` → `javap`) e cache apenas em memória por SHA-256 do bytecode (zero arquivos persistidos em disco entre versões).
+  - Pré-aquecimento em lote (`pre_aquecer_descompilacao`) integrado ao `ComparadorPacotesConjuntos` e `CompararPacotesCasoDeUso` antes da comparação semântica e exportações.
+- **Paridade Completa de `git blame` no Servidor MCP**:
+  - Tools MCP `gerar_relatorio` e `obter_diff_arquivo` passam a aceitar `incluir_commits`, `limite_commits` e `caminho_repo_git`, incluindo atribuição `origem_diff` / `linhas_no_diff`.
+  - Tool `rastrear_commits` e `RastrearCommitsCasoDeUso` passam a suportar `caminho_base`, `caminho_alvo` e `diffs_por_arquivo` para atribuir commits exatos via `git blame`.
+- **Documentação**:
+  - `README.md` atualizado com seção inicial de funcionalidades, paridade MCP e seção dedicada **15. Correlação Exata com Commits Git (`--com-commits`, `--repo-git` e `git blame`)**.
+
+### Melhorado
+- **Simetria Completa `.java` ↔ `.jar` no `MotorDiff`**:
+  - Normalização visual e rotulagem simétrica em `diff_modificado` tanto para `--base .jar / --alvo .java` quanto para `--base .java / --alvo .jar`.
+- **Precisão de `RastreadorGit`**:
+  - Desambiguação de `mapa_origens` em monorepos priorizando o pacote completo antes de sufixos simples.
+  - Pareamento sequencial de contexto para linhas curtas (`< 12` caracteres) e repetidas no `git blame` (normalizando `this.`).
+- **Cobertura de Testes**:
+  - Expansão da suíte para 185 testes, atingindo 93% de cobertura agregada nos módulos alterados (`executor_cfr.py` 93%, `rastreador_git.py` 90%, `motor_diff.py` 89%, `normalizador_java.py` 97%, `comparador_conjuntos.py` 98%).
+
+---
+
 ## [1.5.0] - 2026-12-20
 
 ### Adicionado

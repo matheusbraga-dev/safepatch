@@ -151,6 +151,11 @@ class CompararPacotesCasoDeUso:
                         if a.caminho_origem:
                             mapa_origens[a.caminho] = a.caminho_origem
 
+                    pre_aquecer = getattr(self.motor_diff, "pre_aquecer_descompilacao", None)
+                    if callable(pre_aquecer) and relatorio.modificados:
+                        pre_aquecer(base_path, [m.base.caminho for m in relatorio.modificados if not m.base.eh_fonte_java])
+                        pre_aquecer(alvo_path, [m.alvo.caminho for m in relatorio.modificados if not m.alvo.eh_fonte_java])
+
                     diffs_git: Dict[str, Sequence[str]] = {}
                     for m in relatorio.modificados:
                         if m.caminho in relatorio.diffs_precomputados:
@@ -179,6 +184,10 @@ class CompararPacotesCasoDeUso:
 
                 # 4. Exportações condicionais
                 if parametros.caminho_json or parametros.caminho_md or parametros.caminho_html:
+                    pre_aquecer = getattr(self.motor_diff, "pre_aquecer_descompilacao", None)
+                    if callable(pre_aquecer) and parametros.incluir_diff and relatorio.modificados:
+                        pre_aquecer(base_path, [m.base.caminho for m in relatorio.modificados if not m.base.eh_fonte_java])
+                        pre_aquecer(alvo_path, [m.alvo.caminho for m in relatorio.modificados if not m.alvo.eh_fonte_java])
                     self._notificar_etapa("exportacao", 90.0, "Exportando relatórios...")
 
                 if parametros.caminho_json:
@@ -482,25 +491,49 @@ class PublicarPacoteCasoDeUso:
 
 
 class RastrearCommitsCasoDeUso:
-    """Correlaciona uma lista de caminhos de pacote/código com commits recentes no Git local."""
+    """Correlaciona uma lista de caminhos de pacote/código com commits no Git local (com git blame)."""
 
     def __init__(
         self,
         rastreador_git: Optional[ProtocoloRastreadorGit] = None,
+        motor_diff: Optional[ProtocoloDiferenciador] = None,
         notificador: Optional[Callable[[str], None]] = None,
     ):
         self.notificador = notificador or (lambda msg: None)
         self.rastreador_git = rastreador_git or RastreadorGit(notificador=self.notificador)
+        self.motor_diff = motor_diff or MotorDiff()
 
     def executar(
         self,
         caminhos: Sequence[str],
         caminho_repo_git: Optional[CaminhoPath] = None,
+        caminhos_referencia: Sequence[CaminhoPath] = (),
         limite_commits: int = 5,
+        caminho_base: Optional[CaminhoPath] = None,
+        caminho_alvo: Optional[CaminhoPath] = None,
+        diffs_por_arquivo: Optional[Dict[str, Sequence[str]]] = None,
     ) -> Dict[str, List[CommitGitInfo]]:
-        """Retorna os commits recentes por arquivo informado."""
-        return self.rastreador_git.obter_commits_arquivos(
-            caminhos=caminhos,
-            caminho_repo=caminho_repo_git,
-            limite_commits=limite_commits,
-        )
+        """Retorna os commits por arquivo informado, com atribuição por diff quando disponível."""
+        diffs_efetivos: Optional[Dict[str, Sequence[str]]] = diffs_por_arquivo
+        if diffs_efetivos is None and caminho_base is not None and caminho_alvo is not None:
+            diffs_efetivos = {
+                cam: self.motor_diff.diff_modificado(caminho_base, caminho_alvo, cam)
+                for cam in caminhos
+            }
+
+        refs = list(caminhos_referencia)
+        if caminho_alvo is not None:
+            refs.append(caminho_alvo)
+        if caminho_base is not None:
+            refs.append(caminho_base)
+
+        kwargs: Dict[str, Any] = {
+            "caminhos": caminhos,
+            "caminho_repo": caminho_repo_git,
+            "caminhos_referencia": tuple(refs),
+            "limite_commits": limite_commits,
+        }
+        if diffs_efetivos:
+            kwargs["diffs_por_arquivo"] = diffs_efetivos
+
+        return self.rastreador_git.obter_commits_arquivos(**kwargs)

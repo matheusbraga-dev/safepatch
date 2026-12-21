@@ -126,7 +126,27 @@ class ComparadorPacotesConjuntos(ProtocoloComparador):
             relatorio.removidos.append(mapa_base[caminho])
 
         # 3. Intersecção: presentes em ambos
-        for caminho in sorted(caminhos_filtrados_base & caminhos_filtrados_alvo):
+        interseccao = sorted(caminhos_filtrados_base & caminhos_filtrados_alvo)
+        pre_aquecer = getattr(diff_engine, "pre_aquecer_descompilacao", None)
+        if callable(pre_aquecer) and diff_engine and caminho_base and caminho_alvo:
+            classes_base: List[str] = []
+            classes_alvo: List[str] = []
+            for caminho in interseccao:
+                arq_base = mapa_base[caminho]
+                arq_alvo = mapa_alvo[caminho]
+                if arq_base.hash_sha256 != arq_alvo.hash_sha256 and (
+                    arq_base.eh_fonte_java or arq_alvo.eh_fonte_java
+                ):
+                    if not arq_base.eh_fonte_java and arq_base.caminho.endswith(".class"):
+                        classes_base.append(arq_base.caminho)
+                    if not arq_alvo.eh_fonte_java and arq_alvo.caminho.endswith(".class"):
+                        classes_alvo.append(arq_alvo.caminho)
+            if classes_base:
+                pre_aquecer(caminho_base, classes_base)
+            if classes_alvo:
+                pre_aquecer(caminho_alvo, classes_alvo)
+
+        for caminho in interseccao:
             arq_base = mapa_base[caminho]
             arq_alvo = mapa_alvo[caminho]
 

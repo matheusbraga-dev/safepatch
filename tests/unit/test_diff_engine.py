@@ -218,6 +218,86 @@ class TestMotorDiff(unittest.TestCase):
         with self.assertRaises(LimiteTamanhoExcedidoError):
             engine.obter_linhas(jar, "grande.txt")
 
+    def test_simetria_java_base_contra_jar_alvo_e_rglob_workspace(self):
+        from unittest.mock import MagicMock
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            raiz = Path(tmp_dir)
+            # Estrutura multi-módulo para acionar rglob (passo 2.3) + classes/target (passo 2.4)
+            mod_java = raiz / "backend" / "module-a" / "src" / "main" / "java" / "com" / "app" / "Demo.java"
+            mod_java.parent.mkdir(parents=True)
+            mod_java.write_text(
+                "package com.app;\n\npublic class Demo {\n    public int ok() {\n        return 1;\n    }\n}\n",
+                encoding="utf-8",
+            )
+            mod_cls = raiz / "target" / "classes" / "com" / "app" / "Compilado.class"
+            mod_cls.parent.mkdir(parents=True)
+            mod_cls.write_bytes(b"\xca\xfe\xba\xbe")
+
+            jar_alvo = criar_jar_temporario({"BOOT-INF/classes/com/app/Demo.class": b"\xca\xfe\xba\xbe"})
+            self.addCleanup(lambda: os.path.exists(jar_alvo) and os.remove(jar_alvo))
+
+            descomp_mock = MagicMock()
+            descomp_mock.java_cmd = "java"
+            descomp_mock.descompilar.return_value = [
+                "package com.app;\n",
+                "public class Demo {\n",
+                "    public int ok() {\n",
+                "        return this.hashCode();\n",
+                "    }\n",
+                "}\n",
+            ]
+            descomp_mock.descompilar_lote.return_value = {}
+            engine = MotorDiff(descompilador=descomp_mock)
+
+            # Simetria: .java na base (subdiretório multi-módulo) vs .jar no alvo
+            linhas_diff = engine.diff_modificado(raiz / "backend", jar_alvo, "com/app/Demo.class")
+            txt = "".join(linhas_diff)
+            self.assertIn("--- a/module-a/src/main/java/com/app/Demo.java", txt)
+            self.assertIn("+++ b/com/app/Demo.class (descompilado)", txt)
+            self.assertIn("-        return 1;", txt)
+            self.assertIn("+        return hashCode();", txt)
+
+            # Pré-aquecimento aciona descompilar_lote apenas para .class
+            engine.pre_aquecer_descompilacao(jar_alvo, ["com/app/Demo.class", "app.yml"])
+            descomp_mock.descompilar_lote.assert_called_once_with(jar_alvo, ["com/app/Demo.class"])
+
+            # Resolução de .class sob target/
+            linhas_cls = engine.obter_linhas(raiz / "target", "com/app/Compilado.class")
+            self.assertIsNotNone(linhas_cls)
+
+            # Resolução de .class em subdiretório qualquer via rglob (passo 2.4)
+            outro_cls = raiz / "custom" / "sub" / "com" / "app" / "Avulso.class"
+            outro_cls.parent.mkdir(parents=True)
+            outro_cls.write_bytes(b"\xca\xfe\xba\xbe")
+            self.assertIsNotNone(engine.obter_linhas(raiz / "custom", "com/app/Avulso.class"))
+
+    def test_extrair_texto_latin1_binario_e_dir_texto(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            raiz = Path(tmp_dir)
+            (raiz / "cfg.txt").write_text("config=ok\n", encoding="utf-8")
+            linhas_dir = self.diff_engine.obter_linhas(raiz, "cfg.txt")
+            self.assertEqual(linhas_dir, ["config=ok\n"])
+
+            jar = criar_jar_temporario(
+                {
+                    "latin.txt": "coração".encode("latin-1"),
+                    "bin.dat": b"\x00\x01\x02\x03",
+                }
+            )
+            self.addCleanup(lambda: os.path.exists(jar) and os.remove(jar))
+            self.assertEqual(self.diff_engine.obter_linhas(jar, "latin.txt"), ["coração\n"])
+            self.assertIsNone(self.diff_engine.obter_linhas(jar, "bin.dat"))
+
+            # Arquivo .java isolado na base vs .jar no alvo + main/resources
+            java_iso = raiz / "Demo.java"
+            java_iso.write_text("public class Demo { int x = 1; }\n", encoding="utf-8")
+            (raiz / "main" / "resources").mkdir(parents=True)
+            (raiz / "main" / "resources" / "msg.properties").write_text("k=v\n", encoding="utf-8")
+            self.assertIsNotNone(self.diff_engine.obter_linhas(raiz, "msg.properties"))
+            diff_iso = "".join(self.diff_engine.diff_modificado(java_iso, jar, "latin.txt"))
+            self.assertIn("--- a/Demo.java", diff_iso)
+
 
 if __name__ == "__main__":
     unittest.main()

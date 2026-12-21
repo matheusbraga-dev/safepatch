@@ -31,14 +31,16 @@ Zero dependências externas: construída exclusivamente com a **biblioteca padr�
 * 🛡️ **Auditoria de Compliance em Arquivo Oculto**:
   * Registra operações de auditoria, diff e deploy em log imutável append-only JSONL (`~/.safepatch/.auditoria.jsonl`) com timestamp UTC, usuário, máquina e hashes.
   * No Windows, define automaticamente o atributo de sistema de arquivo oculto. Consulta rápida via `--listar-auditoria`.
-* 💡 **Comparação Direta com Código-Fonte (`.java` vs `.class`)**: Audite alterações feitas na sua IDE diretamente contra o `.jar` de produção **sem precisar compilar ou rodar build** (`mvn package`, `gradle build`). O SafePatch mapeia os pacotes Java, normaliza comentários/espaçamento e gera o diff do que você alterou.
+* 💡 **Comparação Direta com Código-Fonte (`.java` vs `.class`) e Fat JARs (`BOOT-INF` / `WEB-INF`)**: Audite alterações feitas na sua IDE diretamente contra o `.jar`/`.war` de produção **sem precisar compilar ou rodar build** (`mvn package`, `gradle build`). O SafePatch pareia automaticamente pacotes Spring Boot/WAR (`BOOT-INF/classes/`, `WEB-INF/classes/`), suprime ruídos do descompilador e gera o diff limpo do que mudou em qualquer direção (`.jar` ↔ `.java`).
+* 🔀 **Correlação Exata com Histórico Git (`--com-commits` + `git blame`)**: Cruza os arquivos e trechos modificados com o repositório Git local via `git blame --porcelain`, apontando **qual commit exato** (ou alteração local não commitada `WORKING`) introduziu as linhas divergentes, com destaque `[MODIFICOU O DIFF · N linha(s)]` no Console, Markdown, HTML, JSON e no servidor MCP.
+* 🧩 **Servidor MCP Integrado para IDEs e Agentes (`safepatch[mcp]`)**: Expõe ferramentas nativas para Antigravity, Cursor, VS Code e Claude Desktop compararem artefatos com fontes locais, gerarem relatórios e rastrearem commits via `git blame`.
 * 📁 **Suporte Híbrido a Pacotes, Pastas e Fontes**: Aceita arquivos `.jar`, `.war`, `.zip`, **pastas compiladas** (`target/classes`), **pastas de código-fonte** (`src/main/java`, `.`) ou arquivos `.java` individuais.
 * 🔒 **Verificação de Integridade (SHA-256)**: Compara o hash SHA-256 de cada arquivo interno para garantir a detecção exata de modificações lógicas, mesmo quando as datas de modificação ou atributos forem alterados.
 * 📊 **Cálculo de Variação (Delta)**: Exibe a diferença de tamanho (em bytes, KB, MB) para cada arquivo modificado (ex: `1.81 KB → 2.39 KB | +602 B`).
 * ☕ **Diff Descompilado no Estilo Git (`-d / --diff`)**:
   * Mostra as linhas adicionadas (`+`) e removidas (`-`) em arquivos modificados, novos e deletados.
   * Suporta arquivos de texto puro (XML, JSON, properties, YAML, SQL, código-fonte, etc.).
-  * **Descompilação Automática de Bytecode Java (.class)**: Descompila arquivos `.class` em **código-fonte Java real e limpo** (via CFR Decompiler integrado), permitindo ler métodos e classes sem ter que decifrar instruções de bytecode.
+  * **Descompilação Automática de Bytecode Java (.class) em Lote/Paralelo**: Descompila arquivos `.class` em lotes paralelos via CFR Decompiler integrado (com reaproveitamento seguro em memória por SHA-256 durante a execução), permitindo ler métodos e classes rapidamente sem ter que decifrar instruções de bytecode.
 * 🎯 **Filtros Flexíveis por Padrões Glob**:
   * **Inclusão (`-f / --filtro`)**: Concentre a auditoria em classes ou pacotes específicos (ex: `-f "*UserDTO*"`, `-f "com/exemplo/servico/*"`).
   * **Exclusão (`-i / --ignorar`)**: Ignore metadados voláteis como `META-INF/*`, arquivos de documentação (`*.md`) ou logs.
@@ -400,7 +402,45 @@ safepatch --listar-auditoria --json -
 
 ---
 
-### 15. Servidor MCP para Integração com IDEs e Agentes (`safepatch[mcp]`)
+### 15. Correlação Exata com Commits Git (`--com-commits`, `--repo-git` e `git blame`)
+
+Além de mostrar o diff entre artefato compilado e código-fonte, o SafePatch consegue consultar o repositório Git local via `git blame --porcelain` para responder **qual commit específico** (ou alteração local ainda não commitada) modificou as linhas divergentes:
+
+```bash
+# Comparando JAR contra fonte local (infere o repositório Git automaticamente pela pasta/arquivo alvo)
+safepatch comparar "target/app-v1.jar" "src/main/java" \
+          --diff \
+          --com-commits \
+          --limite-commits 3
+
+# Quando o comando roda fora da pasta do projeto, informe --repo-git explicitamente
+safepatch comparar "C:/builds/cliente/app.jar" "C:/projetos/meu-app/backend/src/main/java/com/empresa/Controller.java" \
+          --diff \
+          --com-commits \
+          --limite-commits 5 \
+          --repo-git "C:/projetos/meu-app" \
+          --html relatorio.html
+
+# Modo headless para automação / IDEs (emite commits com origem_diff e linhas_no_diff em JSON)
+safepatch comparar "target/app.jar" "src/main/java" --diff --com-commits --json -
+```
+
+**Exemplo de saída no terminal:**
+
+```text
+[!] ARQUIVOS MODIFICADOS:
+    com/empresa/Controller.class (Fonte: Controller.java) | -1.20 KB
+      • WORKING [MODIFICOU O DIFF · 5 linha(s)] | 2026-12-20 | Local | Alteração local não commitada (working tree)
+      • b5cf612 [MODIFICOU O DIFF · 2 linha(s)] | 2026-12-12 | Matheus | feat(api): novo endpoint /status
+      • a19d04e | 2026-12-07 | Matheus | refactor: ajustes estruturais no controller
+```
+
+* **`[MODIFICOU O DIFF · N linha(s)]`**: destaca os commits que realmente alteraram as linhas `+` do diff (também marcado como `"origem_diff": true` no JSON e destacado no HTML/Markdown).
+* **`WORKING`**: identifica alterações presentes apenas no *working tree* que ainda não foram commitadas.
+
+---
+
+### 16. Servidor MCP para Integração com IDEs e Agentes (`safepatch[mcp]`)
 
 O SafePatch oferece um servidor **MCP (Model Context Protocol)** opcional sobre `stdio` para que agentes de IA na sua IDE (Antigravity, Cursor, VS Code, Claude Desktop) comparem pacotes `.jar`/`.war` diretamente contra o código-fonte em edição, inspecionem diffs descompilados e cruzem alterações com o histórico de commits Git:
 
@@ -423,19 +463,11 @@ pip install "safepatch[mcp]"
 *(Também pode ser iniciado via `python -m safepatch --mcp --mcp-raiz /caminho/do/seu/workspace`.)*
 
 **Ferramentas (Tools) disponíveis:**
-* `comparar_pacotes`: Compara dois pacotes, diretórios compilados ou código-fonte `.java` retornando totais e listas resumidas (`limite` padrão: `50`).
-* `obter_diff_arquivo`: Gera o diff unificado (inclusive Java descompilado via CFR) de uma classe/arquivo específico — ideal para comparar um `.jar` de produção com o workspace e cruzar com `git log` / `git diff` na IDE.
-* `gerar_relatorio`: Exporta o relatório completo em `html`, `json` ou `markdown` dentro do diretório permitido.
+* `comparar_pacotes`: Compara dois pacotes, diretórios compilados ou código-fonte `.java` retornando totais e listas resumidas (`limite` padrão: `50`), com suporte opcional a `incluir_commits`, `limite_commits` e `caminho_repo_git` (incluindo atribuição via `git blame`).
+* `obter_diff_arquivo`: Gera o diff unificado (inclusive Java descompilado via CFR) de uma classe/arquivo específico e, com `incluir_commits=true`, retorna também os commits exatos (`origem_diff` / `linhas_no_diff`) associados ao trecho.
+* `gerar_relatorio`: Exporta o relatório completo em `html`, `json` ou `markdown` dentro do diretório permitido, aceitando `incluir_commits`, `limite_commits` e `caminho_repo_git`.
 * `consultar_auditoria`: Lê os registros recentes de `~/.safepatch/.auditoria.jsonl`.
-* `rastrear_commits`: Rastreia os commits Git associados às classes ou arquivos alterados (com `limite_commits`, `caminho_repo_git` e suporte a `diffs_por_arquivo` para atribuição exata via `git blame`).
-
-> **Correlação Exata com Git (`--com-commits` + `git blame`)**:
-> Ao usar `safepatch comparar` com `--com-commits` (e opcionalmente `--limite-commits <n>` e `--repo-git <pasta>`), o SafePatch executa `git blame --porcelain` sobre as linhas alteradas do diff para identificar **exatamente qual commit** (ou alteração local ainda não commitada, marcada como `WORKING`) modificou cada trecho, destacando `[MODIFICOU O DIFF · N linha(s)]` no Console, Markdown, HTML e JSON (`origem_diff: true`).
->
-> ```bash
-> safepatch comparar "target/app.jar" "src/main/java/com/empresa/Controller.java" \
->   --diff --com-commits --limite-commits 3 --repo-git "." --html relatorio.html
-> ```
+* `rastrear_commits`: Rastreia os commits Git associados às classes ou arquivos alterados; ao informar `caminho_base` + `caminho_alvo` ou `diffs_por_arquivo`, executa atribuição exata via `git blame` (`origem_diff: true` e `linhas_no_diff`).
 
 > **Segurança**: Na v1, as ferramentas MCP operam exclusivamente em arquivos locais (destinos SSH são bloqueados) e respeitam o confinamento opcional de `--mcp-raiz` / `SAFEPATCH_MCP_ROOT`.
 

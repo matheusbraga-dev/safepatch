@@ -224,6 +224,15 @@ class TestNormalizadorJava(unittest.TestCase):
         """
         self.assertTrue(sao_codigos_java_equivalentes(codigo_cfr, codigo_humano))
 
+    def test_remover_prefixo_windows_e_escapes_em_anotacao(self):
+        self.assertEqual(
+            remover_prefixo_container_java(r"BOOT-INF\classes\com\app\Win.class"),
+            "com/app/Win.class",
+        )
+        cfr = r'@Pattern(regexp="a\"b\\c", message="ok")' + "\npublic class Esc {}"
+        human = r'@Pattern(regexp = "a\"b\\c", message = "ok")' + "\npublic class Esc {}"
+        self.assertTrue(sao_codigos_java_equivalentes(cfr, human))
+
 
 if __name__ == "__main__":
     unittest.main()

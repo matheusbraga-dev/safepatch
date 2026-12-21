@@ -207,6 +207,33 @@ class TestComparadorPacotesConjuntos(unittest.TestCase):
             "BOOT-INF/classes/com/app/A.class",
         )
 
+    def test_comparador_aciona_pre_aquecimento_em_lote(self):
+        from unittest.mock import MagicMock
+
+        base = {
+            "BOOT-INF/classes/com/app/A.class": ArquivoInfo(
+                caminho="BOOT-INF/classes/com/app/A.class",
+                hash_sha256="h1",
+                tamanho_bytes=10,
+            )
+        }
+        alvo = {
+            "com/app/A.class": ArquivoInfo(
+                caminho="com/app/A.class",
+                hash_sha256="h2",
+                tamanho_bytes=12,
+                caminho_origem="A.java",
+            )
+        }
+        diff_mock = MagicMock()
+        diff_mock.obter_linhas.return_value = ["package com.app;\npublic class A {}\n"]
+
+        comparador = ComparadorPacotesConjuntos(diferenciador=diff_mock)
+        comparador.comparar("base.jar", base, "A.java", alvo, caminho_base="base.jar", caminho_alvo="A.java")
+        diff_mock.pre_aquecer_descompilacao.assert_called_once_with(
+            "base.jar", ["BOOT-INF/classes/com/app/A.class"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

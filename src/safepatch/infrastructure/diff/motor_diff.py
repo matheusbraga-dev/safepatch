@@ -3,7 +3,7 @@
 import difflib
 import zipfile
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import List, Optional, Sequence, Tuple, Union
 
 from safepatch.config.configuracoes import CONFIGURACOES_PADRAO, ConfiguracoesSafePatch
 from safepatch.domain.excecoes import LimiteTamanhoExcedidoError
@@ -186,6 +186,17 @@ class MotorDiff(ProtocoloDiferenciador):
 
         return self._extrair_texto_arquivo(caminho_pacote, caminho_interno)
 
+    def pre_aquecer_descompilacao(
+        self, caminho_pacote: CaminhoPath, caminhos_internos: Sequence[str]
+    ) -> None:
+        """Pré-aquece em lote a descompilação de arquivos .class quando suportado pelo descompilador."""
+        lote_fn = getattr(self.descompilador, "descompilar_lote", None)
+        if not callable(lote_fn):
+            return
+        alvos = [c for c in caminhos_internos if c.endswith(".class")]
+        if alvos:
+            lote_fn(caminho_pacote, alvos)
+
     def _obter_aviso_java_se_necessario(self, caminho_interno: str) -> List[str]:
         """Retorna uma mensagem informativa se o arquivo for .class e o Java JRE não estiver disponível."""
         if caminho_interno.endswith(".class") and getattr(self.descompilador, "java_cmd", None) is None:
@@ -193,6 +204,29 @@ class MotorDiff(ProtocoloDiferenciador):
                 "# [AVISO] Java (JRE) não encontrado no PATH. Instale Java 8+ para descompilar arquivos .class.\n"
             ]
         return []
+
+    def _descrever_origem(
+        self, caminho_pacote: CaminhoPath, caminho_interno: str, prefixo: str
+    ) -> Tuple[bool, str]:
+        """Retorna (eh_fonte_java, label_git) para um dos lados do diff."""
+        caminho_path = Path(caminho_pacote).resolve()
+        if caminho_path.is_file() and caminho_path.name.endswith(".java"):
+            return True, f"{prefixo}/{caminho_path.name}"
+
+        if caminho_path.is_dir():
+            arquivo_disco = self._localizar_arquivo_em_diretorio(caminho_path, caminho_interno)
+            if arquivo_disco and arquivo_disco.name.endswith(".java"):
+                try:
+                    rel = arquivo_disco.relative_to(caminho_path).as_posix()
+                    return True, f"{prefixo}/{rel}"
+                except ValueError:
+                    return True, f"{prefixo}/{arquivo_disco.name}"
+            return False, f"{prefixo}/{caminho_interno}"
+
+        if caminho_interno.endswith(".class"):
+            return False, f"{prefixo}/{caminho_interno} (descompilado)"
+
+        return False, f"{prefixo}/{caminho_interno}"
 
     def diff_modificado(
         self, caminho_base: CaminhoPath, caminho_alvo: CaminhoPath, caminho_interno: str
@@ -207,31 +241,14 @@ class MotorDiff(ProtocoloDiferenciador):
             aviso = self._obter_aviso_java_se_necessario(caminho_interno)
             return cabecalho + aviso + [f"Binary files a/{caminho_interno} and b/{caminho_interno} differ\n"]
 
-        label_a = f"a/{caminho_interno}"
-        label_b = f"b/{caminho_interno}"
+        eh_java_base, label_a = self._descrever_origem(caminho_base, caminho_interno, "a")
+        eh_java_alvo, label_b = self._descrever_origem(caminho_alvo, caminho_interno, "b")
 
-        # Se o pacote base for arquivo compactado (.jar) e for .class, sinaliza bytecode descompilado
-        caminho_base_path = Path(caminho_base).resolve()
-        if caminho_interno.endswith(".class") and caminho_base_path.is_file():
-            label_a = f"a/{caminho_interno} (descompilado)"
+        # Em comparação .jar vs .jar, evita marcar 'b/' com (descompilado) se ambos forem pacotes
+        if not eh_java_base and not eh_java_alvo:
+            label_b = f"b/{caminho_interno}"
 
-        # Se o pacote alvo for um diretório/workspace ou arquivo .java, rotula e reduz ruído CFR no diff
-        eh_java_vs_class = False
-        caminho_alvo_path = Path(caminho_alvo).resolve()
-        if caminho_alvo_path.is_file() and caminho_alvo_path.name.endswith(".java"):
-            eh_java_vs_class = True
-            label_b = f"b/{caminho_alvo_path.name}"
-        elif caminho_alvo_path.is_dir():
-            arquivo_disco = self._localizar_arquivo_em_diretorio(caminho_alvo_path, caminho_interno)
-            if arquivo_disco and arquivo_disco.name.endswith(".java"):
-                eh_java_vs_class = True
-                try:
-                    rel_alvo = arquivo_disco.relative_to(caminho_alvo_path).as_posix()
-                    label_b = f"b/{rel_alvo}"
-                except ValueError:
-                    label_b = f"b/{arquivo_disco.name}"
-
-        if eh_java_vs_class and caminho_interno.endswith(".class"):
+        if (eh_java_base != eh_java_alvo) and caminho_interno.endswith(".class"):
             linhas_base = normalizar_linhas_para_diff_java(linhas_base)
             linhas_alvo = normalizar_linhas_para_diff_java(linhas_alvo)
 

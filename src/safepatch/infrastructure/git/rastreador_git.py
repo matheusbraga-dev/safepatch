@@ -104,15 +104,19 @@ class RastreadorGit(ProtocoloRastreadorGit):
         """Mapeia um caminho de pacote (.class ou recurso) para o arquivo rastreado no Git."""
         set_rastreados = set(arquivos_rastreados)
 
-        # 1. Tenta o caminho_origem explícito (quando --alvo foi pasta de fontes)
+        # 1. Tenta o caminho_origem explícito quando qualificado com caminho/pacote
         if caminho_origem:
             orig_norm = caminho_origem.replace("\\", "/").lstrip("/")
             if orig_norm in set_rastreados:
                 return orig_norm
-            sufixo_orig = "/" + orig_norm
-            for rastreado in arquivos_rastreados:
-                if rastreado.endswith(sufixo_orig):
-                    return rastreado
+            if "/" in orig_norm:
+                sufixo_orig = "/" + orig_norm
+                corresp_orig = [r for r in arquivos_rastreados if r.endswith(sufixo_orig)]
+                if corresp_orig:
+                    for cand in corresp_orig:
+                        if "/src/main/java/" in f"/{cand}":
+                            return cand
+                    return corresp_orig[0]
 
         # 2. Normaliza caminho (BOOT-INF/WEB-INF, inner classes, .class -> .java)
         alvo = _normalizar_caminho_para_busca(caminho)
@@ -245,12 +249,18 @@ class RastreadorGit(ProtocoloRastreadorGit):
         if not linhas_blamed:
             return []
 
-        linhas_norm_repo = [(sha, " ".join(txt.strip().split())) for sha, txt in linhas_blamed]
-        contagem_por_sha: Dict[str, int] = {}
+        def _norm_cmp(texto: str) -> str:
+            limpo = re.sub(r"\bthis\.", "", texto)
+            return " ".join(limpo.strip().split())
 
-        for alvo_linha in linhas_adicionadas:
-            shas_encontrados: List[str] = []
-            for sha, repo_linha in linhas_norm_repo:
+        linhas_norm_repo = [(sha, _norm_cmp(txt)) for sha, txt in linhas_blamed]
+        contagem_por_sha: Dict[str, int] = {}
+        ultimo_idx = -1
+
+        for alvo_bruto in linhas_adicionadas:
+            alvo_linha = _norm_cmp(alvo_bruto)
+            ocorrencias: List[Tuple[int, str]] = []
+            for idx, (sha, repo_linha) in enumerate(linhas_norm_repo):
                 if not repo_linha:
                     continue
                 if repo_linha == alvo_linha or (
@@ -258,10 +268,11 @@ class RastreadorGit(ProtocoloRastreadorGit):
                 ) or (
                     len(alvo_linha) >= 12 and alvo_linha in repo_linha
                 ):
-                    shas_encontrados.append(sha)
-            if shas_encontrados:
-                # Se houver múltiplas ocorrências, prioriza working tree ou ocorrência mais específica
-                sha_escolhido = shas_encontrados[-1]
+                    ocorrencias.append((idx, sha))
+            if ocorrencias:
+                # Preserva contexto sequencial do hunk: prefere ocorrência >= ultimo_idx
+                escolhida = next((par for par in ocorrencias if par[0] > ultimo_idx), ocorrencias[0])
+                ultimo_idx, sha_escolhido = escolhida
                 contagem_por_sha[sha_escolhido] = contagem_por_sha.get(sha_escolhido, 0) + 1
 
         culpados: List[CommitGitInfo] = []

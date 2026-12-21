@@ -1,11 +1,14 @@
-"""Motor de descompilação de bytecode Java via CFR Decompiler com fallback para javap."""
+"""Motor de descompilação de bytecode Java via CFR Decompiler com cache em memória, lote e fallback javap."""
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import shutil
 import subprocess
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 from safepatch.config.configuracoes import CONFIGURACOES_PADRAO, ConfiguracoesSafePatch
 from safepatch.domain.excecoes import LimiteTamanhoExcedidoError
@@ -14,7 +17,10 @@ from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import (
     caminho_dentro_da_raiz,
     ler_entrada_zip_segura,
 )
-from safepatch.shared.normalizador_java import candidatos_caminho_interno
+from safepatch.shared.normalizador_java import (
+    candidatos_caminho_interno,
+    remover_prefixo_container_java,
+)
 
 CaminhoPath = Union[str, Path]
 
@@ -33,6 +39,9 @@ class DescompiladorCFR(ProtocoloDescompilador):
         self.java_cmd = java_cmd or shutil.which("java")
         self.javap_cmd = javap_cmd or shutil.which("javap")
         self._caminho_cfr = self._resolver_caminho_cfr(caminho_cfr_jar)
+        # Cache apenas em memória para a execução atual (indexado por SHA-256 dos bytes)
+        self._cache_memoria: Dict[str, List[str]] = {}
+        self._lock = threading.Lock()
 
     def _resolver_caminho_cfr(self, caminho_fornecido: Optional[CaminhoPath]) -> Optional[Path]:
         """Localiza o jar do CFR de forma determinística no pacote ou diretório do usuário."""
@@ -53,39 +62,56 @@ class DescompiladorCFR(ProtocoloDescompilador):
 
         return None
 
-    def descompilar(self, caminho_pacote: CaminhoPath, caminho_interno: str) -> Optional[List[str]]:
-        """Extrai temporariamente o .class e executa descompilação segura com timeout."""
-        caminho_pacote_path = Path(caminho_pacote).resolve()
+    def _obter_do_cache(self, sha256_bytes: str) -> Optional[List[str]]:
+        with self._lock:
+            linhas = self._cache_memoria.get(sha256_bytes)
+            return list(linhas) if linhas is not None else None
 
+    def _salvar_no_cache(self, sha256_bytes: str, linhas: List[str]) -> None:
+        with self._lock:
+            self._cache_memoria[sha256_bytes] = list(linhas)
+
+    def _ler_bytecode_de_diretorio(self, caminho_dir: Path, caminho_interno: str) -> Optional[bytes]:
+        if Path(caminho_interno).is_absolute():
+            return None
+        arquivo_alvo = caminho_dir / caminho_interno
+        if not caminho_dentro_da_raiz(caminho_dir, arquivo_alvo) or not arquivo_alvo.is_file():
+            return None
+        tamanho = arquivo_alvo.stat().st_size
+        if tamanho > self.configuracoes.tamanho_maximo_descompactado:
+            raise LimiteTamanhoExcedidoError(
+                caminho_interno,
+                tamanho,
+                self.configuracoes.tamanho_maximo_descompactado,
+            )
+        return arquivo_alvo.read_bytes()
+
+    def _ler_bytecode(self, caminho_pacote: CaminhoPath, caminho_interno: str) -> Optional[bytes]:
+        caminho_pacote_path = Path(caminho_pacote).resolve()
         try:
             if caminho_pacote_path.is_dir():
-                if Path(caminho_interno).is_absolute():
-                    return None
-                arquivo_alvo = caminho_pacote_path / caminho_interno
-                if not caminho_dentro_da_raiz(caminho_pacote_path, arquivo_alvo) or not arquivo_alvo.is_file():
-                    return None
-                tamanho = arquivo_alvo.stat().st_size
-                if tamanho > self.configuracoes.tamanho_maximo_descompactado:
-                    raise LimiteTamanhoExcedidoError(
-                        caminho_interno,
-                        tamanho,
-                        self.configuracoes.tamanho_maximo_descompactado,
-                    )
-                dados_bytecode = arquivo_alvo.read_bytes()
-            else:
-                with zipfile.ZipFile(caminho_pacote_path, "r") as zf:
-                    dados_bytecode = ler_entrada_zip_segura(
-                        zf,
-                        candidatos_caminho_interno(caminho_interno),
-                        caminho_interno,
-                        self.configuracoes.tamanho_maximo_descompactado,
-                        self.configuracoes.tamanho_bloco,
-                    )
-                    if dados_bytecode is None:
-                        return None
+                return self._ler_bytecode_de_diretorio(caminho_pacote_path, caminho_interno)
+            with zipfile.ZipFile(caminho_pacote_path, "r") as zf:
+                return ler_entrada_zip_segura(
+                    zf,
+                    candidatos_caminho_interno(caminho_interno),
+                    caminho_interno,
+                    self.configuracoes.tamanho_maximo_descompactado,
+                    self.configuracoes.tamanho_bloco,
+                )
         except Exception:
             return None
 
+    def _descompilar_bytes_unitario(
+        self, dados_bytecode: bytes, sha256_bytes: Optional[str] = None
+    ) -> Optional[List[str]]:
+        """Descompila bytes de um .class usando cache em memória, CFR e fallback javap."""
+        chave_sha = sha256_bytes or hashlib.sha256(dados_bytecode).hexdigest()
+        em_cache = self._obter_do_cache(chave_sha)
+        if em_cache is not None:
+            return em_cache
+
+        linhas_resultado: Optional[List[str]] = None
         with tempfile.TemporaryDirectory() as tmp_dir:
             temp_class = Path(tmp_dir) / "Target.class"
             temp_class.write_bytes(dados_bytecode)
@@ -113,12 +139,12 @@ class DescompiladorCFR(ProtocoloDescompilador):
                         timeout=self.configuracoes.tempo_limite_subprocesso,
                     )
                     if res.returncode == 0 and res.stdout.strip():
-                        return [linha + "\n" for linha in res.stdout.splitlines()]
+                        linhas_resultado = [linha + "\n" for linha in res.stdout.splitlines()]
                 except (subprocess.TimeoutExpired, OSError):
                     pass
 
             # 2. Fallback: javap estruturado
-            if self.javap_cmd:
+            if linhas_resultado is None and self.javap_cmd:
                 try:
                     res = subprocess.run(
                         [self.javap_cmd, "-c", "-p", temp_name],
@@ -128,8 +154,169 @@ class DescompiladorCFR(ProtocoloDescompilador):
                         timeout=self.configuracoes.tempo_limite_subprocesso,
                     )
                     if res.returncode == 0 and res.stdout.strip():
-                        return [linha + "\n" for linha in res.stdout.splitlines()]
+                        linhas_resultado = [linha + "\n" for linha in res.stdout.splitlines()]
                 except (subprocess.TimeoutExpired, OSError):
                     pass
 
+        if linhas_resultado is not None:
+            self._salvar_no_cache(chave_sha, linhas_resultado)
+            return list(linhas_resultado)
         return None
+
+    def descompilar(self, caminho_pacote: CaminhoPath, caminho_interno: str) -> Optional[List[str]]:
+        """Extrai temporariamente o .class e executa descompilação segura com timeout."""
+        dados_bytecode = self._ler_bytecode(caminho_pacote, caminho_interno)
+        if dados_bytecode is None:
+            return None
+        return self._descompilar_bytes_unitario(dados_bytecode)
+
+    def _executar_lote_cfr(
+        self, chunk: Sequence[Tuple[str, str, bytes]]
+    ) -> Dict[str, Optional[List[str]]]:
+        """Descompila um lote de classes em uma única chamada CFR --outputdir, com fallback unitário."""
+        resultados_sha: Dict[str, Optional[List[str]]] = {}
+
+        if self._caminho_cfr and self.java_cmd and chunk:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                tmp_path = Path(tmp_dir)
+                in_dir = tmp_path / "in"
+                out_dir = tmp_path / "out"
+                in_dir.mkdir()
+                out_dir.mkdir()
+
+                entradas: List[Tuple[str, str, bytes, Path, str]] = []
+                for caminho_interno, sha, dados in chunk:
+                    rel_canonico = remover_prefixo_container_java(caminho_interno)
+                    if Path(rel_canonico).is_absolute() or ".." in Path(rel_canonico).parts:
+                        continue
+                    dest = in_dir / rel_canonico
+                    if not caminho_dentro_da_raiz(in_dir, dest):
+                        continue
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(dados)
+                    entradas.append((caminho_interno, sha, dados, dest, rel_canonico))
+
+                if entradas:
+                    timeout_lote = max(self.configuracoes.tempo_limite_subprocesso, len(entradas) * 2)
+                    try:
+                        res = subprocess.run(
+                            [
+                                self.java_cmd,
+                                "-jar",
+                                str(self._caminho_cfr),
+                                *[str(item[3]) for item in entradas],
+                                "--outputdir",
+                                str(out_dir),
+                                "--silent",
+                                "true",
+                                "--comments",
+                                "false",
+                                "--showversion",
+                                "false",
+                            ],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                            timeout=timeout_lote,
+                        )
+                        if res.returncode == 0:
+                            for _cam, sha, _dados, _dest, rel_canonico in entradas:
+                                if not rel_canonico.endswith(".class"):
+                                    continue
+                                rel_java = rel_canonico[:-6] + ".java"
+                                arquivo_java = out_dir / rel_java
+                                if (
+                                    caminho_dentro_da_raiz(out_dir, arquivo_java)
+                                    and arquivo_java.is_file()
+                                ):
+                                    texto = arquivo_java.read_text(encoding="utf-8", errors="replace")
+                                    if texto.strip():
+                                        linhas = [l + "\n" for l in texto.splitlines()]
+                                        self._salvar_no_cache(sha, linhas)
+                                        resultados_sha[sha] = list(linhas)
+                    except (subprocess.TimeoutExpired, OSError):
+                        pass
+
+        for _cam, sha, dados in chunk:
+            if sha not in resultados_sha:
+                resultados_sha[sha] = self._descompilar_bytes_unitario(dados, sha256_bytes=sha)
+
+        return resultados_sha
+
+    def descompilar_lote(
+        self,
+        caminho_pacote: CaminhoPath,
+        caminhos_internos: Sequence[str],
+        tamanho_lote: int = 25,
+        max_workers: Optional[int] = None,
+    ) -> Dict[str, Optional[List[str]]]:
+        """Descompila vários arquivos .class em lote/paralelo reutilizando cache em memória."""
+        unicos = list(dict.fromkeys(caminhos_internos))
+        if not unicos:
+            return {}
+
+        caminho_pacote_path = Path(caminho_pacote).resolve()
+        resultado: Dict[str, Optional[List[str]]] = {}
+        mapa_caminho_sha: Dict[str, str] = {}
+        pendentes_por_sha: Dict[str, Tuple[str, str, bytes]] = {}
+
+        if caminho_pacote_path.is_dir():
+            for cam in unicos:
+                try:
+                    dados = self._ler_bytecode_de_diretorio(caminho_pacote_path, cam)
+                except Exception:
+                    dados = None
+                if dados is None:
+                    resultado[cam] = None
+                    continue
+                sha = hashlib.sha256(dados).hexdigest()
+                mapa_caminho_sha[cam] = sha
+                em_cache = self._obter_do_cache(sha)
+                if em_cache is not None:
+                    resultado[cam] = em_cache
+                elif sha not in pendentes_por_sha:
+                    pendentes_por_sha[sha] = (cam, sha, dados)
+        else:
+            try:
+                with zipfile.ZipFile(caminho_pacote_path, "r") as zf:
+                    for cam in unicos:
+                        try:
+                            dados = ler_entrada_zip_segura(
+                                zf,
+                                candidatos_caminho_interno(cam),
+                                cam,
+                                self.configuracoes.tamanho_maximo_descompactado,
+                                self.configuracoes.tamanho_bloco,
+                            )
+                        except Exception:
+                            dados = None
+                        if dados is None:
+                            resultado[cam] = None
+                            continue
+                        sha = hashlib.sha256(dados).hexdigest()
+                        mapa_caminho_sha[cam] = sha
+                        em_cache = self._obter_do_cache(sha)
+                        if em_cache is not None:
+                            resultado[cam] = em_cache
+                        elif sha not in pendentes_por_sha:
+                            pendentes_por_sha[sha] = (cam, sha, dados)
+            except Exception:
+                return {cam: None for cam in unicos}
+
+        pendentes = list(pendentes_por_sha.values())
+        if pendentes:
+            step = max(1, int(tamanho_lote))
+            chunks = [pendentes[i : i + step] for i in range(0, len(pendentes), step)]
+            workers = max_workers if max_workers is not None else min(4, len(chunks))
+            if workers <= 1 or len(chunks) == 1:
+                for chunk in chunks:
+                    self._executar_lote_cfr(chunk)
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    list(pool.map(self._executar_lote_cfr, chunks))
+
+        for cam, sha in mapa_caminho_sha.items():
+            if cam not in resultado:
+                resultado[cam] = self._obter_do_cache(sha)
+
+        return resultado

@@ -150,6 +150,102 @@ class TestRastreadorGit(unittest.TestCase):
             self.assertEqual(commits_c[0].hash_curto, "WORKING")
             self.assertIn("Alteração local não commitada", commits_c[0].mensagem)
 
+    def test_monorepo_mapa_origens_e_inferencia_automatica_e_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            arq_a = repo / "svc-a" / "src" / "main" / "java" / "com" / "a" / "Shared.java"
+            arq_b = repo / "svc-b" / "src" / "main" / "java" / "com" / "b" / "Shared.java"
+            arq_unico = repo / "svc-a" / "src" / "main" / "java" / "com" / "a" / "Unico.java"
+            arq_a.parent.mkdir(parents=True)
+            arq_b.parent.mkdir(parents=True)
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Matheus",
+                "GIT_AUTHOR_EMAIL": "matheus@example.com",
+                "GIT_COMMITTER_NAME": "Matheus",
+                "GIT_COMMITTER_EMAIL": "matheus@example.com",
+            }
+
+            def _git(*args):
+                subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True)
+
+            _git("init")
+            arq_a.write_text("package com.a;\npublic class Shared { int a = 1; }\n", encoding="utf-8")
+            arq_b.write_text("package com.b;\npublic class Shared { int b = 2; }\n", encoding="utf-8")
+            arq_unico.write_text("package com.a;\npublic class Unico {}\n", encoding="utf-8")
+            _git("add", ".")
+            _git("commit", "-m", "feat: commit inicial monorepo")
+
+            # Inferência automática via caminhos_referencia (sem caminho_repo) e desempate por pacote
+            rastreador = RastreadorGit()
+            res = rastreador.obter_commits_arquivos(
+                caminhos=["com/b/Shared.class", "com/outro/Unico.class"],
+                caminho_repo=None,
+                caminhos_referencia=(arq_b,),
+                limite_commits=2,
+                mapa_origens={"com/b/Shared.class": "Shared.java"},
+            )
+            self.assertEqual(res["com/b/Shared.class"][0].mensagem, "feat: commit inicial monorepo")
+            self.assertEqual(res["com/outro/Unico.class"][0].mensagem, "feat: commit inicial monorepo")
+
+            # Cobertura de caminho_origem multi-segmento com sufixo e TimeoutExpired
+            res_qualificado = rastreador.obter_commits_arquivos(
+                caminhos=["com/a/Shared.class"],
+                caminho_repo=repo,
+                mapa_origens={"com/a/Shared.class": "svc-a/src/main/java/com/a/Shared.java"},
+            )
+            self.assertEqual(len(res_qualificado["com/a/Shared.class"]), 1)
+
+            from unittest.mock import patch
+
+            with patch("subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="git", timeout=1)):
+                self.assertEqual(rastreador.obter_commits_arquivos(["com/a/Shared.class"], caminho_repo=repo), {})
+
+    def test_sem_binario_git_ou_sem_repo_valido_emite_aviso(self):
+        from unittest.mock import patch
+
+        avisos = []
+        with patch("shutil.which", return_value=None):
+            sem_git = RastreadorGit(binario_git=None, notificador=avisos.append)
+            self.assertEqual(sem_git.obter_commits_arquivos(["A.java"]), {})
+            self.assertTrue(any("Binário 'git' não encontrado" in a for a in avisos))
+
+        with tempfile.TemporaryDirectory() as sem_repo_dir:
+            avisos2 = []
+            com_git = RastreadorGit(notificador=avisos2.append)
+            self.assertEqual(com_git.obter_commits_arquivos(["A.java"], caminho_repo=sem_repo_dir), {})
+            self.assertTrue(any("Nenhum repositório Git válido" in a for a in avisos2))
+
+    def test_git_blame_linha_curta_com_this_e_fallback_sem_blame(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            arq = repo / "A.java"
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Matheus",
+                "GIT_AUTHOR_EMAIL": "matheus@example.com",
+                "GIT_COMMITTER_NAME": "Matheus",
+                "GIT_COMMITTER_EMAIL": "matheus@example.com",
+            }
+
+            def _git(*args):
+                subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True)
+
+            _git("init")
+            arq.write_text("public class A {\n    int get() { return this.x; }\n}\n", encoding="utf-8")
+            _git("add", ".")
+            _git("commit", "-m", "feat: retorna x")
+
+            rastreador = RastreadorGit()
+            res = rastreador.obter_commits_arquivos(
+                caminhos=["A.class"],
+                caminho_repo=repo,
+                diffs_por_arquivo={"A.class": ["+    int get() { return x; }\n"]},
+            )
+            self.assertTrue(res["A.class"][0].origem_diff)
+            self.assertEqual(rastreador.obter_commits_arquivos([], caminho_repo=repo), {})
+            self.assertEqual(rastreador.obter_commits_arquivos(["Inexistente.class"], caminho_repo=repo), {})
+
 
 if __name__ == "__main__":
     unittest.main()
