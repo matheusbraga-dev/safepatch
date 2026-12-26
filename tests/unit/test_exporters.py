@@ -156,6 +156,153 @@ class TestExporters(unittest.TestCase):
         self.assertNotIn("<img src=x", html)
         self.assertIn("Ana&lt;script&gt;", html)
 
+    def test_sanitizacao_urls_tokens_e_rastreabilidade_html_json_md(self):
+        from safepatch.domain.modelos import (
+            CommitGitInfo,
+            LinhaDiffRastreada,
+            RastreabilidadeArquivo,
+        )
+        from safepatch.shared.sanitizacao import (
+            escapar_json_para_html,
+            mascarar_uri_ssh,
+            sanitizar_url_http,
+            validar_sha_git,
+        )
+
+        self.assertEqual(
+            mascarar_uri_ssh("https://oauth2:meu-token@gitlab.com/org/repo.git"),
+            "https://oauth2:***@gitlab.com/org/repo.git",
+        )
+        self.assertEqual(
+            mascarar_uri_ssh("https://ghp_secret@github.com/org/repo.git"),
+            "https://***@github.com/org/repo.git",
+        )
+        self.assertEqual(
+            mascarar_uri_ssh("ssh://deploy@servidor.com/opt/app.jar"),
+            "ssh://deploy@servidor.com/opt/app.jar",
+        )
+        self.assertIsNone(sanitizar_url_http("javascript:alert(1)"))
+        self.assertIsNone(sanitizar_url_http("data:text/html,<script>alert(1)</script>"))
+        self.assertIsNone(sanitizar_url_http("https://user:pass@gitlab.com/org/repo"))
+        self.assertEqual(
+            sanitizar_url_http("https://gitlab.com/org/repo/-/commit/abcdef1"),
+            "https://gitlab.com/org/repo/-/commit/abcdef1",
+        )
+        self.assertTrue(validar_sha_git("abcdef1"))
+        self.assertFalse(validar_sha_git("0" * 40))
+        self.assertFalse(validar_sha_git("--exec=1"))
+        self.assertNotIn("</script>", escapar_json_para_html('{"msg":"</script><img src=x>"}'))
+
+        jar_base = criar_jar_temporario({"App.java": "int x = 1;\n", "Rem.java": "int y = 2;\n"})
+        jar_alvo = criar_jar_temporario({"App.java": "int x = 2;\nint z = 3;\n"})
+
+        commit_intro = CommitGitInfo(
+            hash_curto="111aaaa",
+            autor="Alice<script>",
+            data_iso="2026-12-01T10:00:00-03:00",
+            mensagem="feat: inicial </script>",
+            hash_completo="111aaaa" + "0" * 33,
+            url_commit="https://gitlab.com/org/repo/-/commit/" + "111aaaa" + "0" * 33,
+            mr_id="!10",
+            url_mr="https://gitlab.com/org/repo/-/merge_requests/10",
+        )
+        commit_mod_xss_url = CommitGitInfo(
+            hash_curto="222bbbb",
+            autor="Bob",
+            data_iso="2026-12-10T12:00:00-03:00",
+            mensagem="fix: altera x",
+            hash_completo="222bbbb" + "0" * 33,
+            url_commit="javascript:alert(1)",
+            mr_id="!22",
+            url_mr="https://gitlab.com/org/repo/-/merge_requests/22",
+        )
+
+        rastr_app = RastreabilidadeArquivo(
+            caminho="App.java",
+            caminho_repo="src/App.java",
+            linhas=(
+                LinhaDiffRastreada(0, "meta", "diff --git a/App.java b/App.java"),
+                LinhaDiffRastreada(1, "hunk", "@@ -1 +1,2 @@"),
+                LinhaDiffRastreada(2, "modificado", "-int x = 1;", numero_linha_base=1, commit_principal=commit_mod_xss_url, commit_origem_anterior=commit_intro),
+                LinhaDiffRastreada(3, "modificado", "+int x = 2;", numero_linha_alvo=1, commit_principal=commit_mod_xss_url, commit_origem_anterior=commit_intro),
+                LinhaDiffRastreada(4, "adicionado", "+int z = 3;", numero_linha_alvo=2, commit_principal=commit_mod_xss_url),
+            ),
+            commits_detalhes={"111": commit_intro, "222": commit_mod_xss_url},
+        )
+        rastr_rem = RastreabilidadeArquivo(
+            caminho="Rem.java",
+            caminho_repo="src/Rem.java",
+            linhas=(
+                LinhaDiffRastreada(0, "removido", "-int y = 2;", numero_linha_base=1, commit_principal=commit_mod_xss_url, commit_origem_anterior=commit_intro),
+            ),
+            commits_detalhes={"111": commit_intro, "222": commit_mod_xss_url},
+        )
+
+        relatorio = RelatorioComparacao(
+            pacote_base="base.jar",
+            pacote_alvo="alvo.jar",
+            modificados=[
+                ArquivoModificadoInfo(
+                    "App.java",
+                    ArquivoInfo("App.java", "hb", 10),
+                    ArquivoInfo("App.java", "ha", 20),
+                )
+            ],
+            removidos=[ArquivoInfo("Rem.java", "hr", 10)],
+            commits_por_arquivo={"App.java": [commit_mod_xss_url], "Rem.java": [commit_mod_xss_url]},
+            rastreabilidade_por_arquivo={"App.java": rastr_app, "Rem.java": rastr_rem},
+        )
+
+        # HTML: nativo com gutter + popover seguro e bloqueio de javascript:
+        html = ExportadorHTML().para_html(
+            relatorio, incluir_diff=True, caminho_base=jar_base, caminho_alvo=jar_alvo
+        )
+        self.assertIn("diff-blame-grid", html)
+        self.assertIn("blame-pill", html)
+        self.assertIn("sp-blame-popover", html)
+        self.assertIn("btn-toggle-blame", html)
+        self.assertNotIn("javascript:alert(1)", html)
+        self.assertNotIn("Alice<script>", html)
+        self.assertNotIn("feat: inicial </script>", html)
+        self.assertNotIn("innerHTML", html)
+
+        # HTML com rastreabilidade por linha desativada
+        html_sem_linhas = ExportadorHTML().para_html(
+            relatorio,
+            incluir_diff=True,
+            caminho_base=jar_base,
+            caminho_alvo=jar_alvo,
+            incluir_rastreabilidade_linhas=False,
+        )
+        self.assertNotIn('<div class="diff-blame-grid">', html_sem_linhas)
+        self.assertNotIn('class="blame-pill', html_sem_linhas)
+
+        # JSON: nativo e desativável
+        json_padrao = ExportadorJSON().para_dict(relatorio)
+        self.assertIn("rastreabilidade", json_padrao["modificados"][0])
+        self.assertIn("rastreabilidade", json_padrao["removidos"][0])
+        self.assertIn("commits", json_padrao["removidos"][0])
+
+        json_desativado = ExportadorJSON().para_dict(relatorio, incluir_rastreabilidade_linhas=False)
+        self.assertNotIn("rastreabilidade", json_desativado["modificados"][0])
+
+        # Markdown: opt-in (desligado por padrão, ligado com incluir_commits_por_linha=True)
+        md_padrao = ExportadorMarkdown().para_markdown(
+            relatorio, incluir_diff=True, caminho_base=jar_base, caminho_alvo=jar_alvo
+        )
+        self.assertNotIn("Rastreabilidade por Trecho", md_padrao)
+
+        md_linhas = ExportadorMarkdown().para_markdown(
+            relatorio,
+            incluir_diff=True,
+            caminho_base=jar_base,
+            caminho_alvo=jar_alvo,
+            incluir_commits_por_linha=True,
+        )
+        self.assertIn("#### Rastreabilidade por Trecho", md_linhas)
+        self.assertIn("111aaaa", md_linhas)
+        self.assertIn("[`!10`]", md_linhas)
+
 
 if __name__ == "__main__":
     unittest.main()

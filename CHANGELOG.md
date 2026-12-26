@@ -7,6 +7,20 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.7.0] - 2026-12-25
+
+### Adicionado
+- **Rastreabilidade Histórica por Trecho/Linha de Diff (`RastreadorGit`, HTML, JSON, Markdown, Console e MCP)**:
+  - Novos modelos de domínio `LinhaDiffRastreada` e `RastreabilidadeArquivo` (exportados em `safepatch`), enriquecimento de `CommitGitInfo` com `hash_completo`, `url_commit`, `mr_id`, `mr_titulo` e `url_mr`, e novo campo `rastreabilidade_por_arquivo` em `RelatorioComparacao`.
+  - Correlação linha a linha para operações `adicionado`, `modificado` e `removido` (incluindo arquivos completamente removidos e renomeações com `--follow`), identificando tanto o commit de modificação/remoção quanto o commit que **originalmente introduziu** cada linha removida ou substituída (`git blame` em working tree/HEAD, `git log -p --follow`, `git blame <rem>^` cacheado e fallback `git log -S` literal limitado).
+  - Descoberta automática de links para Commit e Merge/Pull Request (GitLab, GitHub, Bitbucket e Azure DevOps) via `git remote get-url origin` (com descarte de tokens/credenciais), regex de mensagens e consulta `--ancestry-path --merges` cacheada por SHA.
+  - **Experiência Visual no Relatório HTML**: coluna lateral compacta (gutter estilo *Git Blame* com agrupamento de blocos contíguos), diferenciação visual por operação (`+ Adicionado`, `~ Modificado`, `- Removido`), botão para ocultar/exibir autoria e popover interativo CSP-safe com histórico completo e links clicáveis.
+  - Ativação nativa em HTML e JSON com `--com-commits` (desativável via `--sem-commits-por-linha` / `--no-line-commits`), modo opt-in em Markdown e Console via `--commits-por-linha` / `--line-commits`, e override de URL via `--url-repo-git` / `--git-repo-url`.
+- **Hardening de Segurança**:
+  - Ampliação de `shared/sanitizacao.py` (`mascarar_uri_ssh` para tokens HTTP/HTTPS/Git, `sanitizar_url_http`, `validar_sha_git` e `escapar_json_para_html`), proteção contra flag/config injection em subprocessos Git (`--no-ext-diff`, `--no-textconv`, rejeição de `\x00`) e construção DOM segura no JS do HTML sem `innerHTML`.
+
+---
+
 ## [1.6.0] - 2026-12-20
 
 ### Adicionado

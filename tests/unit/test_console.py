@@ -150,6 +150,50 @@ class TestRenderizadorConsole(unittest.TestCase):
         self.assertIn("a1b2c3d | 2026-12-20 | Matheus | feat: campo novo", texto)
         self.assertIn("9f8e7d6 | 2026-12-19 | Ana | feat: classe nova", texto)
 
+    def test_console_rastreabilidade_por_linha_opt_in(self):
+        from safepatch.domain.modelos import (
+            CommitGitInfo,
+            LinhaDiffRastreada,
+            RastreabilidadeArquivo,
+        )
+
+        c_orig = CommitGitInfo("111aaaa", "Alice", "2026-12-01T10:00:00", "init")
+        c_rem = CommitGitInfo("222bbbb", "Bob", "2026-12-10T10:00:00", "remove", mr_id="!7")
+        relatorio = RelatorioComparacao(
+            pacote_base="base.jar",
+            pacote_alvo="alvo.jar",
+            modificados=[
+                ArquivoModificadoInfo(
+                    "App.java",
+                    ArquivoInfo("App.java", "h1", 10),
+                    ArquivoInfo("App.java", "h2", 12),
+                )
+            ],
+            rastreabilidade_por_arquivo={
+                "App.java": RastreabilidadeArquivo(
+                    caminho="App.java",
+                    linhas=(
+                        LinhaDiffRastreada(0, "removido", "-int old = 1;", numero_linha_base=1, commit_principal=c_rem, commit_origem_anterior=c_orig),
+                        LinhaDiffRastreada(1, "adicionado", "+int new = 2;", numero_linha_alvo=1, commit_principal=c_rem),
+                    ),
+                )
+            },
+        )
+        saida_sem = io.StringIO()
+        RenderizadorConsole(usar_cores=False, saida=saida_sem).renderizar(relatorio)
+        self.assertNotIn("orig:111aaaa", saida_sem.getvalue())
+
+        saida_com = io.StringIO()
+        RenderizadorConsole(
+            usar_cores=False,
+            mostrar_diff=True,
+            mostrar_commits_por_linha=True,
+            saida=saida_com,
+        ).renderizar(relatorio)
+        texto_com = saida_com.getvalue()
+        self.assertIn("rem:222bbbb | orig:111aaaa Alice | MR !7", texto_com)
+        self.assertIn("222bbbb · Bob · 2026-12-10 | MR !7", texto_com)
+
 
 if __name__ == "__main__":
     unittest.main()

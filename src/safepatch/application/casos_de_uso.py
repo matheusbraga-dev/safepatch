@@ -1,11 +1,16 @@
 """Casos de uso para orquestração da auditoria de pacotes."""
 
+import inspect
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from safepatch.application.dtos import ParametrosComparacao
 from safepatch.domain.excecoes import ArquivoNaoEncontradoError
-from safepatch.domain.modelos import CommitGitInfo, RelatorioComparacao
+from safepatch.domain.modelos import (
+    CommitGitInfo,
+    RastreabilidadeArquivo,
+    RelatorioComparacao,
+)
 from safepatch.domain.protocolos import (
     ProtocoloAuditoria,
     ProtocoloComparador,
@@ -140,9 +145,26 @@ class CompararPacotesCasoDeUso:
                     )
 
                 # 3b. Correlação opcional com histórico Git local (antes das exportações)
-                if parametros.incluir_commits and (relatorio.modificados or relatorio.adicionados):
-                    self._notificar_etapa("git", 82.0, "Correlacionando arquivos com histórico Git...")
-                    caminhos_git = [m.caminho for m in relatorio.modificados] + [a.caminho for a in relatorio.adicionados]
+                rastreabilidade_habilitada = not parametros.desativar_commits_por_linha
+                incluir_commits_efetivo = parametros.incluir_commits or (
+                    parametros.commits_por_linha and rastreabilidade_habilitada
+                )
+                precisa_linhas = rastreabilidade_habilitada and (
+                    parametros.commits_por_linha
+                    or bool(parametros.caminho_html)
+                    or bool(parametros.caminho_json)
+                    or parametros.incluir_diff
+                )
+
+                if incluir_commits_efetivo and (
+                    relatorio.modificados or relatorio.adicionados or relatorio.removidos
+                ):
+                    self._notificar_etapa("git", 82.0, "Correlacionando arquivos e trechos com histórico Git...")
+                    caminhos_git = (
+                        [m.caminho for m in relatorio.modificados]
+                        + [a.caminho for a in relatorio.adicionados]
+                        + [r.caminho for r in relatorio.removidos]
+                    )
                     mapa_origens: Dict[str, str] = {}
                     for m in relatorio.modificados:
                         if m.alvo.caminho_origem:
@@ -150,11 +172,19 @@ class CompararPacotesCasoDeUso:
                     for a in relatorio.adicionados:
                         if a.caminho_origem:
                             mapa_origens[a.caminho] = a.caminho_origem
+                    for r in relatorio.removidos:
+                        if r.caminho_origem:
+                            mapa_origens[r.caminho] = r.caminho_origem
 
                     pre_aquecer = getattr(self.motor_diff, "pre_aquecer_descompilacao", None)
-                    if callable(pre_aquecer) and relatorio.modificados:
-                        pre_aquecer(base_path, [m.base.caminho for m in relatorio.modificados if not m.base.eh_fonte_java])
-                        pre_aquecer(alvo_path, [m.alvo.caminho for m in relatorio.modificados if not m.alvo.eh_fonte_java])
+                    if callable(pre_aquecer):
+                        if relatorio.modificados:
+                            pre_aquecer(base_path, [m.base.caminho for m in relatorio.modificados if not m.base.eh_fonte_java])
+                            pre_aquecer(alvo_path, [m.alvo.caminho for m in relatorio.modificados if not m.alvo.eh_fonte_java])
+                        if precisa_linhas and relatorio.adicionados:
+                            pre_aquecer(alvo_path, [a.caminho for a in relatorio.adicionados if not a.eh_fonte_java])
+                        if precisa_linhas and relatorio.removidos:
+                            pre_aquecer(base_path, [r.caminho for r in relatorio.removidos if not r.eh_fonte_java])
 
                     diffs_git: Dict[str, Sequence[str]] = {}
                     for m in relatorio.modificados:
@@ -168,6 +198,25 @@ class CompararPacotesCasoDeUso:
                             if parametros.incluir_diff:
                                 relatorio.diffs_precomputados[m.caminho] = diff_linhas
 
+                    if precisa_linhas:
+                        for a in relatorio.adicionados:
+                            if a.caminho in relatorio.diffs_precomputados:
+                                diffs_git[a.caminho] = relatorio.diffs_precomputados[a.caminho]
+                            else:
+                                diff_linhas = self.motor_diff.diff_adicionado(alvo_path, a.caminho)
+                                diffs_git[a.caminho] = diff_linhas
+                                if parametros.incluir_diff:
+                                    relatorio.diffs_precomputados[a.caminho] = diff_linhas
+
+                        for r in relatorio.removidos:
+                            if r.caminho in relatorio.diffs_precomputados:
+                                diffs_git[r.caminho] = relatorio.diffs_precomputados[r.caminho]
+                            else:
+                                diff_linhas = self.motor_diff.diff_removido(base_path, r.caminho)
+                                diffs_git[r.caminho] = diff_linhas
+                                if parametros.incluir_diff:
+                                    relatorio.diffs_precomputados[r.caminho] = diff_linhas
+
                     kwargs_git: Dict[str, Any] = {
                         "caminhos": caminhos_git,
                         "caminho_repo": parametros.caminho_repo_git,
@@ -177,6 +226,19 @@ class CompararPacotesCasoDeUso:
                     }
                     if diffs_git:
                         kwargs_git["diffs_por_arquivo"] = diffs_git
+
+                    sig_git = inspect.signature(self.rastreador_git.obter_commits_arquivos).parameters
+                    aceita_kwargs_git = any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_git.values()
+                    )
+                    if aceita_kwargs_git or "rastreabilidade_saida" in sig_git:
+                        kwargs_git["rastreabilidade_saida"] = (
+                            relatorio.rastreabilidade_por_arquivo if precisa_linhas else None
+                        )
+                    if aceita_kwargs_git or "url_repo" in sig_git:
+                        kwargs_git["url_repo"] = parametros.url_repo_git
+                    if aceita_kwargs_git or "incluir_linhas" in sig_git:
+                        kwargs_git["incluir_linhas"] = precisa_linhas
 
                     relatorio.commits_por_arquivo.update(
                         self.rastreador_git.obter_commits_arquivos(**kwargs_git)
@@ -191,34 +253,51 @@ class CompararPacotesCasoDeUso:
                     self._notificar_etapa("exportacao", 90.0, "Exportando relatórios...")
 
                 if parametros.caminho_json:
-                    self.exportador_json.exportar(
-                        relatorio,
-                        caminho_arquivo=parametros.caminho_json,
-                        incluir_diff=parametros.incluir_diff,
-                        caminho_base=base_path,
-                        caminho_alvo=alvo_path,
-                    )
+                    kwargs_json: Dict[str, Any] = {
+                        "caminho_arquivo": parametros.caminho_json,
+                        "incluir_diff": parametros.incluir_diff,
+                        "caminho_base": base_path,
+                        "caminho_alvo": alvo_path,
+                    }
+                    sig_json = inspect.signature(self.exportador_json.exportar).parameters
+                    if "incluir_rastreabilidade_linhas" in sig_json or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_json.values()
+                    ):
+                        kwargs_json["incluir_rastreabilidade_linhas"] = rastreabilidade_habilitada
+                    self.exportador_json.exportar(relatorio, **kwargs_json)
                     if str(parametros.caminho_json).strip() != "-":
                         self.notificador(f"[OK] Relatório JSON exportado para: {parametros.caminho_json}")
 
                 if parametros.caminho_md:
-                    self.exportador_md.exportar(
-                        relatorio,
-                        caminho_arquivo=parametros.caminho_md,
-                        incluir_diff=parametros.incluir_diff,
-                        caminho_base=base_path,
-                        caminho_alvo=alvo_path,
-                    )
+                    kwargs_md: Dict[str, Any] = {
+                        "caminho_arquivo": parametros.caminho_md,
+                        "incluir_diff": parametros.incluir_diff,
+                        "caminho_base": base_path,
+                        "caminho_alvo": alvo_path,
+                    }
+                    sig_md = inspect.signature(self.exportador_md.exportar).parameters
+                    if "incluir_commits_por_linha" in sig_md or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_md.values()
+                    ):
+                        kwargs_md["incluir_commits_por_linha"] = (
+                            parametros.commits_por_linha and rastreabilidade_habilitada
+                        )
+                    self.exportador_md.exportar(relatorio, **kwargs_md)
                     self.notificador(f"[OK] Relatório Markdown exportado para: {parametros.caminho_md}")
 
                 if parametros.caminho_html:
-                    self.exportador_html.exportar(
-                        relatorio,
-                        caminho_arquivo=parametros.caminho_html,
-                        incluir_diff=parametros.incluir_diff,
-                        caminho_base=base_path,
-                        caminho_alvo=alvo_path,
-                    )
+                    kwargs_html: Dict[str, Any] = {
+                        "caminho_arquivo": parametros.caminho_html,
+                        "incluir_diff": parametros.incluir_diff,
+                        "caminho_base": base_path,
+                        "caminho_alvo": alvo_path,
+                    }
+                    sig_html = inspect.signature(self.exportador_html.exportar).parameters
+                    if "incluir_rastreabilidade_linhas" in sig_html or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_html.values()
+                    ):
+                        kwargs_html["incluir_rastreabilidade_linhas"] = rastreabilidade_habilitada
+                    self.exportador_html.exportar(relatorio, **kwargs_html)
                     self.notificador(f"[OK] Relatório HTML exportado para: {parametros.caminho_html}")
 
                 # Pré-computa diffs quando há origem remota SSH (antes do cleanup do resolvedor)
@@ -512,6 +591,9 @@ class RastrearCommitsCasoDeUso:
         caminho_base: Optional[CaminhoPath] = None,
         caminho_alvo: Optional[CaminhoPath] = None,
         diffs_por_arquivo: Optional[Dict[str, Sequence[str]]] = None,
+        rastreabilidade_saida: Optional[Dict[str, RastreabilidadeArquivo]] = None,
+        url_repo: Optional[str] = None,
+        incluir_linhas: bool = False,
     ) -> Dict[str, List[CommitGitInfo]]:
         """Retorna os commits por arquivo informado, com atribuição por diff quando disponível."""
         diffs_efetivos: Optional[Dict[str, Sequence[str]]] = diffs_por_arquivo
@@ -535,5 +617,14 @@ class RastrearCommitsCasoDeUso:
         }
         if diffs_efetivos:
             kwargs["diffs_por_arquivo"] = diffs_efetivos
+
+        sig_git = inspect.signature(self.rastreador_git.obter_commits_arquivos).parameters
+        aceita_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_git.values())
+        if aceita_kwargs or "rastreabilidade_saida" in sig_git:
+            kwargs["rastreabilidade_saida"] = rastreabilidade_saida
+        if aceita_kwargs or "url_repo" in sig_git:
+            kwargs["url_repo"] = url_repo
+        if aceita_kwargs or "incluir_linhas" in sig_git:
+            kwargs["incluir_linhas"] = incluir_linhas
 
         return self.rastreador_git.obter_commits_arquivos(**kwargs)

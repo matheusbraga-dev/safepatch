@@ -1,26 +1,80 @@
 """Exportador de relatório visual moderno em formato HTML5 com segurança contra XSS."""
 
+import json
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, Union
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
-from safepatch.domain.modelos import RelatorioComparacao
+from safepatch.domain.modelos import (
+    CommitGitInfo,
+    LinhaDiffRastreada,
+    RastreabilidadeArquivo,
+    RelatorioComparacao,
+)
 from safepatch.domain.protocolos import ProtocoloDiferenciador, ProtocoloExportador
 from safepatch.infrastructure.diff.motor_diff import MotorDiff
 from safepatch.infrastructure.sistema_arquivos.escritor_atomico import escrever_arquivo_atomico
-from safepatch.shared.sanitizacao import escapar_html, formatar_diff_html
+from safepatch.shared.sanitizacao import (
+    escapar_html,
+    escapar_json_para_html,
+    formatar_diff_html,
+    sanitizar_url_http,
+)
 
 CaminhoPath = Union[str, Path]
 
 
 class ExportadorHTML(ProtocoloExportador):
-    """Exporta o relatório em uma página HTML5 moderna, visualmente elegante e protegida contra XSS."""
+    """Exporta o relatório em uma página HTML5 moderna, offline e protegida contra XSS."""
 
     def __init__(self, diferenciador: Optional[ProtocoloDiferenciador] = None):
         self.diferenciador = diferenciador
 
     @staticmethod
-    def _renderizar_linha_commits(caminho_escapado: str, commits_arq, tipo: str, colspan: int) -> str:
+    def _renderizar_link_seguro(texto: str, url: Optional[str], classe: str = "commit-link") -> str:
+        """Renderiza link externo apenas para URLs http/https válidas."""
+        url_segura = sanitizar_url_http(url)
+        if not url_segura:
+            return f"<span>{escapar_html(texto)}</span>"
+        return (
+            f'<a class="{escapar_html(classe)}" href="{escapar_html(url_segura)}" '
+            f'target="_blank" rel="noopener noreferrer">{escapar_html(texto)}</a>'
+        )
+
+    @staticmethod
+    def _chave_commit(commit: Optional[CommitGitInfo]) -> str:
+        if commit is None:
+            return ""
+        return commit.hash_completo or commit.hash_curto
+
+    @staticmethod
+    def _registrar_commit_db(
+        commit: Optional[CommitGitInfo], commits_db: Dict[str, Dict[str, Any]]
+    ) -> str:
+        """Registra commit sanitizado no índice JSON da página e retorna sua chave."""
+        if commit is None:
+            return ""
+        chave = commit.hash_completo or commit.hash_curto
+        if chave not in commits_db:
+            data_curta = commit.data_iso[:10] if len(commit.data_iso) >= 10 else commit.data_iso
+            commits_db[chave] = {
+                "hash": commit.hash_curto,
+                "hash_completo": commit.hash_completo or "",
+                "autor": commit.autor,
+                "data": commit.data_iso,
+                "data_curta": data_curta,
+                "mensagem": commit.mensagem,
+                "url_commit": sanitizar_url_http(commit.url_commit) or "",
+                "mr_id": commit.mr_id or "",
+                "mr_titulo": commit.mr_titulo or "",
+                "url_mr": sanitizar_url_http(commit.url_mr) or "",
+            }
+        return chave
+
+    @classmethod
+    def _renderizar_linha_commits(
+        cls, caminho_escapado: str, commits_arq: Sequence[CommitGitInfo], tipo: str, colspan: int
+    ) -> str:
         """Renderiza a linha expansível de commits Git para um arquivo."""
         if not commits_arq:
             return ""
@@ -32,8 +86,14 @@ class ExportadorHTML(ProtocoloExportador):
                 detalhe = f" · {qtd} linha(s)" if qtd > 0 else ""
                 badge_diff = f" <strong style='color:#d97706;'>[MODIFICOU O DIFF{escapar_html(detalhe)}]</strong>"
             data_curta = c.data_iso[:10] if len(c.data_iso) >= 10 else c.data_iso
+            hash_html = f"<code>{cls._renderizar_link_seguro(c.hash_curto, getattr(c, 'url_commit', None), 'commit-link')}</code>"
+            mr_html = ""
+            mr_id = getattr(c, "mr_id", None)
+            if mr_id:
+                mr_link = cls._renderizar_link_seguro(mr_id, getattr(c, "url_mr", None), "mr-badge")
+                mr_html = f' <span class="mr-chip">MR {mr_link}</span>'
             partes.append(
-                f"<li><code>{escapar_html(c.hash_curto)}</code>{badge_diff} · "
+                f"<li>{hash_html}{badge_diff}{mr_html} · "
                 f"<span>{escapar_html(data_curta)}</span> · "
                 f"<strong>{escapar_html(c.autor)}</strong> — {escapar_html(c.mensagem)}</li>"
             )
@@ -43,11 +103,138 @@ class ExportadorHTML(ProtocoloExportador):
                     <td colspan="{colspan}">
                         <details class="diff-details">
                             <summary>Commits Git ({len(commits_arq)})</summary>
-                            <ul style="margin:0.5rem 0 0 1.25rem;font-size:0.85rem;color:var(--text-muted);">{itens_commit}</ul>
+                            <ul class="commits-lista">{itens_commit}</ul>
                         </details>
                     </td>
                 </tr>
                 """
+
+    @classmethod
+    def _renderizar_diff_rastreado_html(
+        cls,
+        rastr: RastreabilidadeArquivo,
+        commits_db: Dict[str, Dict[str, Any]],
+    ) -> str:
+        """Renderiza o diff com gutter lateral agrupado por commit e diferenciação visual."""
+        for c_obj in rastr.commits_detalhes.values():
+            cls._registrar_commit_db(c_obj, commits_db)
+
+        linhas_html = [
+            '<div class="diff-toolbar">'
+            '<div class="diff-legend">'
+            '<span class="legend-item legend-add">+ Adicionado</span>'
+            '<span class="legend-item legend-mod">~ Modificado</span>'
+            '<span class="legend-item legend-del">- Removido</span>'
+            "</div>"
+            '<button type="button" class="btn-toggle-blame" aria-pressed="true">Ocultar autoria</button>'
+            "</div>",
+            '<div class="diff-blame-grid">',
+        ]
+
+        grupo_anterior: Optional[Tuple[str, str, str]] = None
+
+        for linha in rastr.linhas:
+            op = linha.operacao
+            conteudo_esc = escapar_html(linha.conteudo)
+
+            if op == "meta":
+                grupo_anterior = None
+                linhas_html.append(
+                    f'<div class="diff-line diff-meta diff-span-all">{conteudo_esc}</div>'
+                )
+                continue
+
+            if op == "hunk":
+                grupo_anterior = None
+                linhas_html.append(
+                    f'<div class="diff-line diff-hunk diff-span-all">{conteudo_esc}</div>'
+                )
+                continue
+
+            num_base = str(linha.numero_linha_base) if linha.numero_linha_base is not None else ""
+            num_alvo = str(linha.numero_linha_alvo) if linha.numero_linha_alvo is not None else ""
+
+            if op == "contexto":
+                grupo_anterior = None
+                linhas_html.append(
+                    '<div class="diff-grid-row op-ctx">'
+                    '<div class="diff-blame-cell"></div>'
+                    f'<div class="diff-lnum">{num_base}</div>'
+                    f'<div class="diff-lnum">{num_alvo}</div>'
+                    f'<div class="diff-code diff-ctx">{conteudo_esc}</div>'
+                    "</div>"
+                )
+                continue
+
+            key_p = cls._registrar_commit_db(linha.commit_principal, commits_db)
+            key_o = cls._registrar_commit_db(linha.commit_origem_anterior, commits_db)
+            grupo_atual = (op, key_p, key_o)
+            mesmo_grupo = grupo_atual == grupo_anterior
+            grupo_anterior = grupo_atual
+
+            if op == "adicionado":
+                op_cls = "op-add"
+                code_cls = "diff-add"
+                sinal_op = "+"
+            elif op == "modificado":
+                op_cls = "op-mod"
+                code_cls = "diff-add" if linha.conteudo.startswith("+") else "diff-del"
+                sinal_op = "~"
+            else:
+                op_cls = "op-del"
+                code_cls = "diff-del"
+                sinal_op = "-"
+
+            gutter_html = ""
+            if key_p or key_o:
+                if mesmo_grupo:
+                    gutter_html = f'<span class="blame-cont {op_cls}" aria-hidden="true"></span>'
+                else:
+                    c_ref = linha.commit_principal or linha.commit_origem_anterior
+                    c_orig = linha.commit_origem_anterior
+                    data_curta = (
+                        c_ref.data_iso[:10] if c_ref and len(c_ref.data_iso) >= 10 else (c_ref.data_iso if c_ref else "")
+                    )
+                    autor_curto = c_ref.autor.split()[0] if c_ref and c_ref.autor else ""
+                    if len(autor_curto) > 12:
+                        autor_curto = autor_curto[:11] + "…"
+
+                    if op == "removido" and linha.commit_principal and c_orig:
+                        rotulo_txt = f"{sinal_op} {linha.commit_principal.hash_curto} ← {c_orig.hash_curto}"
+                    elif op == "modificado" and linha.commit_principal and c_orig:
+                        rotulo_txt = f"{sinal_op} {linha.commit_principal.hash_curto} · {autor_curto}"
+                    elif c_ref:
+                        rotulo_txt = f"{sinal_op} {c_ref.hash_curto} · {autor_curto} · {data_curta}"
+                    else:
+                        rotulo_txt = f"{sinal_op} sem histórico"
+
+                    mr_badge = ""
+                    c_mr = linha.commit_principal if (linha.commit_principal and linha.commit_principal.mr_id) else c_orig
+                    if c_mr and c_mr.mr_id:
+                        mr_badge = f'<span class="pill-mr">{escapar_html(c_mr.mr_id)}</span>'
+
+                    gutter_html = (
+                        f'<button type="button" class="blame-pill {op_cls}" '
+                        f'data-commit-key="{escapar_html(key_p)}" '
+                        f'data-orig-key="{escapar_html(key_o)}" '
+                        f'data-operacao="{escapar_html(op)}" '
+                        f'title="Ver autoria e links do commit">'
+                        f'<span class="pill-txt">{escapar_html(rotulo_txt)}</span>'
+                        f"{mr_badge}"
+                        "</button>"
+                    )
+
+            linhas_html.append(
+                f'<div class="diff-grid-row {op_cls}">'
+                f'<div class="diff-blame-cell">{gutter_html}</div>'
+                f'<div class="diff-lnum">{num_base}</div>'
+                f'<div class="diff-lnum">{num_alvo}</div>'
+                f'<div class="diff-code {code_cls}">{conteudo_esc}</div>'
+                "</div>"
+            )
+
+        linhas_html.append("</div>")
+        return "\n".join(linhas_html)
 
     def para_html(
         self,
@@ -55,6 +242,7 @@ class ExportadorHTML(ProtocoloExportador):
         incluir_diff: bool = False,
         caminho_base: Optional[CaminhoPath] = None,
         caminho_alvo: Optional[CaminhoPath] = None,
+        incluir_rastreabilidade_linhas: bool = True,
     ) -> str:
         """Gera o código HTML completo e sanitizado."""
         diff_motor = self.diferenciador or (MotorDiff() if incluir_diff else None)
@@ -62,6 +250,17 @@ class ExportadorHTML(ProtocoloExportador):
 
         nome_base_escapado = escapar_html(relatorio.pacote_base)
         nome_alvo_escapado = escapar_html(relatorio.pacote_alvo)
+        commits_db: Dict[str, Dict[str, Any]] = {}
+
+        def _render_bloco_diff(caminho_arq: str, diff_linhas: Sequence[str]) -> str:
+            rastr = (
+                relatorio.rastreabilidade_por_arquivo.get(caminho_arq)
+                if incluir_rastreabilidade_linhas
+                else None
+            )
+            if rastr is not None and rastr.linhas:
+                return self._renderizar_diff_rastreado_html(rastr, commits_db)
+            return formatar_diff_html(diff_linhas)
 
         # 1. Modificados
         modificados_html = ""
@@ -83,7 +282,7 @@ class ExportadorHTML(ProtocoloExportador):
                 diff_linhas = relatorio.diffs_precomputados.get(m.caminho)
                 if diff_linhas is None:
                     diff_linhas = diff_motor.diff_modificado(caminho_base, caminho_alvo, m.caminho)
-                diff_formatado = formatar_diff_html(diff_linhas)
+                diff_formatado = _render_bloco_diff(m.caminho, diff_linhas)
                 diff_row = f"""
                 <tr class="diff-row" data-tipo="modificados" data-caminho="{caminho_escapado}">
                     <td colspan="6">
@@ -118,8 +317,10 @@ class ExportadorHTML(ProtocoloExportador):
             diff_row = ""
 
             if incluir_diff and diff_motor and caminho_alvo:
-                diff_linhas = diff_motor.diff_adicionado(caminho_alvo, a.caminho)
-                diff_formatado = formatar_diff_html(diff_linhas)
+                diff_linhas = relatorio.diffs_precomputados.get(a.caminho)
+                if diff_linhas is None:
+                    diff_linhas = diff_motor.diff_adicionado(caminho_alvo, a.caminho)
+                diff_formatado = _render_bloco_diff(a.caminho, diff_linhas)
                 diff_row = f"""
                 <tr class="diff-row" data-tipo="adicionados" data-caminho="{caminho_escapado}">
                     <td colspan="3">
@@ -151,8 +352,10 @@ class ExportadorHTML(ProtocoloExportador):
             diff_row = ""
 
             if incluir_diff and diff_motor and caminho_base:
-                diff_linhas = diff_motor.diff_removido(caminho_base, r.caminho)
-                diff_formatado = formatar_diff_html(diff_linhas)
+                diff_linhas = relatorio.diffs_precomputados.get(r.caminho)
+                if diff_linhas is None:
+                    diff_linhas = diff_motor.diff_removido(caminho_base, r.caminho)
+                diff_formatado = _render_bloco_diff(r.caminho, diff_linhas)
                 diff_row = f"""
                 <tr class="diff-row" data-tipo="removidos" data-caminho="{caminho_escapado}">
                     <td colspan="3">
@@ -164,6 +367,9 @@ class ExportadorHTML(ProtocoloExportador):
                 </tr>
                 """
 
+            commits_arq = relatorio.commits_por_arquivo.get(r.caminho) or []
+            commits_row = self._renderizar_linha_commits(caminho_escapado, commits_arq, "removidos", colspan=3)
+
             removidos_html += f"""
             <tr class="data-row" data-tipo="removidos" data-caminho="{caminho_escapado}">
                 <td class="col-file"><code title="{caminho_escapado}">{caminho_escapado}</code></td>
@@ -171,6 +377,7 @@ class ExportadorHTML(ProtocoloExportador):
                 <td><code title="{escapar_html(r.hash_sha256)}">{escapar_html(r.hash_sha256[:10])}...</code></td>
             </tr>
             {diff_row}
+            {commits_row}
             """
 
         secao_modificados = (
@@ -226,6 +433,8 @@ class ExportadorHTML(ProtocoloExportador):
             else ""
         )
 
+        commits_db_json = escapar_json_para_html(json.dumps(commits_db, ensure_ascii=False))
+
         return f"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -255,7 +464,7 @@ class ExportadorHTML(ProtocoloExportador):
             line-height: 1.5;
             padding: 2rem;
         }}
-        .container {{ max-width: 1300px; margin: 0 auto; }}
+        .container {{ max-width: 1380px; margin: 0 auto; }}
         header {{
             background: var(--surface);
             padding: 1.5rem 2rem;
@@ -357,6 +566,31 @@ class ExportadorHTML(ProtocoloExportador):
             background: rgba(56, 189, 248, 0.18);
             border-color: var(--primary);
         }}
+        .commits-lista {{
+            margin: 0.6rem 0 0 1.25rem;
+            font-size: 0.84rem;
+            color: var(--text-muted);
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+        }}
+        .commit-link {{
+            color: var(--primary);
+            text-decoration: none;
+        }}
+        .commit-link:hover {{ text-decoration: underline; }}
+        .mr-chip {{
+            display: inline-block;
+            padding: 0.05rem 0.45rem;
+            border-radius: 999px;
+            background: rgba(129, 140, 248, 0.18);
+            border: 1px solid rgba(129, 140, 248, 0.4);
+            color: #c7d2fe;
+            font-size: 0.74rem;
+            font-weight: 600;
+        }}
+        .mr-badge {{ color: #c7d2fe; text-decoration: none; }}
+        .mr-badge:hover {{ text-decoration: underline; }}
         .diff-container {{
             background: #060913;
             border: 1px solid #334155;
@@ -370,17 +604,154 @@ class ExportadorHTML(ProtocoloExportador):
             max-width: 100%;
             box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5);
         }}
+        .diff-toolbar {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            padding: 0.4rem 0.9rem 0.6rem 0.9rem;
+            border-bottom: 1px solid #1e293b;
+            margin-bottom: 0.35rem;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 0.78rem;
+        }}
+        .diff-legend {{
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+        }}
+        .legend-item {{
+            padding: 0.15rem 0.5rem;
+            border-radius: 999px;
+            font-weight: 600;
+            font-size: 0.72rem;
+        }}
+        .legend-add {{ background: rgba(74, 222, 128, 0.15); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.35); }}
+        .legend-mod {{ background: rgba(250, 204, 21, 0.14); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.35); }}
+        .legend-del {{ background: rgba(248, 113, 113, 0.15); color: #f87171; border: 1px solid rgba(248, 113, 113, 0.35); }}
+        .btn-toggle-blame {{
+            background: rgba(56, 189, 248, 0.12);
+            color: var(--primary);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            border-radius: 6px;
+            padding: 0.25rem 0.65rem;
+            font-size: 0.76rem;
+            font-weight: 600;
+            cursor: pointer;
+        }}
+        .btn-toggle-blame:hover {{
+            background: rgba(56, 189, 248, 0.24);
+        }}
+        .diff-blame-grid {{
+            display: flex;
+            flex-direction: column;
+            min-width: max-content;
+        }}
+        .diff-grid-row {{
+            display: grid;
+            grid-template-columns: 230px 46px 46px minmax(0, 1fr);
+            align-items: stretch;
+        }}
+        .diff-container.hide-blame .diff-grid-row {{
+            grid-template-columns: 0px 46px 46px minmax(0, 1fr);
+        }}
+        .diff-container.hide-blame .diff-blame-cell {{
+            display: none;
+        }}
+        .diff-blame-cell {{
+            padding: 0.08rem 0.5rem;
+            border-right: 1px solid #1e293b;
+            background: rgba(15, 23, 42, 0.75);
+            display: flex;
+            align-items: center;
+            overflow: hidden;
+        }}
+        .diff-lnum {{
+            padding: 0.1rem 0.4rem;
+            text-align: right;
+            color: #64748b;
+            user-select: none;
+            border-right: 1px solid #1e293b;
+            font-size: 0.75rem;
+        }}
+        .diff-code {{
+            padding: 0.12rem 0.9rem;
+            white-space: pre;
+            font-family: Consolas, Monaco, "Courier New", monospace;
+        }}
+        .blame-pill {{
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            width: 100%;
+            max-width: 100%;
+            padding: 0.12rem 0.45rem;
+            border-radius: 5px;
+            border: 1px solid transparent;
+            background: rgba(30, 41, 59, 0.85);
+            color: #e2e8f0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 0.71rem;
+            cursor: pointer;
+            text-align: left;
+            transition: filter 0.15s ease, border-color 0.15s ease;
+        }}
+        .blame-pill:hover {{
+            filter: brightness(1.18);
+            border-color: var(--primary);
+        }}
+        .blame-pill.op-add {{
+            border-left: 3px solid #4ade80;
+            background: rgba(74, 222, 128, 0.1);
+            color: #bbf7d0;
+        }}
+        .blame-pill.op-mod {{
+            border-left: 3px solid #facc15;
+            background: rgba(250, 204, 21, 0.1);
+            color: #fef08a;
+        }}
+        .blame-pill.op-del {{
+            border-left: 3px solid #f87171;
+            background: rgba(248, 113, 113, 0.1);
+            color: #fecaca;
+        }}
+        .pill-txt {{
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            flex: 1;
+        }}
+        .pill-mr {{
+            background: rgba(129, 140, 248, 0.25);
+            color: #c7d2fe;
+            border-radius: 4px;
+            padding: 0 0.3rem;
+            font-size: 0.66rem;
+            font-weight: 700;
+            flex-shrink: 0;
+        }}
+        .blame-cont {{
+            display: block;
+            width: 3px;
+            height: 100%;
+            min-height: 1.25rem;
+            margin-left: 0.25rem;
+            border-radius: 2px;
+        }}
+        .blame-cont.op-add {{ background: rgba(74, 222, 128, 0.45); }}
+        .blame-cont.op-mod {{ background: rgba(250, 204, 21, 0.45); }}
+        .blame-cont.op-del {{ background: rgba(248, 113, 113, 0.45); }}
         .diff-line {{
             padding: 0.12rem 1rem;
             white-space: pre;
             font-family: Consolas, Monaco, "Courier New", monospace;
         }}
-        .diff-line.diff-add {{
+        .diff-line.diff-add, .diff-code.diff-add {{
             color: #4ade80;
             background-color: rgba(74, 222, 128, 0.12);
             border-left: 3px solid #4ade80;
         }}
-        .diff-line.diff-del {{
+        .diff-line.diff-del, .diff-code.diff-del {{
             color: #f87171;
             background-color: rgba(248, 113, 113, 0.12);
             border-left: 3px solid #f87171;
@@ -391,7 +762,84 @@ class ExportadorHTML(ProtocoloExportador):
             font-weight: 600;
         }}
         .diff-line.diff-meta {{ color: #94a3b8; font-weight: 600; }}
-        .diff-line.diff-ctx {{ color: #cbd5e1; }}
+        .diff-line.diff-ctx, .diff-code.diff-ctx {{ color: #cbd5e1; }}
+        .blame-popover {{
+            position: fixed;
+            z-index: 9999;
+            width: min(440px, calc(100vw - 24px));
+            background: #0f172a;
+            border: 1px solid #475569;
+            border-radius: 10px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.55);
+            padding: 1rem;
+            color: var(--text);
+            font-size: 0.85rem;
+        }}
+        .blame-popover-header {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+            padding-bottom: 0.6rem;
+            margin-bottom: 0.7rem;
+            border-bottom: 1px solid var(--border);
+        }}
+        .blame-popover-close {{
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--text-muted);
+            border-radius: 6px;
+            width: 26px;
+            height: 26px;
+            cursor: pointer;
+            font-weight: 700;
+        }}
+        .blame-popover-close:hover {{ color: var(--text); border-color: var(--primary); }}
+        .blame-pop-sec {{
+            margin-bottom: 0.75rem;
+        }}
+        .blame-pop-sec:last-child {{ margin-bottom: 0; }}
+        .blame-pop-title {{
+            font-size: 0.73rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--text-muted);
+            margin-bottom: 0.3rem;
+            font-weight: 700;
+        }}
+        .blame-pop-msg {{
+            background: rgba(30, 41, 59, 0.75);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 0.5rem 0.65rem;
+            margin: 0.35rem 0;
+            white-space: pre-wrap;
+            word-break: break-word;
+            font-size: 0.83rem;
+        }}
+        .blame-pop-meta {{
+            color: var(--text-muted);
+            font-size: 0.78rem;
+            margin-bottom: 0.35rem;
+        }}
+        .blame-pop-links {{
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-top: 0.35rem;
+        }}
+        .blame-pop-btn {{
+            display: inline-block;
+            padding: 0.25rem 0.6rem;
+            border-radius: 6px;
+            background: rgba(56, 189, 248, 0.14);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            color: var(--primary);
+            text-decoration: none;
+            font-size: 0.77rem;
+            font-weight: 600;
+        }}
+        .blame-pop-btn:hover {{ background: rgba(56, 189, 248, 0.25); }}
         .footer {{
             text-align: center;
             margin-top: 3rem;
@@ -534,12 +982,21 @@ class ExportadorHTML(ProtocoloExportador):
         </div>
     </div>
 
+    <div id="sp-blame-popover" class="blame-popover" hidden role="dialog" aria-label="Detalhes de rastreabilidade Git"></div>
+    <script type="application/json" id="sp-commits-db">{commits_db_json}</script>
+
     <script>
         document.addEventListener("DOMContentLoaded", function() {{
             const inputBusca = document.getElementById("filtro-busca");
             const botoes = document.querySelectorAll(".btn-filtro");
             const statusFiltro = document.getElementById("status-filtro");
             const emptyState = document.getElementById("empty-state");
+            const popover = document.getElementById("sp-blame-popover");
+            const dbEl = document.getElementById("sp-commits-db");
+            let commitsDb = {{}};
+            if (dbEl && dbEl.textContent) {{
+                try {{ commitsDb = JSON.parse(dbEl.textContent); }} catch (e) {{ commitsDb = {{}}; }}
+            }}
             let tipoAtivo = "todos";
 
             function atualizarVisualizacao() {{
@@ -550,28 +1007,22 @@ class ExportadorHTML(ProtocoloExportador):
                 linhas.forEach(linha => {{
                     const caminho = (linha.getAttribute("data-caminho") || "").toLowerCase();
                     const tipo = linha.getAttribute("data-tipo") || "";
-                    const diffLinha = linha.nextElementSibling && linha.nextElementSibling.classList.contains("diff-row") ? linha.nextElementSibling : null;
-
                     const matchTipo = (tipoAtivo === "todos" || tipo === tipoAtivo);
                     const matchTermo = !termo || caminho.includes(termo);
+                    const exibir = matchTipo && matchTermo;
 
-                    if (matchTipo && matchTermo) {{
-                        linha.style.display = "";
-                        if (diffLinha) diffLinha.style.display = "";
-                        totalVisiveis++;
-                    }} else {{
-                        linha.style.display = "none";
-                        if (diffLinha) diffLinha.style.display = "none";
+                    linha.style.display = exibir ? "" : "none";
+                    let sib = linha.nextElementSibling;
+                    while (sib && sib.classList.contains("diff-row")) {{
+                        sib.style.display = exibir ? "" : "none";
+                        sib = sib.nextElementSibling;
                     }}
+                    if (exibir) totalVisiveis++;
                 }});
 
                 document.querySelectorAll("section.secao-categoria").forEach(sec => {{
                     const visiveisNaSecao = sec.querySelectorAll("tr.data-row:not([style*='display: none'])").length;
-                    if (visiveisNaSecao > 0) {{
-                        sec.style.display = "";
-                    }} else {{
-                        sec.style.display = "none";
-                    }}
+                    sec.style.display = visiveisNaSecao > 0 ? "" : "none";
                 }});
 
                 if (emptyState) {{
@@ -596,6 +1047,158 @@ class ExportadorHTML(ProtocoloExportador):
                 }});
             }});
 
+            function criarUrlSegura(urlTexto) {{
+                if (!urlTexto) return null;
+                try {{
+                    const parsed = new URL(urlTexto);
+                    if (parsed.protocol === "http:" || parsed.protocol === "https:") {{
+                        return parsed.href;
+                    }}
+                }} catch (e) {{
+                    return null;
+                }}
+                return null;
+            }}
+
+            function construirSecaoCommit(titulo, dados) {{
+                const sec = document.createElement("div");
+                sec.className = "blame-pop-sec";
+
+                const titEl = document.createElement("div");
+                titEl.className = "blame-pop-title";
+                titEl.textContent = titulo;
+                sec.appendChild(titEl);
+
+                const metaEl = document.createElement("div");
+                metaEl.className = "blame-pop-meta";
+                const shaExibir = dados.hash_completo ? dados.hash + " (" + dados.hash_completo.slice(0, 12) + ")" : dados.hash;
+                metaEl.textContent = shaExibir + " • " + (dados.autor || "Desconhecido") + " • " + (dados.data || "");
+                sec.appendChild(metaEl);
+
+                if (dados.mensagem) {{
+                    const msgEl = document.createElement("div");
+                    msgEl.className = "blame-pop-msg";
+                    msgEl.textContent = dados.mensagem;
+                    sec.appendChild(msgEl);
+                }}
+
+                const linksEl = document.createElement("div");
+                linksEl.className = "blame-pop-links";
+                const urlCommit = criarUrlSegura(dados.url_commit);
+                if (urlCommit) {{
+                    const aCommit = document.createElement("a");
+                    aCommit.className = "blame-pop-btn";
+                    aCommit.href = urlCommit;
+                    aCommit.target = "_blank";
+                    aCommit.rel = "noopener noreferrer";
+                    aCommit.textContent = "Abrir Commit ↗";
+                    linksEl.appendChild(aCommit);
+                }}
+                const urlMr = criarUrlSegura(dados.url_mr);
+                if (urlMr && dados.mr_id) {{
+                    const aMr = document.createElement("a");
+                    aMr.className = "blame-pop-btn";
+                    aMr.href = urlMr;
+                    aMr.target = "_blank";
+                    aMr.rel = "noopener noreferrer";
+                    aMr.textContent = "Abrir MR " + dados.mr_id + " ↗";
+                    linksEl.appendChild(aMr);
+                }} else if (dados.mr_id) {{
+                    const spanMr = document.createElement("span");
+                    spanMr.className = "mr-chip";
+                    spanMr.textContent = "MR " + dados.mr_id;
+                    linksEl.appendChild(spanMr);
+                }}
+                if (linksEl.childNodes.length > 0) {{
+                    sec.appendChild(linksEl);
+                }}
+                return sec;
+            }}
+
+            function abrirPopover(btn) {{
+                if (!popover) return;
+                const commitKey = btn.getAttribute("data-commit-key") || "";
+                const origKey = btn.getAttribute("data-orig-key") || "";
+                const operacao = btn.getAttribute("data-operacao") || "";
+                const principal = commitsDb[commitKey] || null;
+                const origem = commitsDb[origKey] || null;
+                if (!principal && !origem) return;
+
+                popover.replaceChildren();
+
+                const header = document.createElement("div");
+                header.className = "blame-popover-header";
+                const badge = document.createElement("span");
+                if (operacao === "adicionado") {{
+                    badge.className = "legend-item legend-add";
+                    badge.textContent = "+ Código Adicionado";
+                }} else if (operacao === "modificado") {{
+                    badge.className = "legend-item legend-mod";
+                    badge.textContent = "~ Código Modificado";
+                }} else {{
+                    badge.className = "legend-item legend-del";
+                    badge.textContent = "- Código Removido";
+                }}
+                header.appendChild(badge);
+
+                const closeBtn = document.createElement("button");
+                closeBtn.type = "button";
+                closeBtn.className = "blame-popover-close";
+                closeBtn.textContent = "×";
+                closeBtn.setAttribute("aria-label", "Fechar detalhes");
+                closeBtn.addEventListener("click", function() {{ popover.hidden = true; }});
+                header.appendChild(closeBtn);
+                popover.appendChild(header);
+
+                if (principal) {{
+                    const rotuloPrincipal = operacao === "removido"
+                        ? "Commit que removeu"
+                        : (operacao === "modificado" ? "Commit da alteração" : "Commit que introduziu");
+                    popover.appendChild(construirSecaoCommit(rotuloPrincipal, principal));
+                }}
+                if (origem) {{
+                    popover.appendChild(construirSecaoCommit("Origem histórica (introduzido originalmente por)", origem));
+                }}
+
+                popover.hidden = false;
+                const rect = btn.getBoundingClientRect();
+                const popRect = popover.getBoundingClientRect();
+                const top = Math.min(window.innerHeight - popRect.height - 12, Math.max(12, rect.bottom + 6));
+                const left = Math.min(window.innerWidth - popRect.width - 12, Math.max(12, rect.left));
+                popover.style.top = top + "px";
+                popover.style.left = left + "px";
+            }}
+
+            document.addEventListener("click", function(ev) {{
+                const toggleBtn = ev.target.closest ? ev.target.closest(".btn-toggle-blame") : null;
+                if (toggleBtn) {{
+                    const container = toggleBtn.closest(".diff-container");
+                    if (container) {{
+                        const oculto = container.classList.toggle("hide-blame");
+                        toggleBtn.textContent = oculto ? "Exibir autoria" : "Ocultar autoria";
+                        toggleBtn.setAttribute("aria-pressed", oculto ? "false" : "true");
+                    }}
+                    return;
+                }}
+
+                const pillBtn = ev.target.closest ? ev.target.closest(".blame-pill") : null;
+                if (pillBtn) {{
+                    ev.stopPropagation();
+                    abrirPopover(pillBtn);
+                    return;
+                }}
+
+                if (popover && !popover.hidden && !popover.contains(ev.target)) {{
+                    popover.hidden = true;
+                }}
+            }});
+
+            document.addEventListener("keydown", function(ev) {{
+                if (ev.key === "Escape" && popover && !popover.hidden) {{
+                    popover.hidden = true;
+                }}
+            }});
+
             atualizarVisualizacao();
         }});
     </script>
@@ -610,6 +1213,7 @@ class ExportadorHTML(ProtocoloExportador):
         incluir_diff: bool = False,
         caminho_base: Optional[CaminhoPath] = None,
         caminho_alvo: Optional[CaminhoPath] = None,
+        incluir_rastreabilidade_linhas: bool = True,
     ) -> None:
         """Gera e grava o relatório em arquivo HTML de forma atômica."""
         conteudo = self.para_html(
@@ -617,5 +1221,6 @@ class ExportadorHTML(ProtocoloExportador):
             incluir_diff=incluir_diff,
             caminho_base=caminho_base,
             caminho_alvo=caminho_alvo,
+            incluir_rastreabilidade_linhas=incluir_rastreabilidade_linhas,
         )
         escrever_arquivo_atomico(caminho_arquivo, conteudo)

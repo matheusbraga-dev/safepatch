@@ -669,6 +669,38 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(dados_git["modificados"][0]["commits"][0]["hash"], "123abcd")
             self.assertEqual(mock_obter.call_args[1]["limite_commits"], 3)
 
+        # 10. Novas flags --commits-por-linha, --sem-commits-por-linha e --url-repo-git
+        with patch("safepatch.infrastructure.git.rastreador_git.RastreadorGit.obter_commits_arquivos", return_value=mock_git) as mock_linhas, \
+             patch("sys.stdout", new_callable=io.StringIO) as out_cli_linhas, \
+             patch("sys.stderr", new_callable=io.StringIO):
+            codigo_linhas = executar_cli([
+                "comparar",
+                str(SAMPLE_BASE),
+                str(SAMPLE_ALVO),
+                "--commits-por-linha",
+                "--url-repo-git", "https://gitlab.com/org/proj",
+                "--json", "-",
+            ])
+            self.assertEqual(codigo_linhas, 0)
+            self.assertEqual(json.loads(out_cli_linhas.getvalue())["modificados"][0]["commits"][0]["hash"], "123abcd")
+            self.assertEqual(mock_linhas.call_args[1]["url_repo"], "https://gitlab.com/org/proj")
+            self.assertTrue(mock_linhas.call_args[1]["incluir_linhas"])
+
+        with patch("safepatch.infrastructure.git.rastreador_git.RastreadorGit.obter_commits_arquivos", return_value=mock_git) as mock_sem_linhas, \
+             patch("sys.stdout", new_callable=io.StringIO), \
+             patch("sys.stderr", new_callable=io.StringIO):
+            codigo_sem = executar_cli([
+                "comparar",
+                str(SAMPLE_BASE),
+                str(SAMPLE_ALVO),
+                "--com-commits",
+                "--sem-commits-por-linha",
+                "--json", "-",
+            ])
+            self.assertEqual(codigo_sem, 0)
+            self.assertFalse(mock_sem_linhas.call_args[1]["incluir_linhas"])
+            self.assertIsNone(mock_sem_linhas.call_args[1]["rastreabilidade_saida"])
+
 
 if __name__ == "__main__":
     unittest.main()

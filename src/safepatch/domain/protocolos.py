@@ -2,7 +2,12 @@
 
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Protocol, Sequence, Union
-from safepatch.domain.modelos import ArquivoInfo, CommitGitInfo, RelatorioComparacao
+from safepatch.domain.modelos import (
+    ArquivoInfo,
+    CommitGitInfo,
+    RastreabilidadeArquivo,
+    RelatorioComparacao,
+)
 
 CaminhoPath = Union[str, Path]
 
@@ -157,6 +162,9 @@ class ProtocoloRastreadorGit(Protocol):
         limite_commits: int = 5,
         mapa_origens: Optional[Dict[str, str]] = None,
         diffs_por_arquivo: Optional[Dict[str, Sequence[str]]] = None,
+        rastreabilidade_saida: Optional[Dict[str, RastreabilidadeArquivo]] = None,
+        url_repo: Optional[str] = None,
+        incluir_linhas: bool = False,
     ) -> Dict[str, List[CommitGitInfo]]:
-        """Retorna os últimos commits associados a cada caminho informado."""
+        """Retorna os últimos commits associados a cada caminho e opcionalmente rastreia linha a linha."""
         ...

@@ -2,16 +2,69 @@
 
 import html
 import re
-from typing import Any, Sequence
+from typing import Any, Optional, Sequence
+from urllib.parse import urlparse
 
-_REGEX_URI_SSH_SENHA = re.compile(r"((?:ssh|sftp)://[^:/@\s]+:)([^@/\s]+)(@)", re.IGNORECASE)
+_REGEX_URI_CREDENCIAIS = re.compile(
+    r"((?:ssh|sftp|http|https|git)://[^:/@\s]+:)([^@/\s]+)(@)",
+    re.IGNORECASE,
+)
+_REGEX_HTTP_TOKEN_SOLO = re.compile(
+    r"(https?://)([^:/@\s]+)(@)",
+    re.IGNORECASE,
+)
+_REGEX_SHA_GIT = re.compile(r"^[0-9a-fA-F]{7,64}$")
 
 
 def mascarar_uri_ssh(texto: str) -> str:
-    """Mascara senhas embutidas em URIs SSH/SFTP (ex: ssh://user:pass@host -> ssh://user:***@host)."""
+    """Mascara senhas e tokens embutidos em URIs (SSH, SFTP, HTTP/HTTPS e Git)."""
     if not texto:
         return texto
-    return _REGEX_URI_SSH_SENHA.sub(r"\1***\3", str(texto))
+    resultado = _REGEX_URI_CREDENCIAIS.sub(r"\1***\3", str(texto))
+    return _REGEX_HTTP_TOKEN_SOLO.sub(r"\1***\3", resultado)
+
+
+def validar_sha_git(sha: Optional[str]) -> bool:
+    """Valida se o identificador Git é um hash hexadecimal válido e não-nulo."""
+    if not sha or not isinstance(sha, str):
+        return False
+    limpo = sha.strip()
+    if not _REGEX_SHA_GIT.fullmatch(limpo):
+        return False
+    return limpo != ("0" * len(limpo))
+
+
+def sanitizar_url_http(url: Optional[str]) -> Optional[str]:
+    """Valida e sanitiza URL para links externos seguros (apenas http/https sem credenciais)."""
+    if not url or not isinstance(url, str):
+        return None
+    candidata = url.strip()
+    if not candidata:
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in candidata):
+        return None
+    try:
+        parsed = urlparse(candidata)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https"):
+        return None
+    if not parsed.hostname:
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    return candidata
+
+
+def escapar_json_para_html(texto_json: str) -> str:
+    """Escapa caracteres perigosos ao embutir JSON dentro de <script type='application/json'>."""
+    return (
+        texto_json.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
 
 
 def mascarar_credenciais_em_objeto(valor: Any) -> Any:

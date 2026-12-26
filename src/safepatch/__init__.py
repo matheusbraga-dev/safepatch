@@ -1,6 +1,6 @@
 """SafePatch: Ferramenta de auditoria e comparação de pacotes compactados (.jar, .war, .zip)."""
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 from safepatch.application.casos_de_uso import (
     CompararPacotesCasoDeUso,
@@ -25,6 +25,8 @@ from safepatch.domain.modelos import (
     ArquivoInfo,
     ArquivoModificadoInfo,
     CommitGitInfo,
+    LinhaDiffRastreada,
+    RastreabilidadeArquivo,
     RelatorioComparacao,
 )
 from safepatch.domain.protocolos import (
@@ -68,6 +70,8 @@ __all__ = [
     "ArquivoInfo",
     "ArquivoModificadoInfo",
     "CommitGitInfo",
+    "LinhaDiffRastreada",
+    "RastreabilidadeArquivo",
     "RelatorioComparacao",
     "ParametrosComparacao",
     "CompararPacotesCasoDeUso",

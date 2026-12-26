@@ -192,9 +192,17 @@ class TestFerramentasMCP(unittest.TestCase):
                 caminho_base=str(jar1),
                 caminho_alvo=str(jar2),
                 limite_commits=2,
+                incluir_rastreabilidade_linhas=True,
+                url_repo_git="https://gitlab.com/org/proj",
             )
             self.assertEqual(res_rastreio["commits_por_arquivo"]["com/example/dto/UserDTO.class"][0]["hash"], "WORKING")
             self.assertGreaterEqual(mock_git.call_count, 3)
+
+            with self.assertRaises(ValueError):
+                mcp_server.executar_rastrear_commits(
+                    caminhos=["A.java"],
+                    url_repo_git="javascript:alert(1)",
+                )
 
 
 class TestInicializacaoServidorMCP(unittest.TestCase):

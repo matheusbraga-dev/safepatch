@@ -13,6 +13,7 @@ from safepatch.application.casos_de_uso import (
 )
 from safepatch.application.dtos import ParametrosComparacao
 from safepatch.infrastructure.remoto.uri_ssh import eh_destino_ssh
+from safepatch.shared.sanitizacao import sanitizar_url_http
 
 try:
     from mcp.server.fastmcp import FastMCP
@@ -42,6 +43,16 @@ def _validar_caminho_local(caminho: str, raiz_permitida: Optional[Path] = None) 
     return resolvido
 
 
+def _validar_url_repo_opcional(url_repo_git: Optional[str]) -> Optional[str]:
+    """Valida URL web opcional do repositório (apenas http/https sem credenciais)."""
+    if url_repo_git is None or not str(url_repo_git).strip():
+        return None
+    sanitizada = sanitizar_url_http(url_repo_git)
+    if not sanitizada:
+        raise ValueError("URL de repositório inválida. Utilize http:// ou https:// sem credenciais embutidas.")
+    return sanitizada
+
+
 def executar_comparar_pacotes(
     caminho_base: str,
     caminho_alvo: str,
@@ -52,12 +63,15 @@ def executar_comparar_pacotes(
     incluir_commits: bool = False,
     limite_commits: int = 5,
     caminho_repo_git: Optional[str] = None,
+    desativar_commits_por_linha: bool = False,
+    url_repo_git: Optional[str] = None,
     raiz_permitida: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Compara dois pacotes/diretórios/fontes locais retornando resumo estruturado para contexto de LLM."""
     base = _validar_caminho_local(caminho_base, raiz_permitida)
     alvo = _validar_caminho_local(caminho_alvo, raiz_permitida)
     repo_git = _validar_caminho_local(caminho_repo_git, raiz_permitida) if caminho_repo_git else None
+    url_repo_validada = _validar_url_repo_opcional(url_repo_git)
     limite_efetivo = max(1, int(limite))
 
     caso_de_uso = CompararPacotesCasoDeUso(desativar_auditoria=desativar_auditoria)
@@ -71,6 +85,8 @@ def executar_comparar_pacotes(
         incluir_commits=incluir_commits,
         limite_commits=max(1, int(limite_commits)),
         caminho_repo_git=repo_git,
+        desativar_commits_por_linha=desativar_commits_por_linha,
+        url_repo_git=url_repo_validada,
     )
     relatorio = caso_de_uso.executar(parametros)
 
@@ -96,12 +112,16 @@ def executar_comparar_pacotes(
             item["commits"] = [c.to_dict() for c in commits_arq]
         return item
 
+    def _serializar_removido(r: Any) -> Dict[str, Any]:
+        item: Dict[str, Any] = {"caminho": r.caminho, "tamanho_bytes": r.tamanho_bytes}
+        commits_arq = relatorio.commits_por_arquivo.get(r.caminho)
+        if commits_arq:
+            item["commits"] = [c.to_dict() for c in commits_arq]
+        return item
+
     modificados = [_serializar_modificado(m) for m in relatorio.modificados[:limite_efetivo]]
     adicionados = [_serializar_adicionado(a) for a in relatorio.adicionados[:limite_efetivo]]
-    removidos = [
-        {"caminho": r.caminho, "tamanho_bytes": r.tamanho_bytes}
-        for r in relatorio.removidos[:limite_efetivo]
-    ]
+    removidos = [_serializar_removido(r) for r in relatorio.removidos[:limite_efetivo]]
 
     truncado = (
         len(relatorio.modificados) > limite_efetivo
@@ -136,12 +156,15 @@ def executar_obter_diff_arquivo(
     incluir_commits: bool = False,
     limite_commits: int = 5,
     caminho_repo_git: Optional[str] = None,
+    incluir_rastreabilidade_linhas: bool = True,
+    url_repo_git: Optional[str] = None,
     raiz_permitida: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Gera o diff unificado (inclusive Java descompilado) e opcionalmente commits via git blame."""
+    """Gera o diff unificado (inclusive Java descompilado) e opcionalmente commits e rastreabilidade por linha."""
     base = _validar_caminho_local(caminho_base, raiz_permitida)
     alvo = _validar_caminho_local(caminho_alvo, raiz_permitida)
     repo_git = _validar_caminho_local(caminho_repo_git, raiz_permitida) if caminho_repo_git else None
+    url_repo_validada = _validar_url_repo_opcional(url_repo_git)
 
     caso_de_uso = CompararPacotesCasoDeUso(desativar_auditoria=desativar_auditoria)
     resultado = caso_de_uso.obter_diff_arquivo(
@@ -158,16 +181,22 @@ def executar_obter_diff_arquivo(
     if incluir_commits and resultado.get("status") != "nao_encontrado":
         diff_txt = resultado.get("diff") or ""
         caso_git = RastrearCommitsCasoDeUso()
+        rastreabilidade_map: Dict[str, Any] = {}
         commits_map = caso_git.executar(
             caminhos=[resultado["caminho"]],
             caminho_repo_git=repo_git,
             caminhos_referencia=(alvo, base),
             limite_commits=max(1, int(limite_commits)),
             diffs_por_arquivo={resultado["caminho"]: diff_txt.splitlines(keepends=True)} if diff_txt else None,
+            rastreabilidade_saida=rastreabilidade_map if incluir_rastreabilidade_linhas else None,
+            url_repo=url_repo_validada,
+            incluir_linhas=incluir_rastreabilidade_linhas,
         )
         resposta["commits"] = [
             c.to_dict() for c in commits_map.get(resultado["caminho"], [])
         ]
+        if incluir_rastreabilidade_linhas and resultado["caminho"] in rastreabilidade_map:
+            resposta["rastreabilidade"] = rastreabilidade_map[resultado["caminho"]].to_dict()
     return resposta
 
 
@@ -183,6 +212,9 @@ def executar_gerar_relatorio(
     incluir_commits: bool = False,
     limite_commits: int = 5,
     caminho_repo_git: Optional[str] = None,
+    commits_por_linha: bool = False,
+    desativar_commits_por_linha: bool = False,
+    url_repo_git: Optional[str] = None,
     raiz_permitida: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Gera relatório completo em arquivo (html, json ou markdown) validando caminhos locais."""
@@ -197,6 +229,7 @@ def executar_gerar_relatorio(
     alvo = _validar_caminho_local(caminho_alvo, raiz_permitida)
     saida = _validar_caminho_local(caminho_saida, raiz_permitida)
     repo_git = _validar_caminho_local(caminho_repo_git, raiz_permitida) if caminho_repo_git else None
+    url_repo_validada = _validar_url_repo_opcional(url_repo_git)
 
     caso_de_uso = CompararPacotesCasoDeUso(desativar_auditoria=desativar_auditoria)
     parametros = ParametrosComparacao(
@@ -212,6 +245,9 @@ def executar_gerar_relatorio(
         incluir_commits=incluir_commits,
         limite_commits=max(1, int(limite_commits)),
         caminho_repo_git=repo_git,
+        commits_por_linha=commits_por_linha,
+        desativar_commits_por_linha=desativar_commits_por_linha,
+        url_repo_git=url_repo_validada,
     )
     relatorio = caso_de_uso.executar(parametros)
 
@@ -251,12 +287,15 @@ def executar_rastrear_commits(
     caminho_base: Optional[str] = None,
     caminho_alvo: Optional[str] = None,
     diffs_por_arquivo: Optional[Dict[str, str]] = None,
+    incluir_rastreabilidade_linhas: bool = False,
+    url_repo_git: Optional[str] = None,
     raiz_permitida: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Correlaciona caminhos com commits Git, atribuindo autores do diff via git blame quando disponível."""
     repo_validado = _validar_caminho_local(caminho_repo_git, raiz_permitida) if caminho_repo_git else None
     base_validada = _validar_caminho_local(caminho_base, raiz_permitida) if caminho_base else None
     alvo_validado = _validar_caminho_local(caminho_alvo, raiz_permitida) if caminho_alvo else None
+    url_repo_validada = _validar_url_repo_opcional(url_repo_git)
 
     diffs_linhas = (
         {arq: texto.splitlines(keepends=True) for arq, texto in diffs_por_arquivo.items()}
@@ -265,6 +304,7 @@ def executar_rastrear_commits(
     )
 
     caso_git = RastrearCommitsCasoDeUso()
+    rastreabilidade_map: Dict[str, Any] = {}
     commits_map = caso_git.executar(
         caminhos=caminhos,
         caminho_repo_git=repo_validado,
@@ -272,14 +312,22 @@ def executar_rastrear_commits(
         caminho_base=base_validada,
         caminho_alvo=alvo_validado,
         diffs_por_arquivo=diffs_linhas,
+        rastreabilidade_saida=rastreabilidade_map if incluir_rastreabilidade_linhas else None,
+        url_repo=url_repo_validada,
+        incluir_linhas=incluir_rastreabilidade_linhas,
     )
-    return {
+    resposta: Dict[str, Any] = {
         "limite_commits": max(1, int(limite_commits)),
         "commits_por_arquivo": {
             arq: [c.to_dict() for c in lista]
             for arq, lista in commits_map.items()
         },
     }
+    if incluir_rastreabilidade_linhas and rastreabilidade_map:
+        resposta["rastreabilidade_por_arquivo"] = {
+            arq: rastr.to_dict() for arq, rastr in rastreabilidade_map.items()
+        }
+    return resposta
 
 
 def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
@@ -304,6 +352,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
         incluir_commits: bool = False,
         limite_commits: int = 5,
         caminho_repo_git: Optional[str] = None,
+        desativar_commits_por_linha: bool = False,
+        url_repo_git: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Compara pacotes (.jar, .war, .zip), pastas compiladas ou código-fonte .java."""
         return executar_comparar_pacotes(
@@ -316,6 +366,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
             incluir_commits=incluir_commits,
             limite_commits=limite_commits,
             caminho_repo_git=caminho_repo_git,
+            desativar_commits_por_linha=desativar_commits_por_linha,
+            url_repo_git=url_repo_git,
             raiz_permitida=raiz_path,
         )
 
@@ -328,6 +380,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
         incluir_commits: bool = False,
         limite_commits: int = 5,
         caminho_repo_git: Optional[str] = None,
+        incluir_rastreabilidade_linhas: bool = True,
+        url_repo_git: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Obtém o diff detalhado (incluindo Java descompilado via CFR) e commits do trecho."""
         return executar_obter_diff_arquivo(
@@ -338,6 +392,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
             incluir_commits=incluir_commits,
             limite_commits=limite_commits,
             caminho_repo_git=caminho_repo_git,
+            incluir_rastreabilidade_linhas=incluir_rastreabilidade_linhas,
+            url_repo_git=url_repo_git,
             raiz_permitida=raiz_path,
         )
 
@@ -354,6 +410,9 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
         incluir_commits: bool = False,
         limite_commits: int = 5,
         caminho_repo_git: Optional[str] = None,
+        commits_por_linha: bool = False,
+        desativar_commits_por_linha: bool = False,
+        url_repo_git: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Gera relatório completo da comparação em arquivo (html, json ou markdown)."""
         return executar_gerar_relatorio(
@@ -368,6 +427,9 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
             incluir_commits=incluir_commits,
             limite_commits=limite_commits,
             caminho_repo_git=caminho_repo_git,
+            commits_por_linha=commits_por_linha,
+            desativar_commits_por_linha=desativar_commits_por_linha,
+            url_repo_git=url_repo_git,
             raiz_permitida=raiz_path,
         )
 
@@ -391,6 +453,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
         caminho_base: Optional[str] = None,
         caminho_alvo: Optional[str] = None,
         diffs_por_arquivo: Optional[Dict[str, str]] = None,
+        incluir_rastreabilidade_linhas: bool = False,
+        url_repo_git: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Rastreia commits Git e identifica via git blame os autores exatos das linhas do diff."""
         return executar_rastrear_commits(
@@ -400,6 +464,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
             caminho_base=caminho_base,
             caminho_alvo=caminho_alvo,
             diffs_por_arquivo=diffs_por_arquivo,
+            incluir_rastreabilidade_linhas=incluir_rastreabilidade_linhas,
+            url_repo_git=url_repo_git,
             raiz_permitida=raiz_path,
         )
 

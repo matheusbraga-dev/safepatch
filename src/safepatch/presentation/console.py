@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from typing import Optional, TextIO, Union
 
-from safepatch.domain.modelos import RelatorioComparacao
+from safepatch.domain.modelos import RastreabilidadeArquivo, RelatorioComparacao
 from safepatch.domain.protocolos import ProtocoloDiferenciador
 from safepatch.infrastructure.diff.motor_diff import MotorDiff
 from safepatch.shared.formatacao import formatar_diff_colorido
@@ -25,6 +25,7 @@ class RenderizadorConsole:
         caminho_alvo: Optional[CaminhoPath] = None,
         diferenciador: Optional[ProtocoloDiferenciador] = None,
         saida: Optional[TextIO] = None,
+        mostrar_commits_por_linha: bool = False,
     ):
         self.saida = saida or sys.stdout
         is_tty = hasattr(self.saida, "isatty") and self.saida.isatty()
@@ -35,6 +36,7 @@ class RenderizadorConsole:
         self.caminho_base = caminho_base
         self.caminho_alvo = caminho_alvo
         self.diferenciador = diferenciador or (MotorDiff() if mostrar_diff else None)
+        self.mostrar_commits_por_linha = mostrar_commits_por_linha
 
         if self.usar_cores:
             self.cor_verde = "\033[92m"
@@ -90,14 +92,26 @@ class RenderizadorConsole:
                 self._imprimir_commits(relatorio.commits_por_arquivo.get(arq.caminho, []))
 
                 if self.mostrar_diff:
-                    linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
-                    if linhas_diff is None and self.diferenciador and self.caminho_base and self.caminho_alvo:
-                        linhas_diff = self.diferenciador.diff_modificado(
-                            self.caminho_base, self.caminho_alvo, arq.caminho
-                        )
-                    if linhas_diff is not None:
-                        texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
-                        self._imprimir(texto_diff.rstrip("\n"))
+                    rastr = (
+                        relatorio.rastreabilidade_por_arquivo.get(arq.caminho)
+                        if self.mostrar_commits_por_linha
+                        else None
+                    )
+                    if rastr is not None and rastr.linhas:
+                        self._imprimir_diff_rastreado(rastr)
+                    else:
+                        linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
+                        if linhas_diff is None and self.diferenciador and self.caminho_base and self.caminho_alvo:
+                            linhas_diff = self.diferenciador.diff_modificado(
+                                self.caminho_base, self.caminho_alvo, arq.caminho
+                            )
+                        if linhas_diff is not None:
+                            texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
+                            self._imprimir(texto_diff.rstrip("\n"))
+                elif self.mostrar_commits_por_linha and arq.caminho in relatorio.rastreabilidade_por_arquivo:
+                    self._imprimir_resumo_linhas_rastreadas(
+                        relatorio.rastreabilidade_por_arquivo[arq.caminho]
+                    )
 
             if self.limite and len(relatorio.modificados) > self.limite:
                 sobrando = len(relatorio.modificados) - self.limite
@@ -111,12 +125,24 @@ class RenderizadorConsole:
                 self._imprimir(f"    {arq.caminho} ({arq.tamanho_formatado})")
                 self._imprimir_commits(relatorio.commits_por_arquivo.get(arq.caminho, []))
                 if self.mostrar_diff:
-                    linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
-                    if linhas_diff is None and self.diferenciador and self.caminho_alvo:
-                        linhas_diff = self.diferenciador.diff_adicionado(self.caminho_alvo, arq.caminho)
-                    if linhas_diff is not None:
-                        texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
-                        self._imprimir(texto_diff.rstrip("\n"))
+                    rastr = (
+                        relatorio.rastreabilidade_por_arquivo.get(arq.caminho)
+                        if self.mostrar_commits_por_linha
+                        else None
+                    )
+                    if rastr is not None and rastr.linhas:
+                        self._imprimir_diff_rastreado(rastr)
+                    else:
+                        linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
+                        if linhas_diff is None and self.diferenciador and self.caminho_alvo:
+                            linhas_diff = self.diferenciador.diff_adicionado(self.caminho_alvo, arq.caminho)
+                        if linhas_diff is not None:
+                            texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
+                            self._imprimir(texto_diff.rstrip("\n"))
+                elif self.mostrar_commits_por_linha and arq.caminho in relatorio.rastreabilidade_por_arquivo:
+                    self._imprimir_resumo_linhas_rastreadas(
+                        relatorio.rastreabilidade_por_arquivo[arq.caminho]
+                    )
 
             if self.limite and len(relatorio.adicionados) > self.limite:
                 sobrando = len(relatorio.adicionados) - self.limite
@@ -130,12 +156,24 @@ class RenderizadorConsole:
                 self._imprimir(f"    {arq.caminho} ({arq.tamanho_formatado})")
                 self._imprimir_commits(relatorio.commits_por_arquivo.get(arq.caminho, []))
                 if self.mostrar_diff:
-                    linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
-                    if linhas_diff is None and self.diferenciador and self.caminho_base:
-                        linhas_diff = self.diferenciador.diff_removido(self.caminho_base, arq.caminho)
-                    if linhas_diff is not None:
-                        texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
-                        self._imprimir(texto_diff.rstrip("\n"))
+                    rastr = (
+                        relatorio.rastreabilidade_por_arquivo.get(arq.caminho)
+                        if self.mostrar_commits_por_linha
+                        else None
+                    )
+                    if rastr is not None and rastr.linhas:
+                        self._imprimir_diff_rastreado(rastr)
+                    else:
+                        linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
+                        if linhas_diff is None and self.diferenciador and self.caminho_base:
+                            linhas_diff = self.diferenciador.diff_removido(self.caminho_base, arq.caminho)
+                        if linhas_diff is not None:
+                            texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
+                            self._imprimir(texto_diff.rstrip("\n"))
+                elif self.mostrar_commits_por_linha and arq.caminho in relatorio.rastreabilidade_por_arquivo:
+                    self._imprimir_resumo_linhas_rastreadas(
+                        relatorio.rastreabilidade_por_arquivo[arq.caminho]
+                    )
 
             if self.limite and len(relatorio.removidos) > self.limite:
                 sobrando = len(relatorio.removidos) - self.limite
@@ -149,6 +187,53 @@ class RenderizadorConsole:
 
         self._imprimir("\n")
 
+    def _formatar_tag_rastreio(self, linha) -> str:
+        """Formata anotação compacta de commit/origem/MR para linha de diff no console."""
+        cp = linha.commit_principal
+        co = linha.commit_origem_anterior
+        if cp is None and co is None:
+            return ""
+        partes = []
+        if linha.operacao == "removido":
+            if cp is not None:
+                partes.append(f"rem:{cp.hash_curto}")
+            if co is not None:
+                partes.append(f"orig:{co.hash_curto} {co.autor}")
+        elif cp is not None:
+            data_curta = cp.data_iso[:10] if len(cp.data_iso) >= 10 else cp.data_iso
+            partes.append(f"{cp.hash_curto} · {cp.autor} · {data_curta}")
+            if co is not None:
+                partes.append(f"orig:{co.hash_curto}")
+        elif co is not None:
+            partes.append(f"orig:{co.hash_curto} · {co.autor}")
+        c_mr = cp if (cp and cp.mr_id) else co
+        if c_mr and c_mr.mr_id:
+            partes.append(f"MR {c_mr.mr_id}")
+        return f"  [{ ' | '.join(partes) }]"
+
+    def _imprimir_diff_rastreado(self, rastr: RastreabilidadeArquivo) -> None:
+        """Imprime linhas de diff com anotação inline de rastreabilidade Git."""
+        for linha in rastr.linhas:
+            texto_base = formatar_diff_colorido([linha.conteudo + "\n"], self.usar_cores).rstrip("\n")
+            tag = self._formatar_tag_rastreio(linha)
+            if tag:
+                self._imprimir(f"{texto_base}{self.cor_ciano}{tag}{self.reset}")
+            else:
+                self._imprimir(texto_base)
+
+    def _imprimir_resumo_linhas_rastreadas(self, rastr: RastreabilidadeArquivo) -> None:
+        """Imprime resumo compacto de linhas rastreadas quando --diff não foi solicitado."""
+        for linha in rastr.linhas:
+            if linha.operacao not in ("adicionado", "modificado", "removido"):
+                continue
+            tag = self._formatar_tag_rastreio(linha)
+            if tag:
+                num = linha.numero_linha_alvo or linha.numero_linha_base or "-"
+                trecho = linha.conteudo.strip()
+                if len(trecho) > 55:
+                    trecho = trecho[:52] + "..."
+                self._imprimir(f"      L{num} ({linha.operacao}): {trecho}{self.cor_ciano}{tag}{self.reset}")
+
     def _imprimir_commits(self, commits) -> None:
         """Exibe commits correlacionados, destacando os autores diretos do diff."""
         for c in commits:
@@ -158,6 +243,8 @@ class RenderizadorConsole:
                 qtd = getattr(c, "linhas_no_diff", 0)
                 detalhe_linhas = f" · {qtd} linha(s)" if qtd > 0 else ""
                 marcador_diff = f" {self.cor_amarelo}[MODIFICOU O DIFF{detalhe_linhas}]{self.reset}"
+            mr_id = getattr(c, "mr_id", None)
+            mr_txt = f" | MR {mr_id}" if mr_id else ""
             self._imprimir(
-                f"      {self.cor_azul}• {c.hash_curto}{self.reset}{marcador_diff} | {data_curta} | {c.autor} | {c.mensagem}"
+                f"      {self.cor_azul}• {c.hash_curto}{self.reset}{marcador_diff} | {data_curta} | {c.autor}{mr_txt} | {c.mensagem}"
             )

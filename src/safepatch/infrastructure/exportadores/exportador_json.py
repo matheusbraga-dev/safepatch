@@ -26,6 +26,7 @@ class ExportadorJSON(ProtocoloExportador):
         incluir_diff: bool = False,
         caminho_base: Optional[CaminhoPath] = None,
         caminho_alvo: Optional[CaminhoPath] = None,
+        incluir_rastreabilidade_linhas: bool = True,
     ) -> Dict[str, Any]:
         """Converte o relatório em um dicionário serializável."""
         diff_motor = self.diferenciador or (MotorDiff() if incluir_diff else None)
@@ -58,10 +59,15 @@ class ExportadorJSON(ProtocoloExportador):
                 "hash_sha256": a.hash_sha256,
             }
             if incluir_diff and diff_motor and caminho_alvo:
-                item["diff"] = "".join(diff_motor.diff_adicionado(caminho_alvo, a.caminho))
+                linhas_pre = relatorio.diffs_precomputados.get(a.caminho)
+                item["diff"] = "".join(
+                    linhas_pre if linhas_pre is not None else diff_motor.diff_adicionado(caminho_alvo, a.caminho)
+                )
             commits_arq = relatorio.commits_por_arquivo.get(a.caminho)
             if commits_arq:
                 item["commits"] = [c.to_dict() for c in commits_arq]
+            if incluir_rastreabilidade_linhas and a.caminho in relatorio.rastreabilidade_por_arquivo:
+                item["rastreabilidade"] = relatorio.rastreabilidade_por_arquivo[a.caminho].to_dict()
             resultado["adicionados"].append(item)
 
         for r in relatorio.removidos:
@@ -72,7 +78,15 @@ class ExportadorJSON(ProtocoloExportador):
                 "hash_sha256": r.hash_sha256,
             }
             if incluir_diff and diff_motor and caminho_base:
-                item["diff"] = "".join(diff_motor.diff_removido(caminho_base, r.caminho))
+                linhas_pre = relatorio.diffs_precomputados.get(r.caminho)
+                item["diff"] = "".join(
+                    linhas_pre if linhas_pre is not None else diff_motor.diff_removido(caminho_base, r.caminho)
+                )
+            commits_arq = relatorio.commits_por_arquivo.get(r.caminho)
+            if commits_arq:
+                item["commits"] = [c.to_dict() for c in commits_arq]
+            if incluir_rastreabilidade_linhas and r.caminho in relatorio.rastreabilidade_por_arquivo:
+                item["rastreabilidade"] = relatorio.rastreabilidade_por_arquivo[r.caminho].to_dict()
             resultado["removidos"].append(item)
 
         for m in relatorio.modificados:
@@ -99,6 +113,8 @@ class ExportadorJSON(ProtocoloExportador):
             commits_arq = relatorio.commits_por_arquivo.get(m.caminho)
             if commits_arq:
                 item["commits"] = [c.to_dict() for c in commits_arq]
+            if incluir_rastreabilidade_linhas and m.caminho in relatorio.rastreabilidade_por_arquivo:
+                item["rastreabilidade"] = relatorio.rastreabilidade_por_arquivo[m.caminho].to_dict()
             resultado["modificados"].append(item)
 
         return resultado
@@ -110,6 +126,7 @@ class ExportadorJSON(ProtocoloExportador):
         caminho_base: Optional[CaminhoPath] = None,
         caminho_alvo: Optional[CaminhoPath] = None,
         indent: Optional[int] = 2,
+        incluir_rastreabilidade_linhas: bool = True,
     ) -> str:
         """Serializa o relatório diretamente para uma string JSON formatada."""
         dados = self.para_dict(
@@ -117,6 +134,7 @@ class ExportadorJSON(ProtocoloExportador):
             incluir_diff=incluir_diff,
             caminho_base=caminho_base,
             caminho_alvo=caminho_alvo,
+            incluir_rastreabilidade_linhas=incluir_rastreabilidade_linhas,
         )
         return json.dumps(dados, indent=indent, ensure_ascii=False)
 
@@ -127,6 +145,7 @@ class ExportadorJSON(ProtocoloExportador):
         incluir_diff: bool = False,
         caminho_base: Optional[CaminhoPath] = None,
         caminho_alvo: Optional[CaminhoPath] = None,
+        incluir_rastreabilidade_linhas: bool = True,
     ) -> None:
         """Gera e grava o relatório em arquivo JSON (ou no stdout se caminho_arquivo for '-')."""
         conteudo = self.para_json(
@@ -134,6 +153,7 @@ class ExportadorJSON(ProtocoloExportador):
             incluir_diff=incluir_diff,
             caminho_base=caminho_base,
             caminho_alvo=caminho_alvo,
+            incluir_rastreabilidade_linhas=incluir_rastreabilidade_linhas,
         )
         if str(caminho_arquivo).strip() == "-":
             sys.stdout.write(conteudo + "\n")

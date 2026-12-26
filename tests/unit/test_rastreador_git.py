@@ -246,6 +246,192 @@ class TestRastreadorGit(unittest.TestCase):
             self.assertEqual(rastreador.obter_commits_arquivos([], caminho_repo=repo), {})
             self.assertEqual(rastreador.obter_commits_arquivos(["Inexistente.class"], caminho_repo=repo), {})
 
+    @unittest.skipUnless(shutil.which("git"), "git CLI não disponível no ambiente")
+    def test_rastreabilidade_por_linha_adicionado_modificado_removido_renomeado_e_mr(self):
+        from safepatch.infrastructure.git.rastreador_git import _normalizar_url_remota
+
+        # Normalização de remote remove credenciais/tokens
+        self.assertEqual(
+            _normalizar_url_remota("https://oauth2:SEGREDO@gitlab.empresa.com/grupo/app.git"),
+            ("https://gitlab.empresa.com/grupo/app", "gitlab"),
+        )
+        self.assertEqual(
+            _normalizar_url_remota("git@github.com:org/repo.git"),
+            ("https://github.com/org/repo", "github"),
+        )
+        self.assertIsNone(_normalizar_url_remota("javascript:alert(1)"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            env_alice = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Alice",
+                "GIT_AUTHOR_EMAIL": "alice@example.com",
+                "GIT_COMMITTER_NAME": "Alice",
+                "GIT_COMMITTER_EMAIL": "alice@example.com",
+            }
+            env_bob = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Bob",
+                "GIT_AUTHOR_EMAIL": "bob@example.com",
+                "GIT_COMMITTER_NAME": "Bob",
+                "GIT_COMMITTER_EMAIL": "bob@example.com",
+            }
+
+            def _git(env_use, *args):
+                return subprocess.run(
+                    ["git", "-C", str(repo), *args],
+                    env=env_use,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                )
+
+            _git(env_alice, "init", "-b", "main")
+            _git(env_alice, "remote", "add", "origin", "https://oauth2:TOKEN_SECRETO@gitlab.com/org/proj.git")
+
+            arq = repo / "src" / "ServiceOld.java"
+            arq.parent.mkdir(parents=True)
+            arq.write_text(
+                "public class Service {\n"
+                "    int legado() { return 10; }\n"
+                "    int manter() { return 20; }\n"
+                "    int removerDepois() { return 30; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            _git(env_alice, "add", ".")
+            _git(env_alice, "commit", "-m", "feat: cria Service inicial (!10)")
+
+            arq_exc = repo / "src" / "Obsoleto.java"
+            arq_exc.write_text("public class Obsoleto {\n    int oldVal = 1;\n}\n", encoding="utf-8")
+            _git(env_alice, "add", ".")
+            _git(env_alice, "commit", "-m", "feat: adiciona Obsoleto (!11)")
+
+            # Branch de feature com commit sem MR na mensagem, depois mergeado com --no-ff citando MR !25
+            _git(env_bob, "checkout", "-b", "feat/refatoracao")
+            arq_novo = repo / "src" / "Service.java"
+            _git(env_bob, "mv", "src/ServiceOld.java", "src/Service.java")
+            arq_novo.write_text(
+                "public class Service {\n"
+                "    int legado() { return 99; }\n"
+                "    int manter() { return 20; }\n"
+                "    int adicionado() { return 40; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            _git(env_bob, "rm", "src/Obsoleto.java")
+            _git(env_bob, "add", ".")
+            _git(env_bob, "commit", "-m", "refactor: altera legado, remove antigo e exclui Obsoleto")
+            _git(env_alice, "checkout", "main")
+            _git(
+                env_alice,
+                "merge",
+                "--no-ff",
+                "feat/refatoracao",
+                "-m",
+                "Merge branch 'feat/refatoracao' into 'main'\n\nSee merge request org/proj!25",
+            )
+
+            diff_mod = [
+                "diff --git a/src/Service.java b/src/Service.java\n",
+                "--- a/src/Service.java\n",
+                "+++ b/src/Service.java\n",
+                "@@ -1,5 +1,5 @@\n",
+                " public class Service {\n",
+                "-    int legado() { return 10; }\n",
+                "+    int legado() { return 99; }\n",
+                "     int manter() { return 20; }\n",
+                "-    int removerDepois() { return 30; }\n",
+                "+    int adicionado() { return 40; }\n",
+                " }\n",
+            ]
+            diff_del_file = [
+                "diff --git a/src/Obsoleto.java b/src/Obsoleto.java\n",
+                "deleted file mode 100644\n",
+                "--- a/src/Obsoleto.java\n",
+                "+++ /dev/null\n",
+                "@@ -1,3 +0,0 @@\n",
+                "-public class Obsoleto {\n",
+                "-    int oldVal = 1;\n",
+                "-}\n",
+            ]
+
+            rastr_saida = {}
+            rastreador = RastreadorGit()
+            commits_res = rastreador.obter_commits_arquivos(
+                caminhos=["src/Service.java", "src/Obsoleto.java"],
+                caminho_repo=repo,
+                limite_commits=5,
+                diffs_por_arquivo={
+                    "src/Service.java": diff_mod,
+                    "src/Obsoleto.java": diff_del_file,
+                },
+                rastreabilidade_saida=rastr_saida,
+                incluir_linhas=True,
+            )
+
+            self.assertIn("src/Service.java", rastr_saida)
+            self.assertIn("src/Obsoleto.java", rastr_saida)
+            self.assertIn("src/Obsoleto.java", commits_res)
+
+            rastr_svc = rastr_saida["src/Service.java"]
+            linha_del_legado = next(
+                l for l in rastr_svc.linhas if l.conteudo.startswith("-    int legado()")
+            )
+            self.assertEqual(linha_del_legado.operacao, "modificado")
+            self.assertEqual(linha_del_legado.commit_principal.autor, "Bob")
+            self.assertEqual(linha_del_legado.commit_origem_anterior.autor, "Alice")
+            self.assertEqual(linha_del_legado.commit_origem_anterior.mr_id, "!10")
+            # MR !25 descoberto via --ancestry-path no merge commit
+            self.assertEqual(linha_del_legado.commit_principal.mr_id, "!25")
+            self.assertEqual(
+                linha_del_legado.commit_principal.url_mr,
+                "https://gitlab.com/org/proj/-/merge_requests/25",
+            )
+            self.assertNotIn("TOKEN_SECRETO", linha_del_legado.commit_principal.url_commit or "")
+
+            linha_add_legado = next(
+                l for l in rastr_svc.linhas if l.conteudo.startswith("+    int legado()")
+            )
+            self.assertEqual(linha_add_legado.operacao, "modificado")
+            self.assertEqual(linha_add_legado.commit_principal.autor, "Bob")
+            self.assertEqual(linha_add_legado.commit_origem_anterior.autor, "Alice")
+
+            rastr_obs = rastr_saida["src/Obsoleto.java"]
+            linha_obs_val = next(l for l in rastr_obs.linhas if "oldVal" in l.conteudo)
+            self.assertEqual(linha_obs_val.operacao, "removido")
+            self.assertEqual(linha_obs_val.commit_principal.autor, "Bob")
+            self.assertEqual(linha_obs_val.commit_origem_anterior.autor, "Alice")
+            self.assertEqual(linha_obs_val.commit_origem_anterior.mr_id, "!11")
+
+    @unittest.skipUnless(shutil.which("git"), "git CLI não disponível no ambiente")
+    def test_seguranca_pickaxe_e_rejeicao_nul(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Dev",
+                "GIT_AUTHOR_EMAIL": "dev@example.com",
+                "GIT_COMMITTER_NAME": "Dev",
+                "GIT_COMMITTER_EMAIL": "dev@example.com",
+            }
+
+            def _git(*args):
+                subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True)
+
+            _git("init")
+            arq = repo / "A.txt"
+            arq.write_text("--exec=touch_evil\n", encoding="utf-8")
+            _git("add", ".")
+            _git("commit", "-m", "add")
+
+            rastreador = RastreadorGit()
+            self.assertIsNone(rastreador._executar_git(repo, ["status", "bad\x00arg"]))
+            # Linha começando com '-' não pode ser interpretada como flag
+            self.assertIsNone(rastreador._buscar_remocao_pickaxe(repo, "A.txt", "--exec=touch_evil"))
+
 
 if __name__ == "__main__":
     unittest.main()

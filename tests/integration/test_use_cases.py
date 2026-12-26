@@ -259,6 +259,122 @@ class TestCompararPacotesCasoDeUso(unittest.TestCase):
             dados = json.loads(saida_json.read_text(encoding="utf-8"))
             self.assertEqual(dados["modificados"][0]["commits"][0]["hash"], "deadbee")
 
+    def test_fluxo_completo_rastreabilidade_por_linha_html_json_md_e_precedencia(self):
+        import json
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+        from tests.helpers import criar_jar_temporario
+
+        if not shutil.which("git"):
+            self.skipTest("git CLI não disponível")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "repo"
+            repo.mkdir()
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Alice",
+                "GIT_AUTHOR_EMAIL": "alice@example.com",
+                "GIT_COMMITTER_NAME": "Alice",
+                "GIT_COMMITTER_EMAIL": "alice@example.com",
+            }
+
+            def _git(*args):
+                subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True)
+
+            _git("init", "-b", "main")
+            _git("remote", "add", "origin", "https://github.com/org/safepatch-demo.git")
+
+            arq_java = repo / "src" / "main" / "java" / "com" / "ex" / "Demo.java"
+            arq_java.parent.mkdir(parents=True)
+            arq_java.write_text(
+                "package com.ex;\npublic class Demo {\n    int antigo = 1;\n    int fica = 2;\n}\n",
+                encoding="utf-8",
+            )
+            _git("add", ".")
+            _git("commit", "-m", "feat: cria Demo (#1)")
+
+            base_jar = criar_jar_temporario({
+                "com/ex/Demo.java": arq_java.read_text(encoding="utf-8"),
+            })
+
+            arq_java.write_text(
+                "package com.ex;\npublic class Demo {\n    int fica = 2;\n    int novo = 3;\n}\n",
+                encoding="utf-8",
+            )
+            _git("add", ".")
+            _git("commit", "-m", "refactor: remove antigo e adiciona novo (#2)")
+
+            alvo_jar = criar_jar_temporario({
+                "com/ex/Demo.java": arq_java.read_text(encoding="utf-8"),
+            })
+
+            saida_html = tmp_path / "rel.html"
+            saida_json = tmp_path / "rel.json"
+            saida_md = tmp_path / "rel.md"
+
+            caso = CompararPacotesCasoDeUso(desativar_auditoria=True)
+            rel = caso.executar(
+                ParametrosComparacao(
+                    caminho_base=base_jar,
+                    caminho_alvo=alvo_jar,
+                    incluir_diff=True,
+                    incluir_commits=True,
+                    caminho_repo_git=repo,
+                    caminho_html=saida_html,
+                    caminho_json=saida_json,
+                    caminho_md=saida_md,
+                )
+            )
+            self.assertIn("com/ex/Demo.java", rel.rastreabilidade_por_arquivo)
+            html_txt = saida_html.read_text(encoding="utf-8")
+            self.assertIn("diff-blame-grid", html_txt)
+            self.assertIn("#1", html_txt)
+            self.assertIn("#2", html_txt)
+
+            json_dados = json.loads(saida_json.read_text(encoding="utf-8"))
+            self.assertIn("rastreabilidade", json_dados["modificados"][0])
+
+            # Markdown sem --commits-por-linha não inclui tabela detalhada
+            self.assertNotIn("#### Rastreabilidade por Trecho", saida_md.read_text(encoding="utf-8"))
+
+            # Com commits_por_linha=True e sem incluir_commits explícito, ativa Git e exibe no Markdown
+            saida_md_optin = tmp_path / "rel_optin.md"
+            caso.executar(
+                ParametrosComparacao(
+                    caminho_base=base_jar,
+                    caminho_alvo=alvo_jar,
+                    incluir_diff=True,
+                    commits_por_linha=True,
+                    caminho_repo_git=repo,
+                    caminho_md=saida_md_optin,
+                )
+            )
+            self.assertIn("#### Rastreabilidade por Trecho", saida_md_optin.read_text(encoding="utf-8"))
+
+            # desativar_commits_por_linha=True desabilita HTML e JSON mesmo com commits_por_linha=True
+            saida_html_off = tmp_path / "rel_off.html"
+            saida_json_off = tmp_path / "rel_off.json"
+            caso.executar(
+                ParametrosComparacao(
+                    caminho_base=base_jar,
+                    caminho_alvo=alvo_jar,
+                    incluir_diff=True,
+                    incluir_commits=True,
+                    commits_por_linha=True,
+                    desativar_commits_por_linha=True,
+                    caminho_repo_git=repo,
+                    caminho_html=saida_html_off,
+                    caminho_json=saida_json_off,
+                )
+            )
+            self.assertNotIn('<div class="diff-blame-grid">', saida_html_off.read_text(encoding="utf-8"))
+            self.assertNotIn('class="blame-pill', saida_html_off.read_text(encoding="utf-8"))
+            self.assertNotIn("rastreabilidade", json.loads(saida_json_off.read_text(encoding="utf-8"))["modificados"][0])
+
 
 if __name__ == "__main__":
     unittest.main()

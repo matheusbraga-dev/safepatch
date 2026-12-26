@@ -175,6 +175,27 @@ def _adicionar_opcoes_comparacao(alvo: argparse._ActionsContainer, incluir_base_
         dest="repo_git",
         help="Caminho do repositório Git local (quando diferente de --alvo/diretório atual)",
     )
+    alvo.add_argument(
+        "--commits-por-linha",
+        "--line-commits",
+        action="store_true",
+        dest="commits_por_linha",
+        help="Exibe rastreabilidade linha a linha também em Markdown e Console (implica --com-commits)",
+    )
+    alvo.add_argument(
+        "--sem-commits-por-linha",
+        "--no-line-commits",
+        action="store_true",
+        dest="sem_commits_por_linha",
+        help="Desativa rastreabilidade por linha inclusive nos relatórios HTML e JSON",
+    )
+    alvo.add_argument(
+        "--url-repo-git",
+        "--git-repo-url",
+        metavar="<url>",
+        dest="url_repo_git",
+        help="URL web base do repositório Git para links de commits e MRs (sobrescreve origin)",
+    )
 
 
 def _adicionar_opcoes_exportacao(alvo: argparse._ActionsContainer, completo: bool = True) -> None:
@@ -304,6 +325,9 @@ def _normalizar_namespace(ns: argparse.Namespace) -> argparse.Namespace:
         "com_commits": False,
         "limite_commits": 5,
         "repo_git": None,
+        "commits_por_linha": False,
+        "sem_commits_por_linha": False,
+        "url_repo_git": None,
     }
     for chave, valor_padrao in defaults.items():
         if not hasattr(ns, chave):
@@ -765,6 +789,9 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
         incluir_commits=args.com_commits,
         limite_commits=args.limite_commits,
         caminho_repo_git=args.repo_git,
+        commits_por_linha=args.commits_por_linha,
+        desativar_commits_por_linha=args.sem_commits_por_linha,
+        url_repo_git=args.url_repo_git,
     )
 
     try:
@@ -815,6 +842,7 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
             mostrar_diff=args.diff,
             caminho_base=mascarar_uri_ssh(args.base),
             caminho_alvo=mascarar_uri_ssh(args.alvo),
+            mostrar_commits_por_linha=(args.commits_por_linha and not args.sem_commits_por_linha),
         )
         renderizador.renderizar(relatorio)
 

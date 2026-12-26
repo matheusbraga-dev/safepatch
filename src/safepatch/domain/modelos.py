@@ -1,13 +1,13 @@
 """Modelos de dados imutáveis do domínio SafePatch."""
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from safepatch.shared.formatacao import formatar_bytes, formatar_delta
 
 
 @dataclass(frozen=True)
 class CommitGitInfo:
-    """Metadados resumidos de um commit Git associado a um arquivo."""
+    """Metadados resumidos de um commit Git associado a um arquivo ou trecho."""
 
     hash_curto: str
     autor: str
@@ -15,6 +15,11 @@ class CommitGitInfo:
     mensagem: str
     origem_diff: bool = False
     linhas_no_diff: int = 0
+    hash_completo: Optional[str] = None
+    url_commit: Optional[str] = None
+    mr_id: Optional[str] = None
+    mr_titulo: Optional[str] = None
+    url_mr: Optional[str] = None
 
     def to_dict(self) -> Dict[str, object]:
         """Converte o commit para dicionário serializável."""
@@ -27,7 +32,65 @@ class CommitGitInfo:
         if self.origem_diff:
             dados["origem_diff"] = True
             dados["linhas_no_diff"] = self.linhas_no_diff
+        if self.hash_completo:
+            dados["hash_completo"] = self.hash_completo
+        if self.url_commit:
+            dados["url_commit"] = self.url_commit
+        if self.mr_id:
+            dados["mr_id"] = self.mr_id
+        if self.mr_titulo:
+            dados["mr_titulo"] = self.mr_titulo
+        if self.url_mr:
+            dados["url_mr"] = self.url_mr
         return dados
+
+
+@dataclass(frozen=True)
+class LinhaDiffRastreada:
+    """Representa uma linha do diff com operação e rastreabilidade histórica Git."""
+
+    indice_linha: int
+    operacao: str
+    conteudo: str
+    numero_linha_base: Optional[int] = None
+    numero_linha_alvo: Optional[int] = None
+    commit_principal: Optional[CommitGitInfo] = None
+    commit_origem_anterior: Optional[CommitGitInfo] = None
+
+    def to_dict(self) -> Dict[str, object]:
+        """Converte a linha rastreada para dicionário compacto."""
+        dados: Dict[str, object] = {
+            "indice_linha": self.indice_linha,
+            "operacao": self.operacao,
+            "conteudo": self.conteudo,
+            "linha_base": self.numero_linha_base,
+            "linha_alvo": self.numero_linha_alvo,
+        }
+        if self.commit_principal is not None:
+            dados["commit_hash"] = self.commit_principal.hash_completo or self.commit_principal.hash_curto
+        if self.commit_origem_anterior is not None:
+            dados["commit_origem_hash"] = (
+                self.commit_origem_anterior.hash_completo or self.commit_origem_anterior.hash_curto
+            )
+        return dados
+
+
+@dataclass(frozen=True)
+class RastreabilidadeArquivo:
+    """Consolida o diff rastreado linha a linha de um arquivo correlacionado ao Git."""
+
+    caminho: str
+    caminho_repo: Optional[str] = None
+    linhas: Tuple[LinhaDiffRastreada, ...] = ()
+    commits_detalhes: Dict[str, CommitGitInfo] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, object]:
+        """Converte a rastreabilidade do arquivo para dicionário serializável deduplicado."""
+        return {
+            "arquivo_repo": self.caminho_repo,
+            "commits": {chave: commit.to_dict() for chave, commit in self.commits_detalhes.items()},
+            "linhas": [linha.to_dict() for linha in self.linhas],
+        }
 
 
 @dataclass(frozen=True)
@@ -85,6 +148,7 @@ class RelatorioComparacao:
     ignorados: List[str] = field(default_factory=list)
     diffs_precomputados: Dict[str, List[str]] = field(default_factory=dict)
     commits_por_arquivo: Dict[str, List[CommitGitInfo]] = field(default_factory=dict)
+    rastreabilidade_por_arquivo: Dict[str, RastreabilidadeArquivo] = field(default_factory=dict)
 
     @property
     def tem_conflitos(self) -> bool:

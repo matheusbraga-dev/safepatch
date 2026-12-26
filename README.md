@@ -437,6 +437,7 @@ safepatch comparar "target/app.jar" "src/main/java" --diff --com-commits --json 
 
 * **`[MODIFICOU O DIFF · N linha(s)]`**: destaca os commits que realmente alteraram as linhas `+` do diff (também marcado como `"origem_diff": true` no JSON e destacado no HTML/Markdown).
 * **`WORKING`**: identifica alterações presentes apenas no *working tree* que ainda não foram commitadas.
+* **Rastreabilidade por Trecho/Linha e Links de Commit/MR**: nos relatórios **HTML** e **JSON**, `--com-commits` inclui nativamente a correlação por linha (identificando commits de introdução, modificação e remoção — inclusive o commit original de linhas removidas — além de links para Commit e Merge Request/Pull Request detectados via `git remote`, mensagens e merge commits `--ancestry-path`). Para desativar em HTML/JSON use `--sem-commits-por-linha` (`--no-line-commits`), e para ativar também no Markdown e Console use `--commits-por-linha` (`--line-commits`). Use `--url-repo-git` (`--git-repo-url`) para sobrescrever a URL base do repositório.
 
 ---
 
@@ -496,6 +497,9 @@ pip install "safepatch[mcp]"
 | `--com-commits` | `--with-commits` | `flag` | Correlaciona arquivos alterados com o histórico Git e identifica via `git blame` o commit exato de cada trecho do diff. |
 | `--limite-commits` | `--commits-limit` | `int` | Quantidade máxima de commits por arquivo com `--com-commits` (padrão: `5`). |
 | `--repo-git` | `--git-repo` | `string` | Caminho do repositório Git local (quando diferente de `--alvo`/diretório atual). |
+| `--commits-por-linha` | `--line-commits` | `flag` | Ativa rastreabilidade linha a linha também em Markdown e Console (implica `--com-commits`). |
+| `--sem-commits-por-linha` | `--no-line-commits` | `flag` | Desativa rastreabilidade por linha inclusive nos relatórios HTML e JSON. |
+| `--url-repo-git` | `--git-repo-url` | `string` | URL web base do repositório Git para montar links de commits e MRs (sobrescreve `origin`). |
 | `--sem-auditoria` | `--no-audit` | `flag` | Desativa a gravação da operação no log `~/.safepatch/.auditoria.jsonl`. |
 | `--chave-ssh` | `--ssh-key` | `string` | Caminho para a chave privada SSH (`~/.ssh/id_rsa`, `.pem`). |
 | `--porta-ssh` | `--ssh-port` | `int` | Porta do servidor SSH remoto (padrão: `22`). |
@@ -577,7 +581,7 @@ cli/
 │       └── bin/                       # Binários embutidos
 │           └── cfr.jar                # Descompilador CFR
 │
-└── tests/                             # Suíte de testes automatizados (157 testes)
+└── tests/                             # Suíte de testes automatizados (190 testes)
     ├── __init__.py
     ├── helpers.py                     # Fixtures e geradores temporários
     ├── unit/                          # Testes unitários (auditoria, remoto, navegador, etc.)

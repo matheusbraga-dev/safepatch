@@ -29,3 +29,6 @@ class ParametrosComparacao:
     incluir_commits: bool = False
     limite_commits: int = 5
     caminho_repo_git: Optional[CaminhoPath] = None
+    commits_por_linha: bool = False
+    desativar_commits_por_linha: bool = False
+    url_repo_git: Optional[str] = None
