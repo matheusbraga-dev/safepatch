@@ -1,12 +1,16 @@
 """Transporte SSH nativo do sistema operacional (utiliza binários OpenSSH como scp e ssh)."""
 
+from contextlib import contextmanager
 import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from safepatch.domain.excecoes import AutenticacaoSSHError, TransferenciaRemotaError
 from safepatch.infrastructure.remoto.transporte import (
@@ -16,6 +20,22 @@ from safepatch.infrastructure.remoto.transporte import (
     montar_comando_sha256_remoto,
 )
 from safepatch.infrastructure.remoto.uri_ssh import InfoDestinoSSH
+
+_PADROES_ERRO_AUTENTICACAO = (
+    "Permission denied",
+    "Authentication failed",
+    "Host key verification failed",
+    "Too many authentication failures",
+)
+_PADROES_ERRO_CONEXAO = (
+    "Could not resolve hostname",
+    "Connection refused",
+    "Connection timed out",
+    "Operation timed out",
+    "No route to host",
+    "Connection closed",
+    "Network is unreachable",
+)
 
 
 class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
@@ -56,11 +76,114 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
                 raise TransferenciaRemotaError(f"Arquivo de chave privada não encontrado: {destino.chave_privada}")
             opts.extend(["-i", str(caminho_chave)])
 
-        opts.extend(["-o", "StrictHostKeyChecking=accept-new"])
+        opts.extend([
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "ConnectTimeout=15",
+            "-o", "ServerAliveInterval=15",
+            "-o", "ServerAliveCountMax=3",
+            "-o", "NumberOfPasswordPrompts=1",
+        ])
         if not destino.senha:
             opts.extend(["-o", "BatchMode=yes"])
 
         return opts
+
+    @staticmethod
+    def _resolver_python_askpass() -> str:
+        """Retorna caminho de executável Python capaz de escrever no stdout (evita pythonw.exe)."""
+        exe = Path(sys.executable)
+        if sys.platform == "win32" and exe.name.lower() == "pythonw.exe":
+            candidato = exe.with_name("python.exe")
+            if candidato.is_file():
+                return str(candidato)
+        return str(exe)
+
+    @contextmanager
+    def _contexto_askpass(self, senha: Optional[str]) -> Iterator[Optional[Dict[str, str]]]:
+        """Prepara SSH_ASKPASS temporário sem gravar senha em disco nem em argumentos."""
+        if not senha:
+            yield None
+            return
+
+        with tempfile.TemporaryDirectory(
+            prefix="safepatch_askpass_", ignore_cleanup_errors=True
+        ) as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            snippet_py = (
+                "import os,sys;"
+                "sys.stdout.buffer.write(os.environ.get('SAFEPATCH_ASKPASS_SECRET','').encode('utf-8')+b'\\n')"
+            )
+            if sys.platform == "win32":
+                script = tmp_path / "askpass.cmd"
+                script.write_text(
+                    f'@echo off\r\n"%SAFEPATCH_ASKPASS_PYTHON%" -c "{snippet_py}"\r\n',
+                    encoding="utf-8",
+                )
+            else:
+                script = tmp_path / "askpass.sh"
+                script.write_text(
+                    f'#!/bin/sh\nexec "$SAFEPATCH_ASKPASS_PYTHON" -c "{snippet_py}"\n',
+                    encoding="utf-8",
+                )
+                os.chmod(script, 0o700)
+
+            env = os.environ.copy()
+            env["SSH_ASKPASS"] = str(script)
+            env["SSH_ASKPASS_REQUIRE"] = "force"
+            env["DISPLAY"] = env.get("DISPLAY") or "safepatch:0"
+            env["SAFEPATCH_ASKPASS_PYTHON"] = self._resolver_python_askpass()
+            env["SAFEPATCH_ASKPASS_SECRET"] = senha
+            yield env
+
+    def _executar_subprocesso(
+        self,
+        comando: List[str],
+        destino: InfoDestinoSSH,
+        timeout: Optional[int] = 60,
+        contexto_erro: str = "executar comando via SSH",
+    ) -> subprocess.CompletedProcess:
+        """Executa ssh/scp desacoplado do terminal (sem travar nem entrar em loop de senha)."""
+        kwargs: Dict[str, object] = {
+            "capture_output": True,
+            "text": True,
+            "check": False,
+            "stdin": subprocess.DEVNULL,
+        }
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        if os.name == "posix":
+            kwargs["start_new_session"] = True
+        elif sys.platform == "win32":
+            create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if create_no_window:
+                kwargs["creationflags"] = create_no_window
+
+        try:
+            with self._contexto_askpass(destino.senha) as env:
+                if env is not None:
+                    kwargs["env"] = env
+                return subprocess.run(comando, **kwargs)
+        except subprocess.TimeoutExpired as err:
+            raise TransferenciaRemotaError(
+                f"Tempo limite excedido ({timeout}s) ao {contexto_erro} em '{destino.uri_segura}'."
+            ) from err
+        except Exception as err:
+            raise TransferenciaRemotaError(f"Erro ao {contexto_erro}: {err}") from err
+
+    @staticmethod
+    def _lancar_erro_autenticacao_ou_conexao(
+        destino: InfoDestinoSSH, codigo: int, detalhe: str
+    ) -> None:
+        """Dispara imediatamente erros de autenticação ou falha de conexão de rede."""
+        texto = detalhe or ""
+        if any(p in texto for p in _PADROES_ERRO_AUTENTICACAO):
+            raise AutenticacaoSSHError(
+                f"Falha de autenticação SSH no servidor '{destino.host}': {texto}"
+            )
+        if codigo == 255 and any(p in texto for p in _PADROES_ERRO_CONEXAO):
+            raise TransferenciaRemotaError(
+                f"Falha de conexão SSH com '{destino.uri_segura}': {texto}"
+            )
 
     def baixar_arquivo(
         self,
@@ -78,15 +201,13 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
         comando.append(destino.especificador_scp)
         comando.append(str(caminho_destino_local))
 
-        try:
-            resultado = subprocess.run(comando, capture_output=True, text=True, check=False)
-        except Exception as err:
-            raise TransferenciaRemotaError(f"Erro ao executar o comando 'scp': {err}") from err
+        resultado = self._executar_subprocesso(
+            comando, destino, timeout=600, contexto_erro="executar o comando 'scp'"
+        )
 
         if resultado.returncode != 0:
             detalhe = resultado.stderr.strip() or resultado.stdout.strip() or f"Código de saída {resultado.returncode}"
-            if "Permission denied" in detalhe or "Host key verification failed" in detalhe:
-                raise AutenticacaoSSHError(f"Falha de autenticação SSH no servidor '{destino.host}': {detalhe}")
+            self._lancar_erro_autenticacao_ou_conexao(destino, resultado.returncode, detalhe)
             if "No such file" in detalhe or "does not exist" in detalhe:
                 raise TransferenciaRemotaError(
                     f"O arquivo remoto '{destino.caminho_remoto}' não foi encontrado no servidor '{destino.host}'."
@@ -122,15 +243,13 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
         comando.append(str(origem))
         comando.append(destino.especificador_scp)
 
-        try:
-            resultado = subprocess.run(comando, capture_output=True, text=True, check=False)
-        except Exception as err:
-            raise TransferenciaRemotaError(f"Erro ao executar upload via 'scp': {err}") from err
+        resultado = self._executar_subprocesso(
+            comando, destino, timeout=600, contexto_erro="executar upload via 'scp'"
+        )
 
         if resultado.returncode != 0:
             detalhe = resultado.stderr.strip() or resultado.stdout.strip() or f"Código de saída {resultado.returncode}"
-            if "Permission denied" in detalhe or "Host key verification failed" in detalhe:
-                raise AutenticacaoSSHError(f"Falha de autenticação SSH no servidor '{destino.host}': {detalhe}")
+            self._lancar_erro_autenticacao_ou_conexao(destino, resultado.returncode, detalhe)
             raise TransferenciaRemotaError(f"Falha no envio de arquivo via SCP para '{destino.uri_segura}': {detalhe}")
 
         if notificador_progresso:
@@ -152,11 +271,10 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
         cmd.append(alvo_ssh)
         cmd.append(comando)
 
-        try:
-            resultado = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            return resultado.returncode, resultado.stdout, resultado.stderr
-        except Exception as err:
-            raise TransferenciaRemotaError(f"Erro ao executar comando via SSH: {err}") from err
+        resultado = self._executar_subprocesso(
+            cmd, destino, timeout=60, contexto_erro="executar comando via SSH"
+        )
+        return resultado.returncode, resultado.stdout, resultado.stderr
 
     def calcular_sha256(
         self,
@@ -168,8 +286,10 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
         cmd_remoto = montar_comando_sha256_remoto(alvo)
         codigo, stdout, stderr = self.executar_comando(destino, cmd_remoto)
         if codigo != 0:
+            detalhe = stderr.strip() or stdout.strip()
+            self._lancar_erro_autenticacao_ou_conexao(destino, codigo, detalhe)
             raise TransferenciaRemotaError(
-                f"Não foi possível calcular o SHA-256 de '{alvo}' no servidor '{destino.host}': {stderr.strip()}"
+                f"Não foi possível calcular o SHA-256 de '{alvo}' no servidor '{destino.host}': {detalhe}"
             )
 
         match = re.search(r"\b([a-fA-F0-9]{64})\b", stdout)
@@ -211,6 +331,9 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
         )
 
         codigo, stdout, stderr = self.executar_comando(destino, script_python)
+        if codigo != 0:
+            self._lancar_erro_autenticacao_ou_conexao(destino, codigo, stderr.strip() or stdout.strip())
+
         if codigo == 0 and "__SAFEPATCH_JSON__" in stdout:
             partes = stdout.split("__SAFEPATCH_JSON__", 1)
             try:
@@ -224,6 +347,10 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
                         modificado_em=item.get("modificado_em"),
                     )
                     for item in dados
+                    if item.get("nome")
+                    and item["nome"] not in (".", "..")
+                    and "/" not in item["nome"]
+                    and "\\" not in item["nome"]
                 ]
                 # Ordena: diretórios primeiro, depois arquivos alfabeticamente
                 itens.sort(key=lambda x: (not x.eh_diretorio, x.nome.lower()))
@@ -234,8 +361,10 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
         # Fallback: comando ls -la
         codigo_ls, stdout_ls, stderr_ls = self.executar_comando(destino, f"ls -la {alvo_seguro}")
         if codigo_ls != 0:
+            detalhe_ls = stderr_ls.strip() or stdout_ls.strip()
+            self._lancar_erro_autenticacao_ou_conexao(destino, codigo_ls, detalhe_ls)
             raise TransferenciaRemotaError(
-                f"Erro ao listar diretório remoto '{alvo}' no servidor '{destino.host}': {stderr_ls.strip()}"
+                f"Erro ao listar diretório remoto '{alvo}' no servidor '{destino.host}': {detalhe_ls}"
             )
 
         itens_ls: List[ItemRemotoInfo] = []
@@ -250,7 +379,7 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
 
             perms = partes[0]
             nome = partes[8]
-            if nome in (".", ".."):
+            if not nome or nome in (".", "..") or "/" in nome or "\\" in nome:
                 continue
 
             eh_dir = perms.startswith("d")

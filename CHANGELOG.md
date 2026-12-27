@@ -18,6 +18,7 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
     - **Aba Auditoria**: consulta e filtros em tempo real de `~/.safepatch/.auditoria.jsonl`.
   - **Cache de Sessão SSH e Rótulos Mascarados**: `GerenciadorSessoesUI` (LRU até 5 sessões com limpeza automática no encerramento) e campos `nome_exibicao_base`/`nome_exibicao_alvo` em `ParametrosComparacao` permitindo inspeção de diff sob demanda sem baixar novamente pacotes SSH.
   - **Blindagem de Segurança Local**: validação estrita de cabeçalhos `Host`, `Origin`, `Referer`, CORS bloqueado, token efêmero de sessão (`X-SafePatch-Token`), limite de payload (1 MB), CSP restritiva sem *inline scripts*, construção DOM sem `innerHTML`, credenciais SSH apenas em memória e confinamento opcional via `raiz_local`.
+  - **Autenticação OpenSSH via Senha sem Prompt/Loop no Terminal**: suporte nativo a `SSH_ASKPASS` + `SSH_ASKPASS_REQUIRE=force` sem gravar senha em disco nem em argumentos (`SAFEPATCH_ASKPASS_SECRET`), isolamento de console (`stdin=DEVNULL`, `CREATE_NO_WINDOW` / `start_new_session`), *fail-fast* em erros de autenticação/conexão no `listar_diretorio` e sincronização em memória das credenciais SSH na SPA.
   - **CLI e Empacotamento**: novo subcomando `safepatch ui` e flags `--ui`, `--porta`/`--port`, `--sem-navegador`/`--no-browser`, com inclusão dos assets Web em `[tool.setuptools.package-data]`.
 
 ---

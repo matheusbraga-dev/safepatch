@@ -624,6 +624,48 @@
   });
 
   // --- Navegador Visual Dual (Local / SSH) ---
+  function _prefixoSshPorTarget(targetId) {
+    return targetId === "pub-remoto" ? "pub-ssh-" : "cmp-ssh-";
+  }
+
+  function _ehUriSshTexto(val) {
+    const t = (val || "").trim();
+    if (!t || /^[a-zA-Z]:[\\/]/.test(t)) return false;
+    if (/^(?:ssh|sftp):\/\//i.test(t)) return true;
+    return /^(?:[a-zA-Z0-9_.-]+@)?[a-zA-Z0-9_.-]{2,}:[^:]/.test(t);
+  }
+
+  function carregarCredenciaisSshParaModal() {
+    const pref = _prefixoSshPorTarget(estado.navTargetId);
+    for (const campo of ["porta", "chave", "senha"]) {
+      const origemEl = document.getElementById(pref + campo);
+      const navEl = document.getElementById("nav-ssh-" + campo);
+      if (origemEl && navEl) {
+        navEl.value = origemEl.value || "";
+      }
+    }
+    const navUriEl = document.getElementById("nav-ssh-uri");
+    if (estado.navTargetId) {
+      const alvoEl = document.getElementById(estado.navTargetId);
+      if (alvoEl && _ehUriSshTexto(alvoEl.value)) {
+        navUriEl.value = alvoEl.value.trim();
+      } else if (navUriEl && !alvoEl.value.trim()) {
+        navUriEl.value = "";
+      }
+    }
+  }
+
+  function sincronizarCredenciaisSshDoModal() {
+    const pref = _prefixoSshPorTarget(estado.navTargetId);
+    for (const campo of ["porta", "chave", "senha"]) {
+      const origemEl = document.getElementById(pref + campo);
+      const navEl = document.getElementById("nav-ssh-" + campo);
+      if (origemEl && navEl && navEl.value) {
+        origemEl.value = navEl.value;
+      }
+    }
+  }
+
   function alternarModoNavegador(modo) {
     estado.navModo = modo;
     document.getElementById("nav-tab-local").classList.toggle("active", modo === "local");
@@ -633,6 +675,7 @@
     if (modo === "local") {
       carregarPastaLocal(estado.navLocalAtual || "");
     } else {
+      carregarCredenciaisSshParaModal();
       limpar(document.getElementById("nav-tbody"));
     }
   }
@@ -687,6 +730,7 @@
       mostrarToast("Informe a URI SSH para listar (ex: usuario@host:/opt/app).");
       return;
     }
+    sincronizarCredenciaisSshDoModal();
     try {
       const dados = await apiPost("/api/remoto/listar", {
         destino_uri: uri,
@@ -723,6 +767,9 @@
   }
 
   function confirmarSelecaoNavegador(valor) {
+    if (estado.navModo === "ssh") {
+      sincronizarCredenciaisSshDoModal();
+    }
     if (estado.navTargetId) {
       const campo = document.getElementById(estado.navTargetId);
       if (campo) campo.value = valor;
@@ -810,6 +857,7 @@
 
   function fecharModalDeploy() {
     document.getElementById("modal-deploy").hidden = true;
+    estado.previewDeployPendente = null;
   }
   document.getElementById("deploy-cancelar").addEventListener("click", fecharModalDeploy);
   document.getElementById("deploy-cancelar-2").addEventListener("click", fecharModalDeploy);

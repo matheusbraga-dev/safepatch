@@ -1,5 +1,8 @@
 """Testes unitários para o módulo de conectividade SSH e destinos remotos."""
 
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -709,6 +712,99 @@ class TestSegurancaRemotaSSH(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp_dir:
                 with self.assertRaises(TransferenciaRemotaError):
                     transporte.baixar_arquivo(destino, Path(tmp_dir) / "app.jar")
+
+    @patch("subprocess.run")
+    def test_nativo_askpass_injeta_env_sem_vazar_senha_e_limpa_temporario(self, mock_run):
+        captura = {}
+
+        def _fake_run(cmd, **kwargs):
+            env = kwargs.get("env") or {}
+            captura["cmd"] = list(cmd)
+            captura["stdin"] = kwargs.get("stdin")
+            captura["timeout"] = kwargs.get("timeout")
+            captura["askpass"] = env.get("SSH_ASKPASS")
+            captura["askpass_req"] = env.get("SSH_ASKPASS_REQUIRE")
+            captura["secret"] = env.get("SAFEPATCH_ASKPASS_SECRET")
+            captura["script_texto"] = Path(env["SSH_ASKPASS"]).read_text(encoding="utf-8")
+            captura["script_existe_durante"] = Path(env["SSH_ASKPASS"]).is_file()
+            return MagicMock(returncode=0, stdout="ok\n", stderr="")
+
+        mock_run.side_effect = _fake_run
+        transporte = TransporteNativoOpenSSH(binario_ssh="/usr/bin/ssh")
+        destino = InfoDestinoSSH(host="servidor", caminho_remoto="/opt", usuario="deploy", senha="S3nh@!<>&ç")
+
+        cod, out, _ = transporte.executar_comando(destino, "id")
+        self.assertEqual(cod, 0)
+        self.assertEqual(out, "ok\n")
+        self.assertEqual(captura["stdin"], subprocess.DEVNULL)
+        self.assertEqual(captura["timeout"], 60)
+        self.assertEqual(captura["askpass_req"], "force")
+        self.assertEqual(captura["secret"], "S3nh@!<>&ç")
+        self.assertTrue(captura["script_existe_durante"])
+        self.assertFalse(Path(captura["askpass"]).exists())
+        self.assertNotIn("S3nh@!<>&ç", captura["script_texto"])
+        self.assertNotIn("S3nh@!<>&ç", " ".join(captura["cmd"]))
+        self.assertNotIn("BatchMode=yes", captura["cmd"])
+        self.assertIn("NumberOfPasswordPrompts=1", captura["cmd"])
+
+    @patch("subprocess.run")
+    def test_nativo_sem_senha_mantem_batch_mode_e_nao_cria_askpass(self, mock_run):
+        mock_run.return_value = MagicMock(returncode=0, stdout="ok", stderr="")
+        transporte = TransporteNativoOpenSSH(binario_ssh="/usr/bin/ssh")
+        destino = InfoDestinoSSH(host="servidor", caminho_remoto="/opt", usuario="deploy")
+
+        transporte.executar_comando(destino, "ls")
+        args_ssh = mock_run.call_args[0][0]
+        kwargs = mock_run.call_args[1]
+        self.assertIn("BatchMode=yes", args_ssh)
+        self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL)
+        self.assertNotIn("env", kwargs)
+
+    @patch.object(TransporteNativoOpenSSH, "executar_comando")
+    def test_nativo_listar_diretorio_fail_fast_em_auth_e_conexao(self, mock_exec):
+        mock_exec.return_value = (255, "", "Permission denied (publickey,password).")
+        transporte = TransporteNativoOpenSSH()
+        destino = InfoDestinoSSH(host="servidor", caminho_remoto="/opt", usuario="deploy", senha="errada")
+
+        with self.assertRaises(AutenticacaoSSHError):
+            transporte.listar_diretorio(destino)
+        # Não pode chamar fallback ls -la após falha de autenticação
+        self.assertEqual(mock_exec.call_count, 1)
+
+        mock_exec.reset_mock()
+        mock_exec.return_value = (255, "", "ssh: connect to host servidor port 22: Connection timed out")
+        with self.assertRaises(TransferenciaRemotaError):
+            transporte.listar_diretorio(destino)
+        self.assertEqual(mock_exec.call_count, 1)
+
+    def test_nativo_askpass_execucao_real_utf8_especiais_e_espaco_no_caminho(self):
+        transporte = TransporteNativoOpenSSH()
+        senha_complexa = "p@ss&w|rd%!\"'çã 123"
+
+        with tempfile.TemporaryDirectory(prefix="safepatch dir space_") as base_espaco:
+            with patch("safepatch.infrastructure.remoto.transporte_nativo.tempfile.gettempdir", return_value=base_espaco):
+                with transporte._contexto_askpass(senha_complexa) as env:
+                    self.assertIsNotNone(env)
+                    assert env is not None
+                    self.assertIn(" ", env["SSH_ASKPASS"])
+                    proc = subprocess.run(
+                        [env["SSH_ASKPASS"]],
+                        env=env,
+                        capture_output=True,
+                        check=True,
+                        stdin=subprocess.DEVNULL,
+                    )
+                    self.assertEqual(proc.stdout, senha_complexa.encode("utf-8") + b"\n")
+
+    @patch("subprocess.run", side_effect=subprocess.TimeoutExpired(cmd=["scp"], timeout=600))
+    def test_nativo_timeout_expirado_converte_em_erro_sem_vazar_segredo(self, _mock_run):
+        transporte = TransporteNativoOpenSSH(binario_scp="/usr/bin/scp")
+        destino = InfoDestinoSSH(host="servidor", caminho_remoto="/opt/app.jar", usuario="deploy", senha="segredo99")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with self.assertRaises(TransferenciaRemotaError) as ctx:
+                transporte.baixar_arquivo(destino, Path(tmp_dir) / "app.jar")
+            self.assertIn("Tempo limite excedido (600s)", str(ctx.exception))
+            self.assertNotIn("segredo99", str(ctx.exception))
 
 
 if __name__ == "__main__":
