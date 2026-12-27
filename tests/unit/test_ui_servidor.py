@@ -1,15 +1,23 @@
 """Testes unitários e funcionais para a Interface Web Local (safepatch ui)."""
 
 import json
+import os
 import tempfile
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from safepatch.domain.excecoes import ArquivoNaoEncontradoError, PacoteInvalidoError, TransferenciaRemotaError
+from safepatch.domain.modelos import ArquivoInfo, ArquivoModificadoInfo, RelatorioComparacao
 from safepatch.infrastructure.remoto.transporte import ItemRemotoInfo
-from safepatch.presentation.ui import criar_servidor_ui
+from safepatch.presentation.ui import ServidorWebSafePatch, criar_servidor_ui, iniciar_servidor_ui
+from safepatch.presentation.ui.sessoes import (
+    GerenciadorSessoesUI,
+    GerenciadorTarefasUI,
+    SessaoComparacao,
+)
 from tests.helpers import criar_jar_temporario
 
 
@@ -31,7 +39,9 @@ class TestServidorWebUI(unittest.TestCase):
     def _ler_http_erro(self, fn):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             fn()
-        return ctx.exception
+        err = ctx.exception
+        self.addCleanup(err.close)
+        return err
 
     def test_fluxo_completo_seguranca_comparacao_diff_export_auditoria_e_deploy(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -319,6 +329,397 @@ class TestServidorWebUI(unittest.TestCase):
                 self.assertEqual(err_prev.code, 400)
             finally:
                 srv.encerrar()
+
+    def test_seguranca_http_options_referer_payload_grande_json_e_rotas_invalidas(self):
+        srv = criar_servidor_ui(porta=0)
+        srv.iniciar_em_thread()
+        try:
+            base_url = srv.url.rstrip("/")
+
+            with urllib.request.urlopen(base_url + "/assets/app.css", timeout=5) as r_css:
+                self.assertEqual(r_css.status, 200)
+                self.assertIn("Content-Security-Policy", r_css.headers)
+
+            # GET inexistente -> 404
+            err_get = self._ler_http_erro(lambda: urllib.request.urlopen(base_url + "/inexistente", timeout=5))
+            self.assertEqual(err_get.code, 404)
+
+            # OPTIONS (CORS preflight) -> 403
+            req_opt = urllib.request.Request(base_url + "/api/estado", method="OPTIONS")
+            err_opt = self._ler_http_erro(lambda: urllib.request.urlopen(req_opt, timeout=5))
+            self.assertEqual(err_opt.code, 403)
+
+            # Origin: null -> 403
+            err_null_orig = self._ler_http_erro(
+                lambda: self._post_json(
+                    base_url + "/api/estado",
+                    {},
+                    token=srv.token,
+                    headers_extra={"Origin": "null"},
+                )
+            )
+            self.assertEqual(err_null_orig.code, 403)
+
+            # Referer externo -> 403
+            err_ref = self._ler_http_erro(
+                lambda: self._post_json(
+                    base_url + "/api/estado",
+                    {},
+                    token=srv.token,
+                    headers_extra={"Referer": "https://attacker.example/csrf.html"},
+                )
+            )
+            self.assertEqual(err_ref.code, 403)
+
+            # JSON malformado -> 400
+            req_bad = urllib.request.Request(
+                base_url + "/api/estado",
+                data=b"{nao_json",
+                headers={"Content-Type": "application/json", "X-SafePatch-Token": srv.token},
+                method="POST",
+            )
+            err_bad = self._ler_http_erro(lambda: urllib.request.urlopen(req_bad, timeout=5))
+            self.assertEqual(err_bad.code, 400)
+
+            # JSON lista em vez de objeto -> 400
+            req_list = urllib.request.Request(
+                base_url + "/api/estado",
+                data=b"[]",
+                headers={"Content-Type": "application/json", "X-SafePatch-Token": srv.token},
+                method="POST",
+            )
+            err_list = self._ler_http_erro(lambda: urllib.request.urlopen(req_list, timeout=5))
+            self.assertEqual(err_list.code, 400)
+
+            # Payload acima de 1 MB -> 413
+            corpo_grande = json.dumps({"pad": "x" * 1_100_000}).encode("utf-8")
+            req_big = urllib.request.Request(
+                base_url + "/api/estado",
+                data=corpo_grande,
+                headers={"Content-Type": "application/json", "X-SafePatch-Token": srv.token},
+                method="POST",
+            )
+            err_big = self._ler_http_erro(lambda: urllib.request.urlopen(req_big, timeout=5))
+            self.assertEqual(err_big.code, 413)
+
+            # Rota API inexistente -> 404
+            err_rota = self._ler_http_erro(
+                lambda: self._post_json(base_url + "/api/desconhecida", {}, token=srv.token)
+            )
+            self.assertEqual(err_rota.code, 404)
+
+            # Stream de tarefa inexistente -> 404
+            err_stream = self._ler_http_erro(
+                lambda: self._post_json(base_url + "/api/tarefas/stream", {"job_id": "nao-existe"}, token=srv.token)
+            )
+            self.assertEqual(err_stream.code, 404)
+        finally:
+            srv.encerrar()
+
+    def test_comparacao_ssh_em_cache_evita_redownload_e_cobre_add_rem_inalt(self):
+        jar_v1 = criar_jar_temporario({
+            "com/ex/Fica.txt": "igual\n",
+            "com/ex/Removido.txt": "antigo\n",
+        })
+        jar_v2 = criar_jar_temporario({
+            "com/ex/Fica.txt": "igual\n",
+            "com/ex/Adicionado.txt": "novo\n",
+        })
+        srv = criar_servidor_ui(porta=0)
+        srv.iniciar_em_thread()
+        try:
+            base_url = srv.url.rstrip("/")
+
+            def _fake_resolver(self_res, caminho, **_kwargs):
+                texto = str(caminho)
+                if texto.startswith("ssh://"):
+                    return Path(jar_v1) if "v1.jar" in texto else Path(jar_v2)
+                return Path(caminho)
+
+            with patch(
+                "safepatch.infrastructure.remoto.resolvedor_ssh.ResolvedorCaminhoRemoto.resolver",
+                side_effect=_fake_resolver,
+                autospec=True,
+            ) as mock_res, patch(
+                "safepatch.infrastructure.remoto.resolvedor_ssh.ResolvedorCaminhoRemoto.limpar",
+                autospec=True,
+            ) as mock_limpar:
+                with self._post_json(
+                    base_url + "/api/comparar",
+                    {
+                        "caminho_base": "ssh://deploy:MinhaSenha@prod:22/opt/v1.jar",
+                        "caminho_alvo": "ssh://deploy:MinhaSenha@prod:22/opt/v2.jar",
+                        "desativar_risco": True,
+                    },
+                    token=srv.token,
+                ) as r_cmp:
+                    job_id = json.loads(r_cmp.read().decode("utf-8"))["job_id"]
+
+                with self._post_json(
+                    base_url + "/api/tarefas/stream",
+                    {"job_id": job_id},
+                    token=srv.token,
+                ) as r_st:
+                    evts = [json.loads(ln) for ln in r_st.read().decode("utf-8").splitlines() if ln.strip()]
+                res = next(e["dados"] for e in evts if e.get("evento") == "resultado")
+
+                chamadas_resolver_pos_comparar = mock_res.call_count
+                self.assertGreaterEqual(chamadas_resolver_pos_comparar, 2)
+                self.assertNotIn("MinhaSenha", res["metadados"]["pacote_base"])
+                self.assertIsNone(res["risco"])
+                sid = res["session_id"]
+
+                # Diff de adicionado, removido e inalterado sem acionar SSH novamente
+                for caminho, status_esp, trecho in (
+                    ("com/ex/Adicionado.txt", "adicionado", "+novo"),
+                    ("com/ex/Removido.txt", "removido", "-antigo"),
+                    ("com/ex/Fica.txt", "inalterado", ""),
+                ):
+                    with self._post_json(
+                        base_url + "/api/diff",
+                        {"session_id": sid, "caminho": caminho},
+                        token=srv.token,
+                    ) as r_d:
+                        d = json.loads(r_d.read().decode("utf-8"))
+                        self.assertEqual(d["status"], status_esp)
+                        if trecho:
+                            self.assertIn(trecho, d["diff"])
+                self.assertEqual(mock_res.call_count, chamadas_resolver_pos_comparar)
+
+                # Arquivo desconhecido -> 404; formato de exportação inválido -> 400
+                err_nf = self._ler_http_erro(
+                    lambda: self._post_json(
+                        base_url + "/api/diff",
+                        {"session_id": sid, "caminho": "inexistente.class"},
+                        token=srv.token,
+                    )
+                )
+                self.assertEqual(err_nf.code, 404)
+
+                err_fmt = self._ler_http_erro(
+                    lambda: self._post_json(
+                        base_url + "/api/exportar",
+                        {"session_id": sid, "formato": "xml"},
+                        token=srv.token,
+                    )
+                )
+                self.assertEqual(err_fmt.code, 400)
+
+            srv.encerrar()
+            self.assertGreaterEqual(mock_limpar.call_count, 1)
+        finally:
+            srv.encerrar()
+            for arq in (jar_v1, jar_v2):
+                p = Path(arq)
+                if p.exists():
+                    p.unlink()
+
+    def test_auditoria_filtros_env_ssh_url_git_invalida_e_erro_deploy_stream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            aud_log = tmp_path / "aud.jsonl"
+            registros = [
+                {
+                    "timestamp": "2026-12-27T01:00:00+00:00",
+                    "usuario": "u1",
+                    "maquina": "m1",
+                    "operacao": "comparacao",
+                    "sucesso": True,
+                    "detalhes": {"pacote_base": "a.jar", "pacote_alvo": "b.jar"},
+                },
+                {
+                    "timestamp": "2026-12-27T02:00:00+00:00",
+                    "usuario": "u1",
+                    "maquina": "m1",
+                    "operacao": "deploy",
+                    "sucesso": False,
+                    "detalhes": {"origem_local": "app.jar", "destino_remoto": "ssh://deploy@srv/opt/prod.jar"},
+                },
+            ]
+            aud_log.write_text("\n".join(json.dumps(r) for r in registros) + "\n", encoding="utf-8")
+
+            pkg = tmp_path / "app.jar"
+            pkg.write_bytes(b"PK")
+
+            srv = criar_servidor_ui(porta=0, caminho_auditoria=aud_log)
+            srv.iniciar_em_thread()
+            try:
+                base_url = srv.url.rstrip("/")
+
+                # Filtro auditoria por operação/sucesso/busca
+                with self._post_json(
+                    base_url + "/api/auditoria",
+                    {"operacao": "deploy", "sucesso": False, "busca": "prod.jar", "limite": 10},
+                    token=srv.token,
+                ) as r_aud:
+                    aud = json.loads(r_aud.read().decode("utf-8"))
+                    self.assertEqual(aud["total"], 1)
+                    self.assertEqual(aud["registros"][0]["operacao"], "deploy")
+
+                # URL repo Git inválida (com credenciais embutidas) -> 400
+                err_url = self._ler_http_erro(
+                    lambda: self._post_json(
+                        base_url + "/api/comparar",
+                        {
+                            "caminho_base": str(pkg),
+                            "caminho_alvo": str(pkg),
+                            "url_repo_git": "https://user:secret@github.com/org/repo",
+                        },
+                        token=srv.token,
+                    )
+                )
+                self.assertEqual(err_url.code, 400)
+
+                # Fallback SAFEPATCH_SSH_PASSWORD em /api/remoto/listar
+                with patch.dict(os.environ, {"SAFEPATCH_SSH_PASSWORD": "senha_env_segura"}), patch(
+                    "safepatch.infrastructure.remoto.resolvedor_ssh.ResolvedorCaminhoRemoto.listar_remoto",
+                    return_value=[],
+                ) as mock_listar:
+                    with self._post_json(
+                        base_url + "/api/remoto/listar",
+                        {"destino_uri": "deploy@srv:/opt"},
+                        token=srv.token,
+                    ) as r_rem:
+                        self.assertEqual(r_rem.status, 200)
+                        self.assertEqual(mock_listar.call_args.kwargs["senha_ssh"], "senha_env_segura")
+
+                # Erro de deploy via stream NDJSON mascarando senha SSH
+                with patch(
+                    "safepatch.infrastructure.remoto.resolvedor_ssh.ResolvedorCaminhoRemoto.publicar_remoto",
+                    side_effect=TransferenciaRemotaError("Falha ao conectar ssh://deploy:segredo99@srv/opt/app.jar"),
+                ):
+                    with self._post_json(
+                        base_url + "/api/publicar/executar",
+                        {
+                            "caminho_origem_local": str(pkg),
+                            "destino_remoto": "deploy@srv:/opt/app.jar",
+                            "confirmado": True,
+                        },
+                        token=srv.token,
+                    ) as r_dep:
+                        dep_job = json.loads(r_dep.read().decode("utf-8"))["job_id"]
+
+                    with self._post_json(
+                        base_url + "/api/tarefas/stream",
+                        {"job_id": dep_job},
+                        token=srv.token,
+                    ) as r_st:
+                        evts = [json.loads(ln) for ln in r_st.read().decode("utf-8").splitlines() if ln.strip()]
+                        err_evt = next(e for e in evts if e.get("evento") == "erro")
+                        self.assertEqual(err_evt["tipo"], "TransferenciaRemotaError")
+                        self.assertNotIn("segredo99", err_evt["mensagem"])
+                        self.assertIn("***", err_evt["mensagem"])
+            finally:
+                srv.encerrar()
+
+    def test_iniciar_servidor_ui_abre_navegador_e_encerra_no_ctrl_c(self):
+        with patch("safepatch.presentation.ui.servidor.webbrowser.open") as mock_browser, \
+             patch("safepatch.presentation.ui.servidor.ServidorWebSafePatch.servir_para_sempre", side_effect=KeyboardInterrupt), \
+             patch.object(ServidorWebSafePatch, "encerrar", autospec=True, wraps=ServidorWebSafePatch.encerrar) as mock_enc, \
+             patch("builtins.print"):
+            cod = iniciar_servidor_ui(porta=0, abrir_navegador=True)
+            self.assertEqual(cod, 0)
+            mock_browser.assert_called_once()
+            self.assertGreaterEqual(mock_enc.call_count, 1)
+
+
+class TestGerenciadorSessoesETarefasUI(unittest.TestCase):
+    def test_lru_eviccao_cache_diff_e_limpeza_em_voo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p1 = Path(tmp) / "v1"
+            p2 = Path(tmp) / "v2"
+            p1.mkdir()
+            p2.mkdir()
+            (p1 / "A.txt").write_text("antes\n", encoding="utf-8")
+            (p2 / "A.txt").write_text("depois\n", encoding="utf-8")
+
+            ger = GerenciadorSessoesUI(max_sessoes=2)
+            ger._motor_diff = MagicMock()
+            ger._motor_diff.diff_modificado.return_value = ["-antes\n", "+depois\n"]
+
+            res_list = []
+            for idx in range(3):
+                r_mock = MagicMock()
+                res_list.append(r_mock)
+                rel = RelatorioComparacao(
+                    pacote_base="v1",
+                    pacote_alvo="v2",
+                    modificados=[
+                        ArquivoModificadoInfo(
+                            "A.txt",
+                            ArquivoInfo("A.txt", "h1", 6),
+                            ArquivoInfo("A.txt", "h2", 7),
+                        )
+                    ],
+                )
+                ger.registrar(
+                    SessaoComparacao(
+                        session_id=f"s{idx}",
+                        relatorio=rel,
+                        caminho_base_resolvido=p1,
+                        caminho_alvo_resolvido=p2,
+                        rotulo_base="v1",
+                        rotulo_alvo="v2",
+                        resolvedor=r_mock,
+                    )
+                )
+
+            # Sessão s0 foi evicted pelo LRU max=2 e limpa
+            self.assertIsNone(ger.obter("s0"))
+            res_list[0].limpar.assert_called_once()
+
+            # Cache hit no segundo obter_diff de s1
+            d1 = ger.obter_diff("s1", "A.txt")
+            d2 = ger.obter_diff("s1", "A.txt")
+            self.assertEqual(d1["diff"], d2["diff"])
+            self.assertEqual(ger._motor_diff.diff_modificado.call_count, 1)
+
+            # Resolvedor em voo + encerramento
+            r_voo = MagicMock()
+            self.assertTrue(ger.registrar_resolvedor_em_voo(r_voo))
+            ger.limpar_tudo()
+            r_voo.limpar.assert_called_once()
+            res_list[1].limpar.assert_called_once()
+            res_list[2].limpar.assert_called_once()
+
+            # Após limpar_tudo, novas sessões/resolvedores são rejeitados com limpeza imediata
+            r_tardio = MagicMock()
+            self.assertFalse(ger.registrar_resolvedor_em_voo(r_tardio))
+            ger.registrar(
+                SessaoComparacao(
+                    session_id="tardia",
+                    relatorio=RelatorioComparacao("a", "b"),
+                    caminho_base_resolvido=p1,
+                    caminho_alvo_resolvido=p2,
+                    rotulo_base="a",
+                    rotulo_alvo="b",
+                    resolvedor=r_tardio,
+                )
+            )
+            r_tardio.limpar.assert_called_once()
+            with self.assertRaises(ArquivoNaoEncontradoError):
+                ger.obter_diff("s1", "A.txt")
+
+    def test_tarefas_ui_mascara_erro_e_respeita_limite_maximo(self):
+        mgr = GerenciadorTarefasUI(max_tarefas=4)
+        ids = []
+        for i in range(6):
+            jid = mgr.iniciar(lambda emitir, idx=i: {"ok": idx})
+            ids.append(jid)
+            list(mgr.consumir_eventos(jid))
+
+        # Tarefas mais antigas foram podadas pelo limite mínimo 4
+        self.assertFalse(mgr.existe(ids[0]))
+        self.assertTrue(mgr.existe(ids[-1]))
+
+        def _falhar(_emitir):
+            raise RuntimeError("Erro ssh://admin:supersecret@10.0.0.1/app.jar")
+
+        jid_err = mgr.iniciar(_falhar)
+        evts = list(mgr.consumir_eventos(jid_err))
+        self.assertEqual(evts[0]["evento"], "erro")
+        self.assertNotIn("supersecret", evts[0]["mensagem"])
+        self.assertIn("***", evts[0]["mensagem"])
 
 
 if __name__ == "__main__":

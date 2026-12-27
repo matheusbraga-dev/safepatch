@@ -444,6 +444,30 @@ class TestCompararPacotesCasoDeUso(unittest.TestCase):
             with self.assertRaises(PacoteInvalidoError):
                 caso_local.executar(tmp_path.parent)
 
+            # Arquivo passado diretamente cai no diretório pai; symlink externo é ocultado quando confinado
+            res_arq = caso_local.executar(sub / "Demo.java")
+            self.assertEqual(res_arq["caminho_atual"], str(sub.resolve()))
+            (sub / ".oculto.txt").write_text("hidden", encoding="utf-8")
+            self.assertFalse(any(i["nome"] == ".oculto.txt" for i in caso_local.executar(sub)["itens"]))
+            self.assertTrue(
+                any(i["nome"] == ".oculto.txt" for i in caso_local.executar(sub, incluir_ocultos=True)["itens"])
+            )
+            with tempfile.TemporaryDirectory() as tmp_externo:
+                alvo_ext = Path(tmp_externo) / "secreto.txt"
+                alvo_ext.write_text("fora", encoding="utf-8")
+                link_escape = sub / "escape.txt"
+                try:
+                    link_escape.symlink_to(alvo_ext)
+                except OSError:
+                    pass
+                else:
+                    itens_conf = caso_local.executar(sub)["itens"]
+                    self.assertFalse(any(i["nome"] == "escape.txt" for i in itens_conf))
+
+            from safepatch.domain.excecoes import ArquivoNaoEncontradoError
+            with self.assertRaises(ArquivoNaoEncontradoError):
+                caso_local.executar(tmp_path / "inexistente")
+
             jar1 = criar_jar_temporario({"com/ex/A.txt": "1"})
             jar2 = criar_jar_temporario({"com/ex/A.txt": "2"})
             try:

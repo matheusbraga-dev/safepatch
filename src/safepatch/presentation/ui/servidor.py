@@ -181,14 +181,23 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
             if corpo:
                 self.wfile.write(corpo)
 
-        def _enviar_json(self, status: int, dados: Any) -> None:
+        def _enviar_json(
+            self, status: int, dados: Any, headers_extras: Optional[Dict[str, str]] = None
+        ) -> None:
             corpo = json.dumps(dados, ensure_ascii=False).encode("utf-8")
-            self._enviar_bytes(status, corpo, "application/json; charset=utf-8")
+            self._enviar_bytes(status, corpo, "application/json; charset=utf-8", headers_extras=headers_extras)
 
-        def _enviar_erro(self, status: int, tipo: str, mensagem: str) -> None:
+        def _enviar_erro(
+            self, status: int, tipo: str, mensagem: str, fechar_conexao: bool = False
+        ) -> None:
+            extras = None
+            if fechar_conexao:
+                self.close_connection = True
+                extras = {"Connection": "close"}
             self._enviar_json(
                 status,
                 {"status": "erro", "tipo": tipo, "mensagem": mascarar_uri_ssh(mensagem)},
+                headers_extras=extras,
             )
 
         def _validar_host_e_origem(self, exigir_token: bool) -> bool:
@@ -288,10 +297,20 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
                 payload = self._ler_json_corpo()
             except ValueError as err:
                 if str(err) == "CORPO_EXCEDIDO":
+                    try:
+                        restante = min(int(self.headers.get("Content-Length") or 0), 2 * _MAX_CORPO_JSON_BYTES)
+                        while restante > 0:
+                            lido = self.rfile.read(min(65536, restante))
+                            if not lido:
+                                break
+                            restante -= len(lido)
+                    except Exception:
+                        pass
                     self._enviar_erro(
                         HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                         "PayloadGrande",
                         "Tamanho da requisição excede 1 MB.",
+                        fechar_conexao=True,
                     )
                     return
                 self._enviar_erro(HTTPStatus.BAD_REQUEST, "RequisicaoInvalida", str(err))
