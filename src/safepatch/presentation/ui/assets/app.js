@@ -16,8 +16,18 @@
     navLocalAtual: "",
     navLocalPai: null,
     navSshBaseUri: "",
+    navCarregando: false,
+    navReqSeq: 0,
+    navAbortController: null,
+    navCache: new Map(),
+    diffAbortController: null,
+    diffReqSeq: 0,
+    audAbortController: null,
+    audReqSeq: 0,
     previewDeployPendente: null,
   };
+  const NAV_CACHE_TTL_MS = 60000;
+  const NAV_CACHE_MAX = 50;
 
   function el(tag, props, children) {
     const node = document.createElement(tag);
@@ -72,7 +82,7 @@
     }, 5500);
   }
 
-  async function apiPost(url, payload) {
+  async function apiPost(url, payload, signal) {
     const resp = await fetch(url, {
       method: "POST",
       headers: {
@@ -80,6 +90,7 @@
         "X-SafePatch-Token": TOKEN,
       },
       body: JSON.stringify(payload || {}),
+      signal: signal,
     });
     if (!resp.ok) {
       let msg = "Erro HTTP " + resp.status;
@@ -92,7 +103,7 @@
     return resp.json();
   }
 
-  async function apiPostBlob(url, payload) {
+  async function apiPostBlob(url, payload, signal) {
     const resp = await fetch(url, {
       method: "POST",
       headers: {
@@ -100,6 +111,7 @@
         "X-SafePatch-Token": TOKEN,
       },
       body: JSON.stringify(payload || {}),
+      signal: signal,
     });
     if (!resp.ok) {
       let msg = "Erro HTTP " + resp.status;
@@ -447,6 +459,13 @@
 
   // --- Inspetor Lazy de Arquivo + Git Blame Popover ---
   async function selecionarArquivo(item) {
+    if (estado.diffAbortController) {
+      estado.diffAbortController.abort();
+    }
+    const controller = new AbortController();
+    estado.diffAbortController = controller;
+    const reqSeq = ++estado.diffReqSeq;
+
     estado.arquivoSelecionado = item.caminho;
     renderizarListaArquivos();
 
@@ -455,15 +474,27 @@
     document.getElementById("insp-caminho").textContent = item.caminho;
     const diffBox = document.getElementById("insp-diff-box");
     limpar(diffBox);
-    diffBox.appendChild(el("div", { className: "empty-state", textContent: "Carregando diff sob demanda..." }));
+    diffBox.appendChild(
+      el("div", { className: "loading-box" }, [
+        el("span", { className: "spinner", "aria-hidden": "true" }),
+        el("span", { textContent: "Descompilando e carregando diff sob demanda..." }),
+      ])
+    );
 
     try {
-      const dados = await apiPost("/api/diff", {
-        session_id: estado.sessionId,
-        caminho: item.caminho,
-      });
+      const dados = await apiPost(
+        "/api/diff",
+        {
+          session_id: estado.sessionId,
+          caminho: item.caminho,
+        },
+        controller.signal
+      );
+      if (reqSeq !== estado.diffReqSeq) return;
       renderizarInspetor(dados, item);
     } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (reqSeq !== estado.diffReqSeq) return;
       limpar(diffBox);
       diffBox.appendChild(el("div", { className: "empty-state", textContent: "Erro: " + err.message }));
     }
@@ -601,10 +632,12 @@
   // --- Exportação / Download ---
   document.querySelectorAll(".btn-export").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!estado.sessionId) return;
+      if (!estado.sessionId || btn.disabled) return;
       const fmt = btn.getAttribute("data-fmt");
+      const textoOrig = btn.textContent;
       try {
         btn.disabled = true;
+        btn.textContent = "Gerando...";
         const { blob, filename } = await apiPostBlob("/api/exportar", {
           session_id: estado.sessionId,
           formato: fmt,
@@ -618,12 +651,68 @@
       } catch (err) {
         mostrarToast("Erro ao exportar: " + err.message);
       } finally {
+        btn.textContent = textoOrig;
         btn.disabled = false;
       }
     });
   });
 
   // --- Navegador Visual Dual (Local / SSH) ---
+  function definirCarregandoNavegador(ativo, mensagem) {
+    estado.navCarregando = Boolean(ativo);
+    const statusBox = document.getElementById("nav-status");
+    const statusTxt = document.getElementById("nav-status-texto");
+    if (statusBox && statusTxt) {
+      statusBox.hidden = !ativo;
+      statusTxt.textContent = mensagem || "Carregando...";
+    }
+
+    const idsControle = [
+      "nav-tab-local",
+      "nav-tab-ssh",
+      "nav-local-ir",
+      "nav-local-subir",
+      "nav-local-atualizar",
+      "nav-local-escolher-pasta",
+      "nav-ssh-conectar",
+      "nav-ssh-subir",
+      "nav-ssh-atualizar",
+    ];
+    for (const id of idsControle) {
+      const node = document.getElementById(id);
+      if (node) node.disabled = ativo;
+    }
+
+    const btnSsh = document.getElementById("nav-ssh-conectar");
+    if (btnSsh) btnSsh.textContent = ativo && estado.navModo === "ssh" ? "Conectando..." : "Listar";
+    const btnIr = document.getElementById("nav-local-ir");
+    if (btnIr) btnIr.textContent = ativo && estado.navModo === "local" ? "Lendo..." : "Ir";
+
+    document.querySelectorAll("#nav-unidades button, #nav-tbody button").forEach((b) => {
+      b.disabled = ativo;
+    });
+  }
+
+  function _obterCacheNav(chave) {
+    const entrada = estado.navCache.get(chave);
+    if (!entrada) return null;
+    if (Date.now() - entrada.ts > NAV_CACHE_TTL_MS) {
+      estado.navCache.delete(chave);
+      return null;
+    }
+    return entrada.dados;
+  }
+
+  function _salvarCacheNav(chave, dados) {
+    if (estado.navCache.has(chave)) {
+      estado.navCache.delete(chave);
+    }
+    estado.navCache.set(chave, { ts: Date.now(), dados: dados });
+    while (estado.navCache.size > NAV_CACHE_MAX) {
+      const maisAntiga = estado.navCache.keys().next().value;
+      estado.navCache.delete(maisAntiga);
+    }
+  }
   function _prefixoSshPorTarget(targetId) {
     return targetId === "pub-remoto" ? "pub-ssh-" : "cmp-ssh-";
   }
@@ -680,89 +769,174 @@
     }
   }
 
-  async function carregarPastaLocal(caminho) {
-    try {
-      const dados = await apiPost("/api/local/listar", { caminho: caminho || null });
-      estado.navLocalAtual = dados.caminho_atual;
-      estado.navLocalPai = dados.caminho_pai;
-      document.getElementById("nav-local-path").value = dados.caminho_atual;
+  function renderizarPastaLocal(dados) {
+    estado.navLocalAtual = dados.caminho_atual;
+    estado.navLocalPai = dados.caminho_pai;
+    document.getElementById("nav-local-path").value = dados.caminho_atual;
 
-      const uniEl = document.getElementById("nav-unidades");
-      limpar(uniEl);
-      for (const u of dados.unidades || []) {
-        const b = el("button", { type: "button", className: "chip", textContent: u });
-        b.addEventListener("click", () => carregarPastaLocal(u));
-        uniEl.appendChild(b);
-      }
+    const uniEl = document.getElementById("nav-unidades");
+    limpar(uniEl);
+    for (const u of dados.unidades || []) {
+      const b = el("button", { type: "button", className: "chip", textContent: u });
+      b.addEventListener("click", () => carregarPastaLocal(u));
+      uniEl.appendChild(b);
+    }
 
-      const tbody = document.getElementById("nav-tbody");
-      limpar(tbody);
-      for (const item of dados.itens || []) {
-        const btnAcao = el("button", {
-          type: "button",
-          className: "btn " + (item.eh_diretorio ? "btn-secondary" : "btn-primary"),
-          textContent: item.eh_diretorio ? "Abrir" : "Selecionar",
-        });
-        btnAcao.addEventListener("click", () => {
-          if (item.eh_diretorio) carregarPastaLocal(item.caminho);
-          else confirmarSelecaoNavegador(item.caminho);
-        });
-        const tr = el("tr", null, [
-          el("td", null, el("code", { textContent: (item.eh_diretorio ? "[DIR] " : "") + item.nome })),
-          el("td", { textContent: item.tamanho_formatado || "-" }),
-          el("td", { textContent: item.eh_diretorio ? "Diretório" : item.eh_pacote ? "Pacote / Fonte" : "Arquivo" }),
-          el("td", null, btnAcao),
-        ]);
-        tr.addEventListener("dblclick", () => {
-          if (item.eh_diretorio) carregarPastaLocal(item.caminho);
-          else confirmarSelecaoNavegador(item.caminho);
-        });
-        tbody.appendChild(tr);
-      }
-    } catch (err) {
-      mostrarToast("Erro ao listar diretório: " + err.message);
+    const tbody = document.getElementById("nav-tbody");
+    limpar(tbody);
+    for (const item of dados.itens || []) {
+      const btnAcao = el("button", {
+        type: "button",
+        className: "btn " + (item.eh_diretorio ? "btn-secondary" : "btn-primary"),
+        textContent: item.eh_diretorio ? "Abrir" : "Selecionar",
+      });
+      btnAcao.addEventListener("click", () => {
+        if (estado.navCarregando) return;
+        if (item.eh_diretorio) carregarPastaLocal(item.caminho);
+        else confirmarSelecaoNavegador(item.caminho);
+      });
+      const tr = el("tr", null, [
+        el("td", null, el("code", { textContent: (item.eh_diretorio ? "[DIR] " : "") + item.nome })),
+        el("td", { textContent: item.tamanho_formatado || "-" }),
+        el("td", { textContent: item.eh_diretorio ? "Diretório" : item.eh_pacote ? "Pacote / Fonte" : "Arquivo" }),
+        el("td", null, btnAcao),
+      ]);
+      tr.addEventListener("dblclick", () => {
+        if (estado.navCarregando) return;
+        if (item.eh_diretorio) carregarPastaLocal(item.caminho);
+        else confirmarSelecaoNavegador(item.caminho);
+      });
+      tbody.appendChild(tr);
     }
   }
 
-  async function carregarPastaSsh(uriForcada) {
+  async function carregarPastaLocal(caminho, forcar) {
+    if (estado.navCarregando) return;
+    const chave = "local::" + (caminho || "__CWD__");
+    if (!forcar) {
+      const cached = _obterCacheNav(chave);
+      if (cached) {
+        renderizarPastaLocal(cached);
+        return;
+      }
+    }
+
+    const controller = new AbortController();
+    estado.navAbortController = controller;
+    const reqSeq = ++estado.navReqSeq;
+    definirCarregandoNavegador(true, "Listando pasta local...");
+
+    try {
+      const dados = await apiPost("/api/local/listar", { caminho: caminho || null }, controller.signal);
+      if (reqSeq !== estado.navReqSeq) return;
+      _salvarCacheNav(chave, dados);
+      if (dados.caminho_atual) _salvarCacheNav("local::" + dados.caminho_atual, dados);
+      renderizarPastaLocal(dados);
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      mostrarToast("Erro ao listar diretório: " + err.message);
+    } finally {
+      if (reqSeq === estado.navReqSeq) {
+        estado.navAbortController = null;
+        definirCarregandoNavegador(false);
+      }
+    }
+  }
+
+  function renderizarPastaSsh(uri, dados) {
+    estado.navSshBaseUri = uri;
+    document.getElementById("nav-ssh-uri").value = uri;
+    const tbody = document.getElementById("nav-tbody");
+    limpar(tbody);
+    for (const item of dados.itens || []) {
+      const uriItem = uri.replace(/\/+$/, "") + "/" + item.nome;
+      const btnAcao = el("button", {
+        type: "button",
+        className: "btn " + (item.eh_diretorio ? "btn-secondary" : "btn-primary"),
+        textContent: item.eh_diretorio ? "Abrir" : "Selecionar",
+      });
+      btnAcao.addEventListener("click", () => {
+        if (estado.navCarregando) return;
+        if (item.eh_diretorio) carregarPastaSsh(uriItem);
+        else confirmarSelecaoNavegador(uriItem);
+      });
+      const tr = el("tr", null, [
+        el("td", null, el("code", { textContent: (item.eh_diretorio ? "[DIR] " : "") + item.nome })),
+        el("td", { textContent: item.tamanho_formatado || "-" }),
+        el("td", { textContent: (item.permissoes || "") + " " + (item.data_modificacao || "") }),
+        el("td", null, btnAcao),
+      ]);
+      tr.addEventListener("dblclick", () => {
+        if (estado.navCarregando) return;
+        if (item.eh_diretorio) carregarPastaSsh(uriItem);
+        else confirmarSelecaoNavegador(uriItem);
+      });
+      tbody.appendChild(tr);
+    }
+  }
+
+  function _uriSemSenhaParaCache(uri) {
+    const t = (uri || "").trim();
+    if (!/^(?:ssh|sftp):\/\//i.test(t)) return t;
+    try {
+      const u = new URL(t);
+      if (u.password) {
+        u.password = "";
+        return u.href;
+      }
+    } catch (_) {}
+    return t;
+  }
+
+  async function carregarPastaSsh(uriForcada, forcar) {
+    if (estado.navCarregando) return;
     const uri = (uriForcada || document.getElementById("nav-ssh-uri").value).trim();
     if (!uri) {
       mostrarToast("Informe a URI SSH para listar (ex: usuario@host:/opt/app).");
       return;
     }
     sincronizarCredenciaisSshDoModal();
-    try {
-      const dados = await apiPost("/api/remoto/listar", {
-        destino_uri: uri,
-        porta_ssh: document.getElementById("nav-ssh-porta").value.trim() || null,
-        chave_ssh: document.getElementById("nav-ssh-chave").value.trim() || null,
-        senha_ssh: document.getElementById("nav-ssh-senha").value || null,
-      });
-      estado.navSshBaseUri = uri;
-      document.getElementById("nav-ssh-uri").value = uri;
-      const tbody = document.getElementById("nav-tbody");
-      limpar(tbody);
-      for (const item of dados.itens || []) {
-        const uriItem = uri.replace(/\/+$/, "") + "/" + item.nome;
-        const btnAcao = el("button", {
-          type: "button",
-          className: "btn " + (item.eh_diretorio ? "btn-secondary" : "btn-primary"),
-          textContent: item.eh_diretorio ? "Abrir" : "Selecionar",
-        });
-        btnAcao.addEventListener("click", () => {
-          if (item.eh_diretorio) carregarPastaSsh(uriItem);
-          else confirmarSelecaoNavegador(uriItem);
-        });
-        const tr = el("tr", null, [
-          el("td", null, el("code", { textContent: (item.eh_diretorio ? "[DIR] " : "") + item.nome })),
-          el("td", { textContent: item.tamanho_formatado || "-" }),
-          el("td", { textContent: (item.permissoes || "") + " " + (item.data_modificacao || "") }),
-          el("td", null, btnAcao),
-        ]);
-        tbody.appendChild(tr);
+
+    const porta = document.getElementById("nav-ssh-porta").value.trim() || "";
+    const chaveSsh = document.getElementById("nav-ssh-chave").value.trim() || "";
+    const senhaSsh = document.getElementById("nav-ssh-senha").value || null;
+    const chaveCache = "ssh::" + _uriSemSenhaParaCache(uri) + "::" + porta + "::" + chaveSsh;
+
+    if (!forcar) {
+      const cached = _obterCacheNav(chaveCache);
+      if (cached) {
+        renderizarPastaSsh(uri, cached);
+        return;
       }
+    }
+
+    const controller = new AbortController();
+    estado.navAbortController = controller;
+    const reqSeq = ++estado.navReqSeq;
+    definirCarregandoNavegador(true, "Conectando ao servidor SSH e listando diretório...");
+
+    try {
+      const dados = await apiPost(
+        "/api/remoto/listar",
+        {
+          destino_uri: uri,
+          porta_ssh: porta || null,
+          chave_ssh: chaveSsh || null,
+          senha_ssh: senhaSsh,
+        },
+        controller.signal
+      );
+      if (reqSeq !== estado.navReqSeq) return;
+      _salvarCacheNav(chaveCache, dados);
+      renderizarPastaSsh(uri, dados);
     } catch (err) {
+      if (err && err.name === "AbortError") return;
       mostrarToast("Erro SSH: " + err.message);
+    } finally {
+      if (reqSeq === estado.navReqSeq) {
+        estado.navAbortController = null;
+        definirCarregandoNavegador(false);
+      }
     }
   }
 
@@ -788,6 +962,12 @@
   });
 
   document.getElementById("nav-fechar").addEventListener("click", () => {
+    if (estado.navAbortController) {
+      estado.navAbortController.abort();
+      estado.navAbortController = null;
+    }
+    estado.navReqSeq++;
+    definirCarregandoNavegador(false);
     document.getElementById("modal-navegador").hidden = true;
   });
   document.getElementById("nav-tab-local").addEventListener("click", () => alternarModoNavegador("local"));
@@ -796,25 +976,44 @@
   document.getElementById("nav-local-subir").addEventListener("click", () => {
     if (estado.navLocalPai) carregarPastaLocal(estado.navLocalPai);
   });
+  document.getElementById("nav-local-atualizar").addEventListener("click", () => {
+    carregarPastaLocal(estado.navLocalAtual || document.getElementById("nav-local-path").value, true);
+  });
   document.getElementById("nav-local-escolher-pasta").addEventListener("click", () => {
     if (estado.navLocalAtual) confirmarSelecaoNavegador(estado.navLocalAtual);
   });
-  document.getElementById("nav-ssh-conectar").addEventListener("click", () => carregarPastaSsh());
+  document.getElementById("nav-ssh-conectar").addEventListener("click", () => carregarPastaSsh(null, true));
   document.getElementById("nav-ssh-subir").addEventListener("click", () => {
     const uri = (document.getElementById("nav-ssh-uri").value || "").trim().replace(/\/+$/, "");
     const idx = uri.lastIndexOf("/");
-    if (idx > 0) carregarPastaSsh(uri.slice(0, idx) || "/");
+    if (idx < 0) return;
+    const esquemaIdx = uri.indexOf("://");
+    if (esquemaIdx >= 0 && idx <= esquemaIdx + 2) return;
+    let pai = uri.slice(0, idx);
+    if (pai.endsWith(":")) pai += "/";
+    else if (!pai) pai = "/";
+    carregarPastaSsh(pai);
   });
+  document.getElementById("nav-ssh-atualizar").addEventListener("click", () => carregarPastaSsh(null, true));
 
   // --- Publicar (SSH) com Modal de Preview e Confirmação ---
   document.getElementById("form-publicar").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    const btnPrev = document.getElementById("btn-pub-preview");
+    if (btnPrev && btnPrev.disabled) return;
+
     const origemLocal = document.getElementById("pub-local").value.trim();
     const destinoRemoto = document.getElementById("pub-remoto").value.trim();
     const chave = document.getElementById("pub-ssh-chave").value.trim() || null;
     const porta = document.getElementById("pub-ssh-porta").value.trim() || null;
     const criarBackup = document.getElementById("pub-backup").checked;
     const verificar = document.getElementById("pub-verify").checked;
+
+    const txtOrig = btnPrev ? btnPrev.textContent : "";
+    if (btnPrev) {
+      btnPrev.disabled = true;
+      btnPrev.textContent = "Calculando SHA-256...";
+    }
 
     try {
       const prev = await apiPost("/api/publicar/preview", {
@@ -852,6 +1051,11 @@
       document.getElementById("modal-deploy").hidden = false;
     } catch (err) {
       mostrarToast("Erro ao preparar publicação: " + err.message);
+    } finally {
+      if (btnPrev) {
+        btnPrev.textContent = txtOrig;
+        btnPrev.disabled = false;
+      }
     }
   });
 
@@ -866,6 +1070,9 @@
     const p = estado.previewDeployPendente;
     if (!p) return;
     fecharModalDeploy();
+
+    const btnPrev = document.getElementById("btn-pub-preview");
+    if (btnPrev) btnPrev.disabled = true;
 
     const progCard = document.getElementById("pub-progresso");
     const progMsg = document.getElementById("pub-progresso-msg");
@@ -905,22 +1112,44 @@
       mostrarToast("Erro na publicação: " + err.message);
     } finally {
       progCard.hidden = true;
+      if (btnPrev) btnPrev.disabled = false;
     }
   });
 
   // --- Auditoria ---
+  let audBuscaTimer = null;
   async function carregarAuditoria() {
-    const op = document.getElementById("aud-op").value;
-    const statusRaw = document.getElementById("aud-status").value;
+    if (estado.audAbortController) {
+      estado.audAbortController.abort();
+    }
+    const controller = new AbortController();
+    estado.audAbortController = controller;
+    const reqSeq = ++estado.audReqSeq;
+
+    const btnAud = document.getElementById("btn-aud-refresh");
+    const audOpEl = document.getElementById("aud-op");
+    const audStEl = document.getElementById("aud-status");
+    if (btnAud) {
+      btnAud.disabled = true;
+      btnAud.textContent = "Carregando...";
+    }
+
+    const op = audOpEl ? audOpEl.value : "";
+    const statusRaw = audStEl ? audStEl.value : "";
     const busca = document.getElementById("aud-busca").value.trim();
     const limite = Number(document.getElementById("aud-limite").value || 100);
     try {
-      const dados = await apiPost("/api/auditoria", {
-        operacao: op || null,
-        sucesso: statusRaw === "" ? null : statusRaw === "true",
-        busca: busca || null,
-        limite: limite,
-      });
+      const dados = await apiPost(
+        "/api/auditoria",
+        {
+          operacao: op || null,
+          sucesso: statusRaw === "" ? null : statusRaw === "true",
+          busca: busca || null,
+          limite: limite,
+        },
+        controller.signal
+      );
+      if (reqSeq !== estado.audReqSeq) return;
       const tbody = document.getElementById("aud-tbody");
       limpar(tbody);
       for (const reg of dados.registros || []) {
@@ -947,14 +1176,26 @@
         );
       }
     } catch (err) {
+      if (err && err.name === "AbortError") return;
       mostrarToast("Erro ao carregar auditoria: " + err.message);
+    } finally {
+      if (reqSeq === estado.audReqSeq) {
+        estado.audAbortController = null;
+        if (btnAud) {
+          btnAud.textContent = "Atualizar";
+          btnAud.disabled = false;
+        }
+      }
     }
   }
 
   document.getElementById("btn-aud-refresh").addEventListener("click", carregarAuditoria);
   document.getElementById("aud-op").addEventListener("change", carregarAuditoria);
   document.getElementById("aud-status").addEventListener("change", carregarAuditoria);
-  document.getElementById("aud-busca").addEventListener("input", carregarAuditoria);
+  document.getElementById("aud-busca").addEventListener("input", () => {
+    if (audBuscaTimer) clearTimeout(audBuscaTimer);
+    audBuscaTimer = setTimeout(carregarAuditoria, 200);
+  });
 
   inicializarAmbiente();
 })();

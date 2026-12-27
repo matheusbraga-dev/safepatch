@@ -276,7 +276,7 @@
         </div>
 
         <div class="actions-row">
-          <button type="submit" class="btn btn-primary">Revisar e Publicar...</button>
+          <button type="submit" id="btn-pub-preview" class="btn btn-primary">Revisar e Publicar...</button>
         </div>
       </form>
 
@@ -354,6 +354,7 @@
           <input id="nav-local-path" type="text" placeholder="Caminho do diretório local">
           <button type="button" id="nav-local-ir" class="btn btn-secondary">Ir</button>
           <button type="button" id="nav-local-subir" class="btn btn-ghost">Subir (..)</button>
+          <button type="button" id="nav-local-atualizar" class="btn btn-ghost" title="Recarregar do disco">Atualizar</button>
           <button type="button" id="nav-local-escolher-pasta" class="btn btn-primary">Usar Pasta Atual</button>
         </div>
       </div>
@@ -366,7 +367,13 @@
           <input id="nav-ssh-senha" type="password" autocomplete="off" placeholder="Senha (memória)" class="w-140">
           <button type="button" id="nav-ssh-conectar" class="btn btn-primary">Listar</button>
           <button type="button" id="nav-ssh-subir" class="btn btn-ghost">Subir (..)</button>
+          <button type="button" id="nav-ssh-atualizar" class="btn btn-ghost" title="Recarregar do servidor">Atualizar</button>
         </div>
+      </div>
+
+      <div id="nav-status" class="nav-status-bar" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="nav-status-texto">Carregando...</span>
       </div>
 
       <div class="table-scroll modal-list-box">

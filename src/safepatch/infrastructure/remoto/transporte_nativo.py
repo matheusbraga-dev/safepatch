@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -78,15 +79,63 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
 
         opts.extend([
             "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "GSSAPIAuthentication=no",
             "-o", "ConnectTimeout=15",
             "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=3",
             "-o", "NumberOfPasswordPrompts=1",
         ])
+        if self._eh_posix():
+            mux_path = self._obter_control_path_posix()
+            if mux_path:
+                opts.extend([
+                    "-o", "ControlMaster=auto",
+                    "-o", "ControlPersist=90s",
+                    "-o", f"ControlPath={mux_path}",
+                ])
         if not destino.senha:
             opts.extend(["-o", "BatchMode=yes"])
 
         return opts
+
+    @staticmethod
+    def _eh_posix() -> bool:
+        return os.name == "posix"
+
+    @staticmethod
+    def _obter_control_path_posix() -> Optional[str]:
+        """Retorna ControlPath curto, dono único e permissão 0o700 (sem symlinks) para OpenSSH POSIX."""
+        uid = getattr(os, "getuid", lambda: 0)()
+        candidatos: List[Path] = [Path.home() / ".safepatch" / "ssh_mux"]
+        xdg_runtime = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+        if xdg_runtime:
+            candidatos.append(Path(xdg_runtime) / "safepatch_mux")
+        candidatos.extend([
+            Path(tempfile.gettempdir()) / f"safepatch_mux_{uid}",
+            Path("/tmp") / f"safepatch_mux_{uid}",
+        ])
+
+        for pasta in candidatos:
+            control_pattern = f"{pasta}/sp-%C"
+            if len(control_pattern.encode("utf-8", errors="ignore")) > 60:
+                continue
+            try:
+                try:
+                    st = os.lstat(pasta)
+                except FileNotFoundError:
+                    pasta.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    st = os.lstat(pasta)
+
+                if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                    continue
+                if st.st_uid != uid:
+                    continue
+                if (st.st_mode & 0o777) != 0o700:
+                    os.chmod(pasta, 0o700)
+                return control_pattern
+            except OSError:
+                continue
+        return None
 
     @staticmethod
     def _resolver_python_askpass() -> str:
@@ -267,6 +316,7 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
         cmd.extend(self._montar_opcoes_comuns(destino, flag_porta="-p"))
 
         alvo_ssh = f"{destino.usuario}@{destino.host}" if destino.usuario else destino.host
+        cmd.append("-T")
         cmd.append("--")
         cmd.append(alvo_ssh)
         cmd.append(comando)

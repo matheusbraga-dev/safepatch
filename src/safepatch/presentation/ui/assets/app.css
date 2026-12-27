@@ -261,3 +261,48 @@ body[data-theme="light"] .diff-viewer { background: #f8fafc; color: #0f172a; }
   padding: 0.75rem 1rem; box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
 }
 .toast.ok { border-color: var(--green); }
+
+@keyframes safepatch-spin {
+  to { transform: rotate(360deg); }
+}
+
+.spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: safepatch-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+.nav-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.45rem;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.1);
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.nav-status-bar[hidden] { display: none; }
+
+.loading-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 2.2rem 1.2rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.chip:disabled, select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
