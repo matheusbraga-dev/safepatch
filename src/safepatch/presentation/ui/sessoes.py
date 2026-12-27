@@ -1,0 +1,396 @@
+"""Gerenciamento de sessões de comparação, cache de diffs e tarefas assíncronas da Web UI."""
+
+from collections import OrderedDict
+from dataclasses import dataclass, field
+import queue
+import secrets
+import threading
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+
+from safepatch.domain.excecoes import ArquivoNaoEncontradoError, PacoteInvalidoError
+from safepatch.domain.modelos import RelatorioComparacao
+from safepatch.infrastructure.diff.motor_diff import MotorDiff
+from safepatch.infrastructure.exportadores.exportador_html import ExportadorHTML
+from safepatch.infrastructure.exportadores.exportador_json import ExportadorJSON
+from safepatch.infrastructure.exportadores.exportador_markdown import ExportadorMarkdown
+from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
+from safepatch.shared.sanitizacao import mascarar_uri_ssh
+
+
+@dataclass
+class SessaoComparacao:
+    """Mantém estado e arquivos temporários resolvidos de uma comparação ativa na UI."""
+
+    session_id: str
+    relatorio: RelatorioComparacao
+    caminho_base_resolvido: Path
+    caminho_alvo_resolvido: Path
+    rotulo_base: str
+    rotulo_alvo: str
+    incluir_rastreabilidade_linhas: bool = True
+    resolvedor: Optional[ResolvedorCaminhoRemoto] = None
+    diffs_cache: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    limpa: bool = False
+
+    def limpar(self) -> None:
+        """Remove diretórios temporários associados à sessão (ex.: downloads SSH)."""
+        with self.lock:
+            self.limpa = True
+            if self.resolvedor is not None:
+                self.resolvedor.limpar()
+                self.resolvedor = None
+
+
+class GerenciadorSessoesUI:
+    """Armazena sessões recentes com política LRU e limpeza automática de temporários."""
+
+    def __init__(self, max_sessoes: int = 5):
+        self.max_sessoes = max(1, max_sessoes)
+        self._sessoes: "OrderedDict[str, SessaoComparacao]" = OrderedDict()
+        self._resolvedores_em_voo: set = set()
+        self._encerrado = False
+        self._lock = threading.Lock()
+        self._motor_diff = MotorDiff()
+
+    def registrar_resolvedor_em_voo(self, resolvedor: ResolvedorCaminhoRemoto) -> bool:
+        """Registra resolvedor enquanto uma tarefa SSH está em execução (retorna False se já encerrado)."""
+        with self._lock:
+            if self._encerrado:
+                return False
+            self._resolvedores_em_voo.add(resolvedor)
+            return True
+
+    def desregistrar_resolvedor_em_voo(self, resolvedor: ResolvedorCaminhoRemoto) -> None:
+        with self._lock:
+            self._resolvedores_em_voo.discard(resolvedor)
+
+    def registrar(self, sessao: SessaoComparacao) -> None:
+        """Registra nova sessão e descarta a mais antiga caso exceda o limite."""
+        evictadas: List[SessaoComparacao] = []
+        rejeitada = False
+        with self._lock:
+            if self._encerrado:
+                rejeitada = True
+            else:
+                self._sessoes[sessao.session_id] = sessao
+                self._sessoes.move_to_end(sessao.session_id)
+                while len(self._sessoes) > self.max_sessoes:
+                    _, antiga = self._sessoes.popitem(last=False)
+                    evictadas.append(antiga)
+        if rejeitada:
+            sessao.limpar()
+            return
+        for antiga in evictadas:
+            antiga.limpar()
+
+    def obter(self, session_id: str) -> Optional[SessaoComparacao]:
+        """Recupera sessão ativa pelo identificador."""
+        with self._lock:
+            if self._encerrado:
+                return None
+            sessao = self._sessoes.get(session_id)
+            if sessao is not None and not sessao.limpa:
+                self._sessoes.move_to_end(session_id)
+                return sessao
+            return None
+
+    def limpar_tudo(self) -> None:
+        """Descarta todas as sessões ativas, resolvedores em voo e seus arquivos temporários."""
+        with self._lock:
+            self._encerrado = True
+            sessoes = list(self._sessoes.values())
+            self._sessoes.clear()
+            em_voo = list(self._resolvedores_em_voo)
+            self._resolvedores_em_voo.clear()
+        for sessao in sessoes:
+            sessao.limpar()
+        for resolvedor in em_voo:
+            try:
+                resolvedor.limpar()
+            except Exception:
+                pass
+
+    def serializar_resumo(self, sessao: SessaoComparacao) -> Dict[str, Any]:
+        """Serializa o relatório da sessão em JSON estruturado (sem gerar diffs upfront)."""
+        rel = sessao.relatorio
+
+        def _anexar_extras(item: Dict[str, Any], caminho: str) -> Dict[str, Any]:
+            commits_arq = rel.commits_por_arquivo.get(caminho)
+            if commits_arq:
+                item["commits"] = [c.to_dict() for c in commits_arq]
+            if rel.risco is not None:
+                achados_arq = rel.risco.achados_do_arquivo(caminho)
+                if achados_arq:
+                    item["risco"] = {
+                        "nivel": rel.risco.maior_nivel_arquivo(caminho),
+                        "achados": [a.to_dict() for a in achados_arq],
+                    }
+            return item
+
+        modificados = []
+        for m in rel.modificados:
+            item: Dict[str, Any] = {
+                "caminho": m.caminho,
+                "status": "modificado",
+                "base": {
+                    "tamanho_bytes": m.base.tamanho_bytes,
+                    "tamanho_formatado": m.base.tamanho_formatado,
+                    "hash_sha256": m.base.hash_sha256,
+                },
+                "alvo": {
+                    "tamanho_bytes": m.alvo.tamanho_bytes,
+                    "tamanho_formatado": m.alvo.tamanho_formatado,
+                    "hash_sha256": m.alvo.hash_sha256,
+                    "caminho_origem": m.alvo.caminho_origem,
+                },
+                "delta_bytes": m.delta_bytes,
+                "delta_formatado": m.delta_formatado,
+                "comparando_fonte_com_bytecode": m.comparando_fonte_com_bytecode,
+            }
+            modificados.append(_anexar_extras(item, m.caminho))
+
+        adicionados = [
+            _anexar_extras(
+                {
+                    "caminho": a.caminho,
+                    "status": "adicionado",
+                    "tamanho_bytes": a.tamanho_bytes,
+                    "tamanho_formatado": a.tamanho_formatado,
+                    "hash_sha256": a.hash_sha256,
+                    "caminho_origem": a.caminho_origem,
+                },
+                a.caminho,
+            )
+            for a in rel.adicionados
+        ]
+
+        removidos = [
+            _anexar_extras(
+                {
+                    "caminho": r.caminho,
+                    "status": "removido",
+                    "tamanho_bytes": r.tamanho_bytes,
+                    "tamanho_formatado": r.tamanho_formatado,
+                    "hash_sha256": r.hash_sha256,
+                    "caminho_origem": r.caminho_origem,
+                },
+                r.caminho,
+            )
+            for r in rel.removidos
+        ]
+
+        return {
+            "session_id": sessao.session_id,
+            "metadados": {
+                "pacote_base": mascarar_uri_ssh(sessao.rotulo_base),
+                "pacote_alvo": mascarar_uri_ssh(sessao.rotulo_alvo),
+            },
+            "totais": {
+                "adicionados": rel.total_adicionados,
+                "removidos": rel.total_removidos,
+                "modificados": rel.total_modificados,
+                "inalterados": rel.total_inalterados,
+                "ignorados": rel.total_ignorados,
+            },
+            "modificados": modificados,
+            "adicionados": adicionados,
+            "removidos": removidos,
+            "inalterados": [a.caminho for a in rel.inalterados],
+            "ignorados": list(rel.ignorados),
+            "risco": rel.risco.to_dict() if rel.risco is not None else None,
+        }
+
+    def obter_diff(self, session_id: str, caminho_interno: str) -> Dict[str, Any]:
+        """Calcula (com cache na sessão) o diff, rastreabilidade e risco de um arquivo."""
+        sessao = self.obter(session_id)
+        if sessao is None:
+            raise ArquivoNaoEncontradoError(f"Sessão '{session_id}' não encontrada ou expirada.")
+
+        caminho_norm = (caminho_interno or "").replace("\\", "/").lstrip("/")
+        if not caminho_norm:
+            raise PacoteInvalidoError("Caminho do arquivo não informado.")
+
+        with sessao.lock:
+            if sessao.limpa:
+                raise ArquivoNaoEncontradoError(f"Sessão '{session_id}' encerrada.")
+            if caminho_norm in sessao.diffs_cache:
+                return dict(sessao.diffs_cache[caminho_norm])
+
+            rel = sessao.relatorio
+            status = None
+            if any(m.caminho == caminho_norm for m in rel.modificados):
+                status = "modificado"
+            elif any(a.caminho == caminho_norm for a in rel.adicionados):
+                status = "adicionado"
+            elif any(r.caminho == caminho_norm for r in rel.removidos):
+                status = "removido"
+            elif any(i.caminho == caminho_norm for i in rel.inalterados):
+                status = "inalterado"
+
+            if status is None:
+                raise ArquivoNaoEncontradoError(
+                    f"Arquivo '{caminho_norm}' não encontrado na comparação da sessão."
+                )
+
+            if status == "inalterado":
+                linhas: List[str] = []
+            else:
+                linhas_pre = rel.diffs_precomputados.get(caminho_norm)
+                if linhas_pre is not None:
+                    linhas = list(linhas_pre)
+                elif status == "modificado":
+                    linhas = self._motor_diff.diff_modificado(
+                        sessao.caminho_base_resolvido,
+                        sessao.caminho_alvo_resolvido,
+                        caminho_norm,
+                    )
+                elif status == "adicionado":
+                    linhas = self._motor_diff.diff_adicionado(
+                        sessao.caminho_alvo_resolvido,
+                        caminho_norm,
+                    )
+                else:
+                    linhas = self._motor_diff.diff_removido(
+                        sessao.caminho_base_resolvido,
+                        caminho_norm,
+                    )
+
+            resultado: Dict[str, Any] = {
+                "caminho": caminho_norm,
+                "status": status,
+                "diff": "".join(linhas),
+                "linhas": linhas,
+            }
+            if sessao.incluir_rastreabilidade_linhas and caminho_norm in rel.rastreabilidade_por_arquivo:
+                resultado["rastreabilidade"] = rel.rastreabilidade_por_arquivo[caminho_norm].to_dict()
+            commits_arq = rel.commits_por_arquivo.get(caminho_norm)
+            if commits_arq:
+                resultado["commits"] = [c.to_dict() for c in commits_arq]
+            if rel.risco is not None:
+                achados_arq = rel.risco.achados_do_arquivo(caminho_norm)
+                if achados_arq:
+                    resultado["risco"] = {
+                        "nivel": rel.risco.maior_nivel_arquivo(caminho_norm),
+                        "achados": [a.to_dict() for a in achados_arq],
+                    }
+
+            sessao.diffs_cache[caminho_norm] = dict(resultado)
+            return resultado
+
+    def exportar(self, session_id: str, formato: str) -> Tuple[bytes, str, str]:
+        """Gera bytes do relatório completo nos formatos html, json ou markdown."""
+        sessao = self.obter(session_id)
+        if sessao is None:
+            raise ArquivoNaoEncontradoError(f"Sessão '{session_id}' não encontrada ou expirada.")
+
+        fmt = (formato or "").strip().lower()
+        with sessao.lock:
+            if sessao.limpa:
+                raise ArquivoNaoEncontradoError(f"Sessão '{session_id}' encerrada.")
+            rel = sessao.relatorio
+
+            if fmt == "html":
+                conteudo = ExportadorHTML(diferenciador=self._motor_diff).para_html(
+                    rel,
+                    incluir_diff=True,
+                    caminho_base=sessao.caminho_base_resolvido,
+                    caminho_alvo=sessao.caminho_alvo_resolvido,
+                    incluir_rastreabilidade_linhas=sessao.incluir_rastreabilidade_linhas,
+                )
+                return conteudo.encode("utf-8"), "text/html; charset=utf-8", "safepatch-relatorio.html"
+
+            if fmt == "json":
+                conteudo = ExportadorJSON(diferenciador=self._motor_diff).para_json(
+                    rel,
+                    incluir_diff=True,
+                    caminho_base=sessao.caminho_base_resolvido,
+                    caminho_alvo=sessao.caminho_alvo_resolvido,
+                    incluir_rastreabilidade_linhas=sessao.incluir_rastreabilidade_linhas,
+                )
+                return conteudo.encode("utf-8"), "application/json; charset=utf-8", "safepatch-relatorio.json"
+
+            if fmt in ("md", "markdown"):
+                conteudo = ExportadorMarkdown(diferenciador=self._motor_diff).para_markdown(
+                    rel,
+                    incluir_diff=True,
+                    caminho_base=sessao.caminho_base_resolvido,
+                    caminho_alvo=sessao.caminho_alvo_resolvido,
+                    incluir_commits_por_linha=sessao.incluir_rastreabilidade_linhas,
+                )
+                return conteudo.encode("utf-8"), "text/markdown; charset=utf-8", "safepatch-relatorio.md"
+
+        raise PacoteInvalidoError(f"Formato de exportação inválido: '{formato}'. Use html, json ou markdown.")
+
+
+@dataclass
+class _TarefaUI:
+    job_id: str
+    fila: "queue.Queue[Optional[Dict[str, Any]]]" = field(default_factory=queue.Queue)
+    encerrada: bool = False
+
+
+class GerenciadorTarefasUI:
+    """Executa operações longas em background e publica eventos de progresso para streaming."""
+
+    def __init__(self, max_tarefas: int = 20):
+        self.max_tarefas = max(4, max_tarefas)
+        self._tarefas: "OrderedDict[str, _TarefaUI]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    def iniciar(self, executor: Callable[[Callable[[Dict[str, Any]], None]], Dict[str, Any]]) -> str:
+        """Dispara uma tarefa assíncrona e retorna seu job_id."""
+        job_id = secrets.token_urlsafe(12)
+        tarefa = _TarefaUI(job_id=job_id)
+
+        with self._lock:
+            self._tarefas[job_id] = tarefa
+            while len(self._tarefas) > self.max_tarefas:
+                _, antiga = self._tarefas.popitem(last=False)
+                antiga.encerrada = True
+
+        def emitir(evento: Dict[str, Any]) -> None:
+            tarefa.fila.put(dict(evento))
+
+        def worker() -> None:
+            try:
+                resultado = executor(emitir)
+                tarefa.fila.put({"evento": "resultado", "dados": resultado})
+            except Exception as err:
+                tarefa.fila.put({
+                    "evento": "erro",
+                    "tipo": type(err).__name__,
+                    "mensagem": mascarar_uri_ssh(str(err)),
+                })
+            finally:
+                tarefa.encerrada = True
+                tarefa.fila.put(None)
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        return job_id
+
+    def existe(self, job_id: str) -> bool:
+        with self._lock:
+            return job_id in self._tarefas
+
+    def consumir_eventos(self, job_id: str) -> Iterator[Dict[str, Any]]:
+        """Itera pelos eventos da tarefa em ordem até conclusão ou erro."""
+        with self._lock:
+            tarefa = self._tarefas.get(job_id)
+        if tarefa is None:
+            raise ArquivoNaoEncontradoError(f"Tarefa '{job_id}' não encontrada.")
+
+        while True:
+            try:
+                item = tarefa.fila.get(timeout=10.0)
+            except queue.Empty:
+                if tarefa.encerrada:
+                    break
+                yield {"evento": "heartbeat"}
+                continue
+
+            if item is None:
+                break
+            yield item

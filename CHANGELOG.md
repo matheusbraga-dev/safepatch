@@ -7,6 +7,21 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.9.0] - 2026-12-27
+
+### Adicionado
+- **Interface Web Local Zero-Dependências (`safepatch ui` / `--ui`)**:
+  - Servidor HTTP local em `127.0.0.1` (`ThreadingHTTPServer`, 100% biblioteca padrão) servindo SPA Vanilla offline com tema claro/escuro:
+    - **Comparador Interativo**: seleção Base/Alvo local ou SSH, barra de progresso em tempo real (`NDJSON`), Painel Executivo de Risco, filtros por severidade/categoria, Tabela de Dependências Aninhadas, inspeção *lazy* com diff colorido e gutter/popover de *Git Blame*, além de download direto em **HTML**, **JSON** e **Markdown**.
+    - **Navegador de Pastas Visual (Local + SSH)**: seletor visual de arquivos/pastas locais (`ListarLocalCasoDeUso`) e diretórios remotos SSH (`ListarRemotoCasoDeUso`).
+    - **Publicação Segura (`--publicar`)**: preview com SHA-256 local em streaming e **modal de confirmação explícita** (validação TOCTOU, backup `.bak` e validação SHA-256 pós-deploy ligados por padrão).
+    - **Aba Auditoria**: consulta e filtros em tempo real de `~/.safepatch/.auditoria.jsonl`.
+  - **Cache de Sessão SSH e Rótulos Mascarados**: `GerenciadorSessoesUI` (LRU até 5 sessões com limpeza automática no encerramento) e campos `nome_exibicao_base`/`nome_exibicao_alvo` em `ParametrosComparacao` permitindo inspeção de diff sob demanda sem baixar novamente pacotes SSH.
+  - **Blindagem de Segurança Local**: validação estrita de cabeçalhos `Host`, `Origin`, `Referer`, CORS bloqueado, token efêmero de sessão (`X-SafePatch-Token`), limite de payload (1 MB), CSP restritiva sem *inline scripts*, construção DOM sem `innerHTML`, credenciais SSH apenas em memória e confinamento opcional via `raiz_local`.
+  - **CLI e Empacotamento**: novo subcomando `safepatch ui` e flags `--ui`, `--porta`/`--port`, `--sem-navegador`/`--no-browser`, com inclusão dos assets Web em `[tool.setuptools.package-data]`.
+
+---
+
 ## [1.8.1] - 2026-12-27
 
 ### Corrigido

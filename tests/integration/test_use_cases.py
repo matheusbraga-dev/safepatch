@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tests.helpers import SAMPLE_ALVO, SAMPLE_BASE, SRC_PATH
 
-from safepatch.application.casos_de_uso import CompararPacotesCasoDeUso
+from safepatch.application.casos_de_uso import CompararPacotesCasoDeUso, ListarLocalCasoDeUso
 from safepatch.application.dtos import ParametrosComparacao
 
 
@@ -423,6 +423,45 @@ class TestCompararPacotesCasoDeUso(unittest.TestCase):
                         nivel_falha_risco="alto",
                     )
                 )
+
+    def test_listar_local_e_rotulos_exibicao_mascarados(self):
+        import tempfile
+        from safepatch.domain.excecoes import PacoteInvalidoError
+        from tests.helpers import criar_jar_temporario
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            sub = tmp_path / "pasta_java"
+            sub.mkdir()
+            (sub / "Demo.java").write_text("public class Demo {}\n", encoding="utf-8")
+
+            caso_local = ListarLocalCasoDeUso(raiz_confinada=tmp_path)
+            res = caso_local.executar(sub)
+            self.assertEqual(res["caminho_atual"], str(sub.resolve()))
+            self.assertEqual(res["itens"][0]["nome"], "Demo.java")
+            self.assertTrue(res["itens"][0]["eh_pacote"])
+
+            with self.assertRaises(PacoteInvalidoError):
+                caso_local.executar(tmp_path.parent)
+
+            jar1 = criar_jar_temporario({"com/ex/A.txt": "1"})
+            jar2 = criar_jar_temporario({"com/ex/A.txt": "2"})
+            try:
+                rel = CompararPacotesCasoDeUso(desativar_auditoria=True).executar(
+                    ParametrosComparacao(
+                        caminho_base=jar1,
+                        caminho_alvo=jar2,
+                        nome_exibicao_base="ssh://user:segredo@prod:22/opt/v1.jar",
+                        nome_exibicao_alvo="ssh://user:segredo@prod:22/opt/v2.jar",
+                    )
+                )
+                self.assertEqual(rel.pacote_base, "ssh://user:***@prod:22/opt/v1.jar")
+                self.assertEqual(rel.pacote_alvo, "ssh://user:***@prod:22/opt/v2.jar")
+            finally:
+                for p in (jar1, jar2):
+                    p_obj = Path(p)
+                    if p_obj.exists():
+                        p_obj.unlink()
 
 
 if __name__ == "__main__":

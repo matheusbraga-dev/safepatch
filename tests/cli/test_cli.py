@@ -749,6 +749,29 @@ class TestCLI(unittest.TestCase):
                 self.assertEqual(cod_conf, 1)
                 self.assertEqual(json.loads(out_conf_risco.getvalue())["status"], "erro")
 
+    def test_cli_subcomando_e_flag_ui(self):
+        with patch("safepatch.presentation.ui.iniciar_servidor_ui", return_value=0) as mock_ui:
+            cod1 = executar_cli(["ui", "--porta", "8765", "--sem-navegador", "--base", "a.jar", "--alvo", "b.jar"])
+            self.assertEqual(cod1, 0)
+            mock_ui.assert_called_once()
+            kwargs1 = mock_ui.call_args.kwargs
+            self.assertEqual(kwargs1["porta"], 8765)
+            self.assertFalse(kwargs1["abrir_navegador"])
+            self.assertEqual(kwargs1["base_inicial"], "a.jar")
+            self.assertEqual(kwargs1["alvo_inicial"], "b.jar")
+
+        with patch("safepatch.presentation.ui.iniciar_servidor_ui", return_value=0) as mock_ui2:
+            cod2 = executar_cli(["--ui", "--port", "9001", "--no-browser"])
+            self.assertEqual(cod2, 0)
+            kwargs2 = mock_ui2.call_args.kwargs
+            self.assertEqual(kwargs2["porta"], 9001)
+            self.assertFalse(kwargs2["abrir_navegador"])
+
+        with patch("sys.stdout", new_callable=io.StringIO) as out_ui_err:
+            cod_err = executar_cli(["ui", "--porta", "99999", "--sem-navegador"])
+            self.assertEqual(cod_err, 1)
+            self.assertIn("Erro ao iniciar interface Web local", out_ui_err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

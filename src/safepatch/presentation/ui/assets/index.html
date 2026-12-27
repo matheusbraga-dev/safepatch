@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="safepatch-token" content="__SAFEPATCH_TOKEN__">
+  <title>SafePatch UI — Auditoria, Risco e Deploy Seguro</title>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body data-theme="dark">
+  <script id="safepatch-init" type="application/json">__SAFEPATCH_INIT_JSON__</script>
+
+  <header class="topbar">
+    <div class="topbar-brand">
+      <span class="brand-badge">SP</span>
+      <div>
+        <h1 class="brand-title">SafePatch <span id="app-version" class="version-pill">v1.9.0</span></h1>
+        <p class="brand-sub">Auditoria, Risco, Git Blame &amp; Deploy SSH em 127.0.0.1</p>
+      </div>
+    </div>
+
+    <nav class="tabs" aria-label="Navegação principal">
+      <button type="button" class="tab-btn active" data-tab="comparador">Comparador</button>
+      <button type="button" class="tab-btn" data-tab="publicar">Publicar (SSH)</button>
+      <button type="button" class="tab-btn" data-tab="auditoria">Auditoria</button>
+    </nav>
+
+    <div class="topbar-meta">
+      <div id="env-badges" class="env-badges"></div>
+      <button type="button" id="btn-theme" class="btn btn-ghost" title="Alternar tema">Tema Claro</button>
+    </div>
+  </header>
+
+  <div id="toast-box" class="toast" hidden></div>
+
+  <main class="container">
+    <!-- ABA 1: COMPARADOR -->
+    <section id="tab-comparador" class="tab-panel active">
+      <form id="form-comparar" class="card form-card">
+        <div class="form-grid-2">
+          <div class="field-group">
+            <label for="cmp-base">Pacote / Pasta / URI SSH Base (Produção)</label>
+            <div class="input-with-btn">
+              <input id="cmp-base" type="text" placeholder="Ex: /opt/app.jar, deploy@srv:/opt/app.jar ou ./v1.jar" required>
+              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-base" data-mode="local">Procurar Local</button>
+              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-base" data-mode="ssh">SSH</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="cmp-alvo">Pacote / Fonte .java / URI SSH Alvo (Novo)</label>
+            <div class="input-with-btn">
+              <input id="cmp-alvo" type="text" placeholder="Ex: ./src/main/java, target/classes ou ./v2.jar" required>
+              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-alvo" data-mode="local">Procurar Local</button>
+              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-alvo" data-mode="ssh">SSH</button>
+            </div>
+          </div>
+        </div>
+
+        <details class="advanced-box">
+          <summary>Opções de Filtros, Análise de Risco, Git Blame e SSH</summary>
+          <div class="advanced-grid">
+            <div class="field-group">
+              <label for="cmp-filtros">Filtros de inclusão (-f, separados por vírgula)</label>
+              <input id="cmp-filtros" type="text" placeholder="Ex: *UserDTO*, com/empresa/financeiro/*">
+            </div>
+            <div class="field-group">
+              <label for="cmp-ignorar">Padrões ignorados (--ignorar, separados por vírgula)</label>
+              <input id="cmp-ignorar" type="text" placeholder="Ex: *.log, META-INF/*.SF">
+            </div>
+            <div class="field-group">
+              <label for="cmp-repo-git">Repositório Git local (opcional)</label>
+              <input id="cmp-repo-git" type="text" placeholder="Padrão: detectado automaticamente pelo alvo">
+            </div>
+            <div class="field-group">
+              <label for="cmp-url-git">URL web base do Git (opcional, override MR/commit)</label>
+              <input id="cmp-url-git" type="url" placeholder="https://github.com/org/repo">
+            </div>
+            <div class="field-group">
+              <label for="cmp-ssh-chave">Chave SSH privada (opcional)</label>
+              <input id="cmp-ssh-chave" type="text" placeholder="~/.ssh/id_ed25519">
+            </div>
+            <div class="field-group small-split">
+              <div>
+                <label for="cmp-ssh-porta">Porta SSH</label>
+                <input id="cmp-ssh-porta" type="number" min="1" max="65535" placeholder="22">
+              </div>
+              <div>
+                <label for="cmp-ssh-senha">Senha SSH (apenas memória)</label>
+                <input id="cmp-ssh-senha" type="password" autocomplete="off" placeholder="Opcional / Env">
+              </div>
+            </div>
+          </div>
+
+          <div class="checks-row">
+            <label class="check-item"><input id="cmp-analise-risco" type="checkbox" checked> Análise de Risco e Contratos Java</label>
+            <label class="check-item"><input id="cmp-com-commits" type="checkbox" checked> Correlacionar Commits Git &amp; Blame por linha</label>
+            <label class="check-item"><input id="cmp-sem-linhas" type="checkbox"> Desativar Git Blame linha a linha</label>
+            <label class="check-item"><input id="cmp-sem-risco" type="checkbox"> Desativar análise de risco</label>
+            <div class="inline-num">
+              <label for="cmp-limite-commits">Máx. commits:</label>
+              <input id="cmp-limite-commits" type="number" min="1" max="50" value="5">
+            </div>
+          </div>
+        </details>
+
+        <div class="actions-row">
+          <button type="submit" id="btn-comparar" class="btn btn-primary">Comparar Pacotes</button>
+          <button type="button" id="btn-inverter" class="btn btn-ghost">Inverter Base ↔ Alvo</button>
+        </div>
+      </form>
+
+      <div id="comp-progresso" class="card progress-card" hidden>
+        <div class="progress-head">
+          <strong id="comp-progresso-msg">Iniciando comparação...</strong>
+          <span id="comp-progresso-pct">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="comp-progresso-bar" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <div id="comp-resultados" hidden>
+        <div class="card summary-bar">
+          <div>
+            <div class="summary-paths">
+              <strong>Base:</strong> <code id="res-base">-</code>
+              <span class="sep">→</span>
+              <strong>Alvo:</strong> <code id="res-alvo">-</code>
+            </div>
+          </div>
+          <div class="export-actions">
+            <button type="button" class="btn btn-secondary btn-export" data-fmt="html">Baixar HTML</button>
+            <button type="button" class="btn btn-secondary btn-export" data-fmt="json">Baixar JSON</button>
+            <button type="button" class="btn btn-secondary btn-export" data-fmt="markdown">Baixar Markdown</button>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <button type="button" class="stat-card active" data-cat="todos">
+            <span class="stat-label">Alterações Totais</span>
+            <strong id="st-total" class="stat-value">0</strong>
+          </button>
+          <button type="button" class="stat-card cat-mod" data-cat="modificado">
+            <span class="stat-label">Modificados</span>
+            <strong id="st-mod" class="stat-value">0</strong>
+          </button>
+          <button type="button" class="stat-card cat-add" data-cat="adicionado">
+            <span class="stat-label">Adicionados</span>
+            <strong id="st-add" class="stat-value">0</strong>
+          </button>
+          <button type="button" class="stat-card cat-rem" data-cat="removido">
+            <span class="stat-label">Removidos</span>
+            <strong id="st-rem" class="stat-value">0</strong>
+          </button>
+          <button type="button" class="stat-card" data-cat="inalterado">
+            <span class="stat-label">Inalterados</span>
+            <strong id="st-inalt" class="stat-value">0</strong>
+          </button>
+          <div id="st-risco-box" class="stat-card stat-risco">
+            <span class="stat-label">Risco Geral</span>
+            <strong id="st-risco" class="stat-value">-</strong>
+          </div>
+        </div>
+
+        <section id="comp-risco-painel" class="card risk-panel" hidden>
+          <div class="risk-header">
+            <div>
+              <h2>Painel Executivo de Risco</h2>
+              <p id="risco-subtitulo" class="muted"></p>
+            </div>
+            <div class="risk-filters" id="risco-filtros">
+              <button type="button" class="chip active" data-risco="todos">Todos</button>
+              <button type="button" class="chip risco-critico" data-risco="critico">Crítico (<span id="cnt-critico">0</span>)</button>
+              <button type="button" class="chip risco-alto" data-risco="alto">Alto (<span id="cnt-alto">0</span>)</button>
+              <button type="button" class="chip risco-medio" data-risco="medio">Médio (<span id="cnt-medio">0</span>)</button>
+              <button type="button" class="chip risco-baixo" data-risco="baixo">Baixo (<span id="cnt-baixo">0</span>)</button>
+            </div>
+          </div>
+
+          <details id="deps-box" class="deps-details" hidden>
+            <summary>Dependências Aninhadas Alteradas (<span id="deps-count">0</span>)</summary>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Artefato</th>
+                    <th>Status</th>
+                    <th>Base</th>
+                    <th>Alvo</th>
+                    <th>Bump</th>
+                    <th>Risco</th>
+                    <th>Caminho</th>
+                  </tr>
+                </thead>
+                <tbody id="deps-tbody"></tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+
+        <div class="workspace-split">
+          <aside class="card file-list-pane">
+            <div class="pane-head">
+              <input id="file-search" type="search" placeholder="Filtrar arquivos por nome ou pacote...">
+              <span id="file-count-label" class="muted">0 arquivo(s)</span>
+            </div>
+            <ul id="file-list" class="file-list"></ul>
+          </aside>
+
+          <section class="card inspector-pane">
+            <div id="inspector-empty" class="empty-state">
+              <p>Selecione um arquivo na lista ao lado para inspecionar risco, commits Git e diff descompilado sob demanda.</p>
+            </div>
+            <div id="inspector-content" hidden>
+              <div class="inspector-header">
+                <div>
+                  <h3 id="insp-caminho"></h3>
+                  <div id="insp-meta" class="insp-meta"></div>
+                </div>
+                <button type="button" id="btn-toggle-blame" class="btn btn-ghost">Ocultar autoria</button>
+              </div>
+              <div id="insp-achados" class="insp-section" hidden></div>
+              <div id="insp-commits" class="insp-section" hidden></div>
+              <div id="insp-diff-box" class="diff-viewer"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 2: PUBLICAR (SSH) -->
+    <section id="tab-publicar" class="tab-panel" hidden>
+      <form id="form-publicar" class="card form-card">
+        <h2>Publicação Segura em Servidor Remoto (--publicar)</h2>
+        <p class="muted">Envia pacote aprovado com backup automático `.bak`, verificação SHA-256 pós-upload e rollback imediato em caso de divergência.</p>
+
+        <div class="form-grid-2">
+          <div class="field-group">
+            <label for="pub-local">Pacote Local Aprovado</label>
+            <div class="input-with-btn">
+              <input id="pub-local" type="text" placeholder="Ex: ./target/app.jar" required>
+              <button type="button" class="btn btn-secondary btn-browse" data-target="pub-local" data-mode="local">Procurar Local</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="pub-remoto">Destino Remoto SSH</label>
+            <div class="input-with-btn">
+              <input id="pub-remoto" type="text" placeholder="Ex: deploy@servidor:/opt/app/app.jar" required>
+              <button type="button" class="btn btn-secondary btn-browse" data-target="pub-remoto" data-mode="ssh">Explorar SSH</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="advanced-grid">
+          <div class="field-group">
+            <label for="pub-ssh-chave">Chave SSH privada (opcional)</label>
+            <input id="pub-ssh-chave" type="text" placeholder="~/.ssh/id_ed25519">
+          </div>
+          <div class="field-group small-split">
+            <div>
+              <label for="pub-ssh-porta">Porta SSH</label>
+              <input id="pub-ssh-porta" type="number" min="1" max="65535" placeholder="22">
+            </div>
+            <div>
+              <label for="pub-ssh-senha">Senha SSH (apenas memória)</label>
+              <input id="pub-ssh-senha" type="password" autocomplete="off" placeholder="Opcional / Env">
+            </div>
+          </div>
+        </div>
+
+        <div class="checks-row">
+          <label class="check-item"><input id="pub-backup" type="checkbox" checked> Criar backup remoto com timestamp (.bak)</label>
+          <label class="check-item"><input id="pub-verify" type="checkbox" checked> Validar integridade SHA-256 pós-transferência</label>
+        </div>
+
+        <div class="actions-row">
+          <button type="submit" class="btn btn-primary">Revisar e Publicar...</button>
+        </div>
+      </form>
+
+      <div id="pub-progresso" class="card progress-card" hidden>
+        <div class="progress-head">
+          <strong id="pub-progresso-msg">Preparando envio...</strong>
+          <span id="pub-progresso-pct">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="pub-progresso-bar" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <div id="pub-resultado" class="card" hidden></div>
+    </section>
+
+    <!-- ABA 3: AUDITORIA -->
+    <section id="tab-auditoria" class="tab-panel" hidden>
+      <div class="card">
+        <div class="audit-toolbar">
+          <h2>Trilha de Auditoria (.auditoria.jsonl)</h2>
+          <div class="audit-filters">
+            <select id="aud-op">
+              <option value="">Todas as operações</option>
+              <option value="comparacao">Comparação</option>
+              <option value="diff_arquivo">Diff sob demanda</option>
+              <option value="deploy">Deploy / Publicar</option>
+            </select>
+            <select id="aud-status">
+              <option value="">Todos os status</option>
+              <option value="true">Sucesso</option>
+              <option value="false">Falha</option>
+            </select>
+            <input id="aud-busca" type="search" placeholder="Buscar pacote, host ou arquivo...">
+            <input id="aud-limite" type="number" min="1" max="500" value="100" title="Limite">
+            <button type="button" id="btn-aud-refresh" class="btn btn-secondary">Atualizar</button>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Timestamp (UTC)</th>
+                <th>Operação</th>
+                <th>Status</th>
+                <th>Usuário / Máquina</th>
+                <th>Resumo</th>
+                <th>Detalhes</th>
+              </tr>
+            </thead>
+            <tbody id="aud-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL NAVEGADOR DUAL (LOCAL / SSH) -->
+  <div id="modal-navegador" class="modal-backdrop" hidden>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3>Selecionar Caminho (<span id="nav-alvo-label"></span>)</h3>
+        <button type="button" id="nav-fechar" class="btn btn-ghost">Fechar</button>
+      </div>
+
+      <div class="nav-mode-switch">
+        <button type="button" id="nav-tab-local" class="chip active">Disco Local</button>
+        <button type="button" id="nav-tab-ssh" class="chip">Servidor Remoto SSH</button>
+      </div>
+
+      <div id="nav-local-controls" class="nav-controls">
+        <div id="nav-unidades" class="units-row"></div>
+        <div class="input-with-btn">
+          <input id="nav-local-path" type="text" placeholder="Caminho do diretório local">
+          <button type="button" id="nav-local-ir" class="btn btn-secondary">Ir</button>
+          <button type="button" id="nav-local-subir" class="btn btn-ghost">Subir (..)</button>
+          <button type="button" id="nav-local-escolher-pasta" class="btn btn-primary">Usar Pasta Atual</button>
+        </div>
+      </div>
+
+      <div id="nav-ssh-controls" class="nav-controls" hidden>
+        <div class="input-with-btn">
+          <input id="nav-ssh-uri" type="text" placeholder="usuario@servidor:/opt/app">
+          <input id="nav-ssh-porta" type="number" min="1" max="65535" placeholder="22" class="w-80">
+          <input id="nav-ssh-chave" type="text" placeholder="Chave (opcional)" class="w-160">
+          <input id="nav-ssh-senha" type="password" autocomplete="off" placeholder="Senha (memória)" class="w-140">
+          <button type="button" id="nav-ssh-conectar" class="btn btn-primary">Listar</button>
+          <button type="button" id="nav-ssh-subir" class="btn btn-ghost">Subir (..)</button>
+        </div>
+      </div>
+
+      <div class="table-scroll modal-list-box">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Nome</th>
+              <th>Tamanho</th>
+              <th>Tipo / Detalhes</th>
+              <th>Ação</th>
+            </tr>
+          </thead>
+          <tbody id="nav-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL CONFIRMAÇÃO DE DEPLOY -->
+  <div id="modal-deploy" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Confirmar Publicação Remota</h3>
+        <button type="button" id="deploy-cancelar" class="btn btn-ghost">Cancelar</button>
+      </div>
+      <div id="deploy-preview-body" class="deploy-preview"></div>
+      <div class="modal-foot">
+        <button type="button" id="deploy-cancelar-2" class="btn btn-ghost">Cancelar</button>
+        <button type="button" id="deploy-confirmar" class="btn btn-danger">Confirmar e Publicar via SSH</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- POPOVER GIT BLAME -->
+  <div id="blame-popover" class="blame-popover" hidden></div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

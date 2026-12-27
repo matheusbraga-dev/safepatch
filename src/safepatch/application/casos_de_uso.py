@@ -1,10 +1,14 @@
 """Casos de uso para orquestração da auditoria de pacotes."""
 
 import inspect
+import os
+import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from safepatch.application.dtos import ParametrosComparacao
+from safepatch.config.configuracoes import CONFIGURACOES_PADRAO
 from safepatch.domain.excecoes import ArquivoNaoEncontradoError, PacoteInvalidoError
 from safepatch.domain.modelos import (
     CommitGitInfo,
@@ -33,6 +37,8 @@ from safepatch.infrastructure.git.rastreador_git import RastreadorGit
 from safepatch.infrastructure.leitores.leitor_universal import LeitorPacoteUniversal
 from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
 from safepatch.infrastructure.risco.analisador_risco import AnalisadorRiscoPacote
+from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import caminho_dentro_da_raiz
+from safepatch.shared.formatacao import formatar_bytes
 from safepatch.shared.sanitizacao import mascarar_uri_ssh
 
 CaminhoPath = Union[str, Path]
@@ -143,20 +149,31 @@ class CompararPacotesCasoDeUso:
                 except TypeError:
                     comparador = self.comparador_factory(tuple(parametros.padroes_ignorar))
 
+                rotulo_base = (
+                    mascarar_uri_ssh(parametros.nome_exibicao_base)
+                    if parametros.nome_exibicao_base
+                    else base_path.name
+                )
+                rotulo_alvo = (
+                    mascarar_uri_ssh(parametros.nome_exibicao_alvo)
+                    if parametros.nome_exibicao_alvo
+                    else alvo_path.name
+                )
+
                 try:
                     relatorio = comparador.comparar(
-                        nome_base=base_path.name,
+                        nome_base=rotulo_base,
                         inventario_base=inventario_base,
-                        nome_alvo=alvo_path.name,
+                        nome_alvo=rotulo_alvo,
                         inventario_alvo=inventario_alvo,
                         caminho_base=base_path,
                         caminho_alvo=alvo_path,
                     )
                 except TypeError:
                     relatorio = comparador.comparar(
-                        nome_base=base_path.name,
+                        nome_base=rotulo_base,
                         inventario_base=inventario_base,
-                        nome_alvo=alvo_path.name,
+                        nome_alvo=rotulo_alvo,
                         inventario_alvo=inventario_alvo,
                     )
 
@@ -382,8 +399,8 @@ class CompararPacotesCasoDeUso:
                     auditor.registrar(
                         operacao="comparacao",
                         detalhes={
-                            "pacote_base": mascarar_uri_ssh(str(parametros.caminho_base)),
-                            "pacote_alvo": mascarar_uri_ssh(str(parametros.caminho_alvo)),
+                            "pacote_base": mascarar_uri_ssh(str(parametros.nome_exibicao_base or parametros.caminho_base)),
+                            "pacote_alvo": mascarar_uri_ssh(str(parametros.nome_exibicao_alvo or parametros.caminho_alvo)),
                             "total_modificados": relatorio.total_modificados,
                             "total_adicionados": relatorio.total_adicionados,
                             "total_removidos": relatorio.total_removidos,
@@ -402,8 +419,8 @@ class CompararPacotesCasoDeUso:
                 auditor.registrar(
                     operacao="comparacao",
                     detalhes={
-                        "pacote_base": mascarar_uri_ssh(str(parametros.caminho_base)),
-                        "pacote_alvo": mascarar_uri_ssh(str(parametros.caminho_alvo)),
+                        "pacote_base": mascarar_uri_ssh(str(parametros.nome_exibicao_base or parametros.caminho_base)),
+                        "pacote_alvo": mascarar_uri_ssh(str(parametros.nome_exibicao_alvo or parametros.caminho_alvo)),
                     },
                     sucesso=False,
                     erro=mascarar_uri_ssh(str(err)),
@@ -545,6 +562,96 @@ class ConsultarAuditoriaCasoDeUso:
     def executar(self, limite: Optional[int] = 50) -> List[Dict[str, Any]]:
         """Retorna os registros de auditoria mais recentes."""
         return self.auditor.ler_historico(limite=limite)
+
+
+class ListarLocalCasoDeUso:
+    """Lista diretórios, pacotes e arquivos .java locais com metadados seguros para seleção visual."""
+
+    def __init__(
+        self,
+        raiz_confinada: Optional[CaminhoPath] = None,
+        extensoes_pacote: Sequence[str] = CONFIGURACOES_PADRAO.extensoes_suportadas,
+    ):
+        self.raiz_confinada = Path(raiz_confinada).resolve() if raiz_confinada else None
+        self.extensoes_suportadas = tuple(e.lower() for e in extensoes_pacote) + (".java",)
+
+    def executar(
+        self,
+        caminho_dir: Optional[CaminhoPath] = None,
+        incluir_ocultos: bool = False,
+    ) -> Dict[str, Any]:
+        """Retorna diretório atual, diretório pai e itens ordenados (pastas primeiro)."""
+        if caminho_dir is None or not str(caminho_dir).strip():
+            alvo = self.raiz_confinada or Path.cwd().resolve()
+        else:
+            alvo = Path(caminho_dir).expanduser().resolve()
+
+        if self.raiz_confinada is not None and not caminho_dentro_da_raiz(self.raiz_confinada, alvo):
+            raise PacoteInvalidoError(f"Caminho fora da raiz permitida: '{alvo}'.")
+
+        if not alvo.exists():
+            raise ArquivoNaoEncontradoError(str(alvo))
+        if not alvo.is_dir():
+            alvo = alvo.parent
+            if self.raiz_confinada is not None and not caminho_dentro_da_raiz(self.raiz_confinada, alvo):
+                raise PacoteInvalidoError(f"Caminho fora da raiz permitida: '{alvo}'.")
+
+        itens: List[Dict[str, Any]] = []
+        try:
+            entradas = list(os.scandir(alvo))
+        except OSError as err:
+            raise PacoteInvalidoError(f"Não foi possível listar '{alvo}': {err}") from err
+
+        for entry in entradas:
+            nome = entry.name
+            if not incluir_ocultos and nome.startswith("."):
+                continue
+            try:
+                stat_info = entry.stat(follow_symlinks=False)
+                eh_dir = entry.is_dir(follow_symlinks=False)
+                tamanho = 0 if eh_dir else int(stat_info.st_size)
+                modificado = datetime.fromtimestamp(stat_info.st_mtime, tz=timezone.utc).isoformat()
+                caminho_entry = Path(entry.path)
+                if self.raiz_confinada is not None and not caminho_dentro_da_raiz(self.raiz_confinada, caminho_entry):
+                    continue
+                caminho_resolvido = str(caminho_entry.resolve())
+            except OSError:
+                continue
+
+            ext_ok = eh_dir or any(nome.lower().endswith(ext) for ext in self.extensoes_suportadas)
+            itens.append({
+                "nome": nome,
+                "caminho": caminho_resolvido,
+                "eh_diretorio": eh_dir,
+                "eh_pacote": (not eh_dir) and ext_ok,
+                "tamanho_bytes": tamanho,
+                "tamanho_formatado": "<DIR>" if eh_dir else formatar_bytes(tamanho),
+                "modificado_em": modificado,
+            })
+
+        itens.sort(key=lambda i: (not i["eh_diretorio"], i["nome"].lower()))
+
+        pai: Optional[str] = None
+        if alvo.parent != alvo:
+            if self.raiz_confinada is None or caminho_dentro_da_raiz(self.raiz_confinada, alvo.parent):
+                pai = str(alvo.parent)
+
+        unidades: List[str] = []
+        if sys.platform == "win32" and self.raiz_confinada is None:
+            import string
+            for letra in string.ascii_uppercase:
+                raiz_drive = f"{letra}:\\"
+                if os.path.exists(raiz_drive):
+                    unidades.append(raiz_drive)
+        elif self.raiz_confinada is None:
+            unidades = ["/"]
+
+        return {
+            "caminho_atual": str(alvo),
+            "caminho_pai": pai,
+            "unidades": unidades,
+            "itens": itens,
+        }
 
 
 class ListarRemotoCasoDeUso:

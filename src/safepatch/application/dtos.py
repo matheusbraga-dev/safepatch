@@ -35,3 +35,5 @@ class ParametrosComparacao:
     analisar_risco: bool = False
     desativar_risco: bool = False
     nivel_falha_risco: Optional[str] = None
+    nome_exibicao_base: Optional[str] = None
+    nome_exibicao_alvo: Optional[str] = None

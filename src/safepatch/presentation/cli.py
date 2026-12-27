@@ -26,12 +26,14 @@ _SUBCOMANDOS_REMOTO = ("remoto", "remote")
 _SUBCOMANDOS_PUBLICAR = ("publicar", "deploy")
 _SUBCOMANDOS_AUDITORIA = ("auditoria", "audit")
 _SUBCOMANDOS_MCP = ("mcp",)
+_SUBCOMANDOS_UI = ("ui",)
 _TODOS_SUBCOMANDOS = (
     _SUBCOMANDOS_COMPARAR
     + _SUBCOMANDOS_REMOTO
     + _SUBCOMANDOS_PUBLICAR
     + _SUBCOMANDOS_AUDITORIA
     + _SUBCOMANDOS_MCP
+    + _SUBCOMANDOS_UI
 )
 
 
@@ -344,6 +346,9 @@ def _normalizar_namespace(ns: argparse.Namespace) -> argparse.Namespace:
         "listar_auditoria": False,
         "mcp": False,
         "mcp_raiz": None,
+        "ui": False,
+        "porta_ui": 0,
+        "sem_navegador": False,
         "com_commits": False,
         "limite_commits": 5,
         "repo_git": None,
@@ -474,6 +479,29 @@ def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) ->
         ns.mcp = True
         return _normalizar_namespace(ns)
 
+    if cmd in _SUBCOMANDOS_UI:
+        p = _novo_arg_parser(
+            prog="safepatch ui",
+            add_help=False,
+            formatter_class=fmt_help,
+            description="Inicia a interface Web local (127.0.0.1) zero-dependências para comparar, navegar SSH e publicar.",
+            epilog=(
+                "Exemplos:\n"
+                "  safepatch ui\n"
+                "  safepatch ui --porta 8765 --sem-navegador\n"
+                "  safepatch ui --base prod.jar --alvo src/main/java"
+            ),
+        )
+        p.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
+        p.add_argument("--porta", "--port", metavar="<n>", type=int, default=0, dest="porta_ui", help="Porta HTTP em 127.0.0.1 (padrão: livre automática)")
+        p.add_argument("--sem-navegador", "--no-browser", action="store_true", dest="sem_navegador", help="Não abre o navegador automaticamente")
+        p.add_argument("--base", metavar="<caminho>", required=False, help="Pacote/pasta/URI SSH inicial Base")
+        p.add_argument("--alvo", metavar="<caminho>", required=False, help="Pacote/pasta/URI SSH inicial Alvo")
+        p.add_argument("--arquivo-auditoria", "--audit-file", metavar="<arq>", dest="arquivo_auditoria", help="Arquivo JSONL de auditoria personalizado")
+        ns = p.parse_args(resto)
+        ns.ui = True
+        return _normalizar_namespace(ns)
+
     return None
 
 
@@ -492,6 +520,7 @@ def criar_parser(usar_cores: Optional[bool] = None) -> argparse.ArgumentParser:
             "  remoto   (remote)    Lista ou navega diretórios remotos via SSH (listar | navegar)\n"
             "  publicar (deploy)    Envia pacote ao servidor com backup, SHA-256 e rollback\n"
             "  auditoria (audit)    Consulta o histórico oculto de auditoria (.auditoria.jsonl)\n"
+            "  ui                   Abre a interface Web local interativa (127.0.0.1)\n"
             "  mcp                  Inicia o servidor MCP sobre stdio (requer safepatch[mcp])"
         ),
         epilog=(
@@ -501,6 +530,7 @@ def criar_parser(usar_cores: Optional[bool] = None) -> argparse.ArgumentParser:
             "  safepatch remoto listar deploy@servidor:/opt/app\n"
             "  safepatch publicar dist/app.jar deploy@servidor:/opt/app/app.jar\n"
             "  safepatch auditoria --limite 20\n"
+            "  safepatch ui\n"
             "  safepatch mcp --mcp-raiz ."
         ),
     )
@@ -531,6 +561,11 @@ def criar_parser(usar_cores: Optional[bool] = None) -> argparse.ArgumentParser:
     grupo_mcp.add_argument("--mcp", action="store_true", dest="mcp", help="Inicia servidor MCP sobre stdio")
     grupo_mcp.add_argument("--mcp-raiz", "--mcp-root", metavar="<pasta>", dest="mcp_raiz", help="Diretório raiz permitido no modo MCP")
 
+    grupo_ui = parser.add_argument_group("Interface Web Local (safepatch ui)")
+    grupo_ui.add_argument("--ui", action="store_true", dest="ui", help="Inicia a interface Web local em 127.0.0.1")
+    grupo_ui.add_argument("--porta", "--port", metavar="<n>", type=int, default=0, dest="porta_ui", help="Porta HTTP local para --ui (padrão: automática)")
+    grupo_ui.add_argument("--sem-navegador", "--no-browser", action="store_true", dest="sem_navegador", help="Não abre o navegador automaticamente com --ui")
+
     return parser
 
 
@@ -540,7 +575,7 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
     if not tokens:
         sys.stderr.write(
             "Uso: safepatch <comando> [opções] | safepatch --base <base> --alvo <alvo> [opções]\n"
-            "Comandos: comparar, remoto, publicar, auditoria, mcp\n"
+            "Comandos: comparar, remoto, publicar, auditoria, ui, mcp\n"
             "Execute 'safepatch --help' para ver todos os comandos e exemplos.\n"
         )
         return 2
@@ -562,6 +597,21 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
     if args.mcp:
         from safepatch.presentation.mcp_server import executar_servidor_mcp
         return executar_servidor_mcp(raiz=args.mcp_raiz)
+
+    # 0b. Modo Interface Web Local (127.0.0.1)
+    if args.ui:
+        from safepatch.presentation.ui import iniciar_servidor_ui
+        try:
+            return iniciar_servidor_ui(
+                porta=args.porta_ui,
+                abrir_navegador=not args.sem_navegador,
+                base_inicial=args.base,
+                alvo_inicial=args.alvo,
+                caminho_auditoria=args.arquivo_auditoria,
+            )
+        except (OSError, ValueError, OverflowError) as err:
+            print(f"Erro ao iniciar interface Web local: {err}")
+            return 1
 
     # Configuração do canal de notificação textual
     if args.silencioso:

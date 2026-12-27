@@ -35,6 +35,7 @@ Zero dependências externas: construída exclusivamente com a **biblioteca padr�
 * 🔀 **Correlação Exata e Rastreabilidade por Linha no Git (`--com-commits`, `--commits-por-linha`)**: Cruza arquivos modificados, adicionados e **removidos** com o histórico Git (`git blame`, `git log -p --follow` e `-S`), identificando **quem introduziu, modificou ou removeu cada trecho** — inclusive o commit que originalmente introduziu linhas removidas — além de links para o **Commit** e **Merge/Pull Request** (GitLab, GitHub, Bitbucket e Azure DevOps) no HTML, JSON, Markdown, Console e servidor MCP.
 * 🚦 **Análise de Risco e Impacto de Patch (`--analisar-risco`, `--falhar-em-risco`)**: Classifica mudanças em `CRÍTICO`, `ALTO`, `MÉDIO` e `BAIXO` detectando **breaking changes de contratos Java** (métodos/construtores/campos públicos removidos ou alterados, redução de visibilidade, interfaces removidas), **dependências aninhadas** (`BOOT-INF/lib/*.jar`, `WEB-INF/lib/*.jar` com *major/minor/patch bump*) e arquivos sensíveis (migrations SQL, certificados, scripts e alterações de chaves em `.properties`/`.yml`/`*.xml` sem expor segredos).
 * 🧩 **Servidor MCP Integrado para IDEs e Agentes (`safepatch[mcp]`)**: Expõe ferramentas nativas para Antigravity, Cursor, VS Code e Claude Desktop compararem artefatos com fontes locais, gerarem relatórios e rastrearem commits via `git blame`.
+* 🌐 **Interface Web Local Zero-Dependências (`safepatch ui`)**: Workspace interativo no navegador em `127.0.0.1` (100% biblioteca padrão do Python) reunindo comparador com progresso em tempo real, navegador de arquivos Local + SSH, inspetor *lazy* de diffs/risco/Git Blame, trilha de auditoria e publicação SSH com modal de confirmação SHA-256.
 * 📁 **Suporte Híbrido a Pacotes, Pastas e Fontes**: Aceita arquivos `.jar`, `.war`, `.zip`, **pastas compiladas** (`target/classes`), **pastas de código-fonte** (`src/main/java`, `.`) ou arquivos `.java` individuais.
 * 🔒 **Verificação de Integridade (SHA-256)**: Compara o hash SHA-256 de cada arquivo interno para garantir a detecção exata de modificações lógicas, mesmo quando as datas de modificação ou atributos forem alterados.
 * 📊 **Cálculo de Variação (Delta)**: Exibe a diferença de tamanho (em bytes, KB, MB) para cada arquivo modificado (ex: `1.81 KB → 2.39 KB | +602 B`).
@@ -475,6 +476,31 @@ pip install "safepatch[mcp]"
 
 ---
 
+### 17. Interface Web Local Interativa (`safepatch ui`)
+
+Para trabalhar visualmente sem alternar entre vários comandos no terminal e relatórios HTML avulsos, inicie o servidor Web local integrado (zero dependências externas):
+
+```bash
+# Inicia o servidor em 127.0.0.1 (porta livre automática) e abre no navegador
+safepatch ui
+
+# Ou especificando porta fixa e já pré-carregando Base e Alvo
+safepatch ui --porta 8765 --base prod.jar --alvo src/main/java
+
+# Sem abrir navegador automaticamente (útil em containers / WSL)
+safepatch ui --sem-navegador
+```
+
+**Recursos disponíveis na Web UI:**
+* **Comparador e Risco em Tempo Real**: acompanha progresso via streaming, exibe Painel Executivo de Risco, dependências aninhadas, commits/MRs e gera o diff + *Git Blame* sob demanda ao clicar em cada arquivo, com botões para download em **HTML**, **JSON** e **Markdown**.
+* **Navegador Visual Local + SSH**: navegue pastas do disco local ou servidores SSH visualmente para selecionar pacotes e diretórios sem digitar caminhos longos.
+* **Publicação Segura (`--publicar`)**: etapa prévia de revisão (*preview* com SHA-256 local e risco da sessão) antes do envio via SSH com backup `.bak` e verificação pós-deploy.
+* **Auditoria**: tabela filtrável do histórico `~/.safepatch/.auditoria.jsonl`.
+
+> **Segurança Local**: o servidor vincula-se exclusivamente a `127.0.0.1`, exige token efêmero de sessão (`X-SafePatch-Token`), bloqueia requisições *cross-origin* (`Host`/`Origin`/CSP estrita) e nunca grava senhas SSH no navegador ou em logs.
+
+---
+
 ## 📖 Referência de Parâmetros da CLI
 
 | Parâmetro em Português | Alias em Inglês | Tipo | Descrição |
@@ -518,6 +544,9 @@ pip install "safepatch[mcp]"
 | `--sem-auditoria` | `--no-audit` | `flag` | Desativa temporariamente a gravação no log de auditoria. |
 | `--mcp` | - | `flag` | Inicia o servidor MCP sobre `stdio` (requer `pip install safepatch[mcp]`). |
 | `--mcp-raiz` | `--mcp-root` | `string` | Diretório raiz permitido para leitura e geração de relatórios no modo MCP. |
+| `--ui` | - | `flag` | Inicia a interface Web local em `127.0.0.1` (também disponível via `safepatch ui`). |
+| `--porta` | `--port` | `int` | Porta HTTP local em `127.0.0.1` para a Web UI (padrão: porta livre automática). |
+| `--sem-navegador` | `--no-browser` | `flag` | Não abre o navegador automaticamente ao iniciar a Web UI. |
 | `-V`, `--version` | - | `flag` | Exibe a versão instalada do SafePatch e encerra. |
 | `-h`, `--help` | - | `flag` | Exibe a mensagem de ajuda com todos os comandos disponíveis. |
 
@@ -575,7 +604,9 @@ cli/
 │       │   ├── __init__.py
 │       │   ├── cli.py                 # Parser argparse, streaming NDJSON e códigos de saída
 │       │   ├── console.py             # Renderizador de terminal com cores ANSI
-│       │   └── navegador_cli.py       # File explorer interativo por teclado e tabela remota
+│       │   ├── mcp_server.py          # Servidor MCP (stdio) opcional para IDEs e agentes
+│       │   ├── navegador_cli.py       # File explorer interativo por teclado e tabela remota
+│       │   └── ui/                    # Interface Web local 127.0.0.1 (servidor, sessões e SPA offline)
 │       │
 │       ├── shared/                    # Utilitários compartilhados
 │       │   ├── __init__.py
@@ -586,7 +617,7 @@ cli/
 │       └── bin/                       # Binários embutidos
 │           └── cfr.jar                # Descompilador CFR
 │
-└── tests/                             # Suíte de testes automatizados (200 testes)
+└── tests/                             # Suíte de testes automatizados (204 testes)
     ├── __init__.py
     ├── helpers.py                     # Fixtures e geradores temporários
     ├── unit/                          # Testes unitários (auditoria, remoto, navegador, etc.)
