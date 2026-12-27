@@ -504,7 +504,6 @@ pip install "safepatch[mcp]"
 | `--analisar-risco` | `--analyze-risk` | `flag` | Ativa análise profunda de contratos/breaking changes Java mesmo sem `--diff`. |
 | `--sem-risco` | `--no-risk` | `flag` | Desativa completamente a análise de risco e impacto. |
 | `--falhar-em-risco` | `--fail-on-risk` | `string` | Encerra com código `2` se o risco geral atingir o nível (`baixo`, `medio`, `alto`, `critico`). |
-| `--sem-auditoria` | `--no-audit` | `flag` | Desativa a gravação da operação no log `~/.safepatch/.auditoria.jsonl`. |
 | `--chave-ssh` | `--ssh-key` | `string` | Caminho para a chave privada SSH (`~/.ssh/id_rsa`, `.pem`). |
 | `--porta-ssh` | `--ssh-port` | `int` | Porta do servidor SSH remoto (padrão: `22`). |
 | `--senha-ssh` | `--ssh-password` | `string` | Senha para autenticação no servidor SSH (se aplicável). |
@@ -568,6 +567,8 @@ cli/
 │       │   ├── comparacao/            # Comparação por conjuntos e filtros glob
 │       │   ├── descompilador/         # Descompilador CFR com subprocess seguro e timeout
 │       │   ├── diff/                  # Motor de unified diff Git (motor_diff.py)
+│       │   ├── git/                   # Rastreabilidade Git por arquivo e por linha (rastreador_git.py)
+│       │   ├── risco/                 # Análise de risco, contratos Java, deps e configs (analisador_risco.py)
 │       │   └── exportadores/          # Exportadores isolados (json, markdown, html)
 │       │
 │       ├── presentation/              # Camada de apresentação e CLI
@@ -585,7 +586,7 @@ cli/
 │       └── bin/                       # Binários embutidos
 │           └── cfr.jar                # Descompilador CFR
 │
-└── tests/                             # Suíte de testes automatizados (199 testes)
+└── tests/                             # Suíte de testes automatizados (200 testes)
     ├── __init__.py
     ├── helpers.py                     # Fixtures e geradores temporários
     ├── unit/                          # Testes unitários (auditoria, remoto, navegador, etc.)

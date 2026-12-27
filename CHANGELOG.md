@@ -7,6 +7,14 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.8.1] - 2026-12-27
+
+### Corrigido
+- **Compatibilidade Python 3.10 em JARs aninhados**: adicionado o adapter `_ArquivoSpoolCompativel` em `ler_entrada_zip_para_spool` (`seguranca_caminhos.py`) fornecendo `.seekable()`, `.readable()` e `.writable()` ausentes em `tempfile.SpooledTemporaryFile` no Python 3.10 ao abrir dependências aninhadas via `zipfile.ZipFile` (`Linux`, `Windows` e `macOS`).
+- **Testes**: adicionado `test_spool_zip_compativel_python310_sem_seekable` (suíte ampliada para 200 testes).
+
+---
+
 ## [1.8.0] - 2026-12-26
 
 ### Adicionado
