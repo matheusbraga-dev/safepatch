@@ -822,10 +822,11 @@ class TestSegurancaRemotaSSH(unittest.TestCase):
             self.assertFalse(any("ControlMaster=auto" in str(a) for a in args_nt))
 
         mock_run.reset_mock()
-        # Simula diretório home curto e seguro em POSIX
+        # Simula diretório home curto e seguro em POSIX (independente de Windows vs Linux/macOS)
         with patch.object(TransporteNativoOpenSSH, "_eh_posix", return_value=True), \
+             patch("safepatch.infrastructure.remoto.transporte_nativo.os.getuid", return_value=1000, create=True), \
              patch("safepatch.infrastructure.remoto.transporte_nativo.Path.home", return_value=Path("/h")), \
-             patch("safepatch.infrastructure.remoto.transporte_nativo.os.lstat", return_value=MagicMock(st_mode=_stat.S_IFDIR | 0o755, st_uid=0)), \
+             patch("safepatch.infrastructure.remoto.transporte_nativo.os.lstat", return_value=MagicMock(st_mode=_stat.S_IFDIR | 0o755, st_uid=1000)), \
              patch("safepatch.infrastructure.remoto.transporte_nativo.os.chmod") as mock_chmod:
             transporte.executar_comando(destino, "ls")
             args_posix = mock_run.call_args[0][0]
@@ -835,13 +836,23 @@ class TestSegurancaRemotaSSH(unittest.TestCase):
             mock_chmod.assert_called_once()
             self.assertEqual(mock_chmod.call_args[0][1], 0o700)
 
-        # Rejeita symlink ou dono diferente sem chamar os.chmod
+        # Rejeita symlink sem chamar os.chmod
         with patch.object(TransporteNativoOpenSSH, "_eh_posix", return_value=True), \
+             patch("safepatch.infrastructure.remoto.transporte_nativo.os.getuid", return_value=1000, create=True), \
              patch("safepatch.infrastructure.remoto.transporte_nativo.Path.home", return_value=Path("/h")), \
-             patch("safepatch.infrastructure.remoto.transporte_nativo.os.lstat", return_value=MagicMock(st_mode=_stat.S_IFLNK | 0o777, st_uid=0)), \
+             patch("safepatch.infrastructure.remoto.transporte_nativo.os.lstat", return_value=MagicMock(st_mode=_stat.S_IFLNK | 0o777, st_uid=1000)), \
              patch("safepatch.infrastructure.remoto.transporte_nativo.os.chmod") as mock_chmod_lnk:
             self.assertIsNone(TransporteNativoOpenSSH._obter_control_path_posix())
             mock_chmod_lnk.assert_not_called()
+
+        # Rejeita diretório pertencente a outro usuário sem chamar os.chmod
+        with patch.object(TransporteNativoOpenSSH, "_eh_posix", return_value=True), \
+             patch("safepatch.infrastructure.remoto.transporte_nativo.os.getuid", return_value=1000, create=True), \
+             patch("safepatch.infrastructure.remoto.transporte_nativo.Path.home", return_value=Path("/h")), \
+             patch("safepatch.infrastructure.remoto.transporte_nativo.os.lstat", return_value=MagicMock(st_mode=_stat.S_IFDIR | 0o700, st_uid=0)), \
+             patch("safepatch.infrastructure.remoto.transporte_nativo.os.chmod") as mock_chmod_uid:
+            self.assertIsNone(TransporteNativoOpenSSH._obter_control_path_posix())
+            mock_chmod_uid.assert_not_called()
 
 
 if __name__ == "__main__":
