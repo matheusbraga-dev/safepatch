@@ -375,6 +375,55 @@ class TestCompararPacotesCasoDeUso(unittest.TestCase):
             self.assertNotIn('class="blame-pill', saida_html_off.read_text(encoding="utf-8"))
             self.assertNotIn("rastreabilidade", json.loads(saida_json_off.read_text(encoding="utf-8"))["modificados"][0])
 
+    def test_fluxo_analise_risco_breaking_change_java_e_desativacao(self):
+        import json
+        import tempfile
+        from tests.helpers import criar_jar_temporario
+        from safepatch.domain.excecoes import PacoteInvalidoError
+
+        base_jar = criar_jar_temporario({
+            "com/ex/Api.java": "package com.ex;\npublic class Api {\n    public void antigo() {}\n}\n",
+        })
+        alvo_jar = criar_jar_temporario({
+            "com/ex/Api.java": "package com.ex;\npublic class Api {\n    public void novo() {}\n}\n",
+        })
+
+        caso = CompararPacotesCasoDeUso(desativar_auditoria=True)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            saida_json = Path(tmp_dir) / "risco.json"
+            rel = caso.executar(
+                ParametrosComparacao(
+                    caminho_base=base_jar,
+                    caminho_alvo=alvo_jar,
+                    analisar_risco=True,
+                    caminho_json=saida_json,
+                )
+            )
+            self.assertIsNotNone(rel.risco)
+            self.assertEqual(rel.risco.nivel_geral, "critico")
+            self.assertTrue(rel.risco.analise_profunda_executada)
+            dados = json.loads(saida_json.read_text(encoding="utf-8"))
+            self.assertEqual(dados["risco"]["nivel_geral"], "critico")
+
+            rel_sem = caso.executar(
+                ParametrosComparacao(
+                    caminho_base=base_jar,
+                    caminho_alvo=alvo_jar,
+                    desativar_risco=True,
+                )
+            )
+            self.assertIsNone(rel_sem.risco)
+
+            with self.assertRaises(PacoteInvalidoError):
+                caso.executar(
+                    ParametrosComparacao(
+                        caminho_base=base_jar,
+                        caminho_alvo=alvo_jar,
+                        desativar_risco=True,
+                        nivel_falha_risco="alto",
+                    )
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

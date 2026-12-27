@@ -32,3 +32,6 @@ class ParametrosComparacao:
     commits_por_linha: bool = False
     desativar_commits_por_linha: bool = False
     url_repo_git: Optional[str] = None
+    analisar_risco: bool = False
+    desativar_risco: bool = False
+    nivel_falha_risco: Optional[str] = None

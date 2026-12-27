@@ -303,6 +303,74 @@ class TestExporters(unittest.TestCase):
         self.assertIn("111aaaa", md_linhas)
         self.assertIn("[`!10`]", md_linhas)
 
+    def test_exportadores_renderizam_painel_risco_dependencias_e_sanitizam_xss(self):
+        from safepatch.domain.modelos import (
+            AchadoRisco,
+            DependenciaAlteradaInfo,
+            ResumoRiscoPacote,
+        )
+
+        risco = ResumoRiscoPacote(
+            nivel_geral="critico",
+            analise_profunda_executada=True,
+            totais_por_nivel={"critico": 1, "alto": 1, "medio": 0, "baixo": 0},
+            achados=(
+                AchadoRisco(
+                    caminho="App.java",
+                    nivel="critico",
+                    categoria="breaking_change",
+                    titulo="Método public removido <script>alert(1)</script>",
+                    detalhe="public void run()",
+                ),
+                AchadoRisco(
+                    caminho="BOOT-INF/lib/bad-2.0.jar",
+                    nivel="alto",
+                    categoria="dependencia",
+                    titulo="Dependência atualizada (major): bad",
+                    detalhe="1.0 -> 2.0",
+                ),
+            ),
+            dependencias=(
+                DependenciaAlteradaInfo(
+                    nome_artefato='bad<img src=x onerror=alert(1)>',
+                    status="atualizada",
+                    nivel_risco="alto",
+                    versao_base="1.0",
+                    versao_alvo="2.0",
+                    tipo_bump="major",
+                    group_id="com.evil",
+                ),
+            ),
+        )
+        rel = RelatorioComparacao(
+            pacote_base="v1.jar",
+            pacote_alvo="v2.jar",
+            modificados=[
+                ArquivoModificadoInfo(
+                    "App.java",
+                    ArquivoInfo("App.java", "h1", 10),
+                    ArquivoInfo("App.java", "h2", 20),
+                )
+            ],
+            risco=risco,
+        )
+
+        dados_json = ExportadorJSON().para_dict(rel)
+        self.assertEqual(dados_json["risco"]["nivel_geral"], "critico")
+        self.assertEqual(dados_json["modificados"][0]["risco"]["nivel"], "critico")
+
+        md = ExportadorMarkdown().para_markdown(rel)
+        self.assertIn("## Análise de Risco e Impacto", md)
+        self.assertIn("### Dependências Alteradas", md)
+
+        html = ExportadorHTML().para_html(rel)
+        self.assertIn("Análise de Risco e Impacto do Patch", html)
+        self.assertIn("Dependências Aninhadas", html)
+        self.assertIn("data-risco-filtro", html)
+        self.assertNotIn("<script>alert(1)</script>", html)
+        self.assertNotIn("<img src=x onerror=alert(1)>", html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+
 
 if __name__ == "__main__":
     unittest.main()

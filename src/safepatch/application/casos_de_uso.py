@@ -5,13 +5,16 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from safepatch.application.dtos import ParametrosComparacao
-from safepatch.domain.excecoes import ArquivoNaoEncontradoError
+from safepatch.domain.excecoes import ArquivoNaoEncontradoError, PacoteInvalidoError
 from safepatch.domain.modelos import (
     CommitGitInfo,
     RastreabilidadeArquivo,
     RelatorioComparacao,
+    ResumoRiscoPacote,
+    normalizar_nivel_risco,
 )
 from safepatch.domain.protocolos import (
+    ProtocoloAnalisadorRisco,
     ProtocoloAuditoria,
     ProtocoloComparador,
     ProtocoloDiferenciador,
@@ -29,6 +32,7 @@ from safepatch.infrastructure.exportadores.exportador_markdown import Exportador
 from safepatch.infrastructure.git.rastreador_git import RastreadorGit
 from safepatch.infrastructure.leitores.leitor_universal import LeitorPacoteUniversal
 from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
+from safepatch.infrastructure.risco.analisador_risco import AnalisadorRiscoPacote
 from safepatch.shared.sanitizacao import mascarar_uri_ssh
 
 CaminhoPath = Union[str, Path]
@@ -51,6 +55,7 @@ class CompararPacotesCasoDeUso:
         auditor: Optional[ProtocoloAuditoria] = None,
         desativar_auditoria: bool = False,
         rastreador_git: Optional[ProtocoloRastreadorGit] = None,
+        analisador_risco: Optional[ProtocoloAnalisadorRisco] = None,
     ):
         self.leitor = leitor or LeitorPacoteUniversal()
         self.motor_diff = motor_diff or MotorDiff()
@@ -72,6 +77,7 @@ class CompararPacotesCasoDeUso:
         )
         self.auditor = auditor if auditor is not None else (None if desativar_auditoria else GravadorAuditoriaJSONL())
         self.rastreador_git = rastreador_git or RastreadorGit(notificador=self.notificador)
+        self.analisador_risco = analisador_risco or AnalisadorRiscoPacote(diferenciador=self.motor_diff)
 
     def _notificar_etapa(self, etapa: str, percentual: float, mensagem: str) -> None:
         """Emite notificação de texto e evento estruturado para a GUI."""
@@ -85,6 +91,16 @@ class CompararPacotesCasoDeUso:
 
     def executar(self, parametros: ParametrosComparacao) -> RelatorioComparacao:
         """Executa o ciclo completo de ingestão, comparação e exportação condicional."""
+        if parametros.desativar_risco and parametros.nivel_falha_risco:
+            raise PacoteInvalidoError(
+                "Combinação inválida: não é permitido usar --sem-risco junto com --falhar-em-risco."
+            )
+        if parametros.nivel_falha_risco is not None and not normalizar_nivel_risco(parametros.nivel_falha_risco):
+            raise PacoteInvalidoError(
+                f"Nível de risco inválido para --falhar-em-risco: '{parametros.nivel_falha_risco}'. "
+                "Use: baixo, medio, alto ou critico."
+            )
+
         auditor = None
         if not parametros.desativar_auditoria:
             if parametros.caminho_auditoria:
@@ -244,6 +260,48 @@ class CompararPacotesCasoDeUso:
                         self.rastreador_git.obter_commits_arquivos(**kwargs_git)
                     )
 
+                # 3c. Análise de Risco e Impacto (estrutural nativa; profunda quando habilitada)
+                if not parametros.desativar_risco:
+                    analise_profunda = bool(
+                        parametros.analisar_risco
+                        or parametros.nivel_falha_risco
+                        or parametros.incluir_diff
+                        or any(
+                            m.base.eh_fonte_java or m.alvo.eh_fonte_java
+                            for m in relatorio.modificados
+                        )
+                    )
+                    if analise_profunda and relatorio.modificados:
+                        pre_aquecer = getattr(self.motor_diff, "pre_aquecer_descompilacao", None)
+                        if callable(pre_aquecer):
+                            pre_aquecer(
+                                base_path,
+                                [
+                                    m.base.caminho
+                                    for m in relatorio.modificados
+                                    if not m.base.eh_fonte_java
+                                    and m.base.caminho.endswith(".class")
+                                    and "/lib/" not in f"/{m.base.caminho.lower()}"
+                                ],
+                            )
+                            pre_aquecer(
+                                alvo_path,
+                                [
+                                    m.alvo.caminho
+                                    for m in relatorio.modificados
+                                    if not m.alvo.eh_fonte_java
+                                    and m.alvo.caminho.endswith(".class")
+                                    and "/lib/" not in f"/{m.alvo.caminho.lower()}"
+                                ],
+                            )
+                    self._notificar_etapa("risco", 86.0, "Avaliando risco e impacto do patch...")
+                    relatorio.risco = self.analisador_risco.analisar(
+                        relatorio,
+                        caminho_base=base_path,
+                        caminho_alvo=alvo_path,
+                        analise_profunda=analise_profunda,
+                    )
+
                 # 4. Exportações condicionais
                 if parametros.caminho_json or parametros.caminho_md or parametros.caminho_html:
                     pre_aquecer = getattr(self.motor_diff, "pre_aquecer_descompilacao", None)
@@ -332,6 +390,8 @@ class CompararPacotesCasoDeUso:
                             "total_inalterados": relatorio.total_inalterados,
                             "arquivos_modificados": [m.caminho for m in relatorio.modificados],
                             "tem_conflitos": relatorio.tem_conflitos,
+                            "risco_geral": relatorio.risco.nivel_geral if isinstance(relatorio.risco, ResumoRiscoPacote) else "desativado",
+                            "totais_risco": dict(relatorio.risco.totais_por_nivel) if isinstance(relatorio.risco, ResumoRiscoPacote) else {},
                         },
                         sucesso=True,
                     )

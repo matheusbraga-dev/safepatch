@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 from safepatch.domain.modelos import (
+    AchadoRisco,
     CommitGitInfo,
     LinhaDiffRastreada,
     RastreabilidadeArquivo,
     RelatorioComparacao,
+    ResumoRiscoPacote,
 )
 from safepatch.domain.protocolos import ProtocoloDiferenciador, ProtocoloExportador
 from safepatch.infrastructure.diff.motor_diff import MotorDiff
@@ -22,6 +24,21 @@ from safepatch.shared.sanitizacao import (
 )
 
 CaminhoPath = Union[str, Path]
+
+_CLASSE_RISCO_ALLOWLIST: Dict[str, str] = {
+    "critico": "risco-critico",
+    "alto": "risco-alto",
+    "medio": "risco-medio",
+    "baixo": "risco-baixo",
+    "nenhum": "risco-nenhum",
+}
+_ROTULO_RISCO_ALLOWLIST: Dict[str, str] = {
+    "critico": "CRÍTICO",
+    "alto": "ALTO",
+    "medio": "MÉDIO",
+    "baixo": "BAIXO",
+    "nenhum": "NENHUM",
+}
 
 
 class ExportadorHTML(ProtocoloExportador):
@@ -236,6 +253,112 @@ class ExportadorHTML(ProtocoloExportador):
         linhas_html.append("</div>")
         return "\n".join(linhas_html)
 
+    @staticmethod
+    def _classe_e_rotulo_risco(nivel: str) -> Tuple[str, str]:
+        chave = nivel if nivel in _CLASSE_RISCO_ALLOWLIST else "nenhum"
+        return _CLASSE_RISCO_ALLOWLIST[chave], _ROTULO_RISCO_ALLOWLIST[chave]
+
+    @classmethod
+    def _renderizar_bloco_risco_arquivo(
+        cls, risco: Optional[ResumoRiscoPacote], caminho: str
+    ) -> Tuple[str, str]:
+        """Retorna (nivel_normalizado, html_badge_e_motivos) para a linha do arquivo."""
+        if risco is None:
+            return "nenhum", ""
+        achados = risco.achados_do_arquivo(caminho)
+        if not achados:
+            return "nenhum", ""
+        maior = risco.maior_nivel_arquivo(caminho)
+        classe_css, rotulo = cls._classe_e_rotulo_risco(maior)
+        itens_html = "".join(
+            f'<li><span class="badge-risco {cls._classe_e_rotulo_risco(a.nivel)[0]}">'
+            f"{escapar_html(cls._classe_e_rotulo_risco(a.nivel)[1])}</span> "
+            f"<strong>{escapar_html(a.titulo)}</strong>"
+            + (f" — <code>{escapar_html(a.detalhe)}</code>" if a.detalhe else "")
+            + "</li>"
+            for a in achados[:6]
+        )
+        bloco = (
+            f' <span class="badge-risco {classe_css}" title="Maior severidade detectada neste arquivo">{escapar_html(rotulo)}</span>'
+            f'<ul class="risco-motivos">{itens_html}</ul>'
+        )
+        return (maior if maior in _CLASSE_RISCO_ALLOWLIST else "nenhum"), bloco
+
+    @classmethod
+    def _renderizar_painel_risco(cls, risco: Optional[ResumoRiscoPacote]) -> str:
+        """Renderiza o Painel Executivo de Risco e filtros por severidade."""
+        if risco is None:
+            return ""
+        classe_geral, rotulo_geral = cls._classe_e_rotulo_risco(risco.nivel_geral)
+        totais = risco.totais_por_nivel
+        c_crit = int(totais.get("critico", 0))
+        c_alto = int(totais.get("alto", 0))
+        c_med = int(totais.get("medio", 0))
+        c_baix = int(totais.get("baixo", 0))
+        modo_txt = "Análise profunda (contratos Java + estrutural)" if risco.analise_profunda_executada else "Análise estrutural (configs, SQL, segurança e dependências)"
+        return f"""
+        <section class="painel-risco">
+            <div class="painel-risco-topo">
+                <div>
+                    <h2>Análise de Risco e Impacto do Patch</h2>
+                    <p class="meta">{escapar_html(modo_txt)} · {len(risco.achados)} achado(s) · {len(risco.dependencias)} dependência(s) analisada(s)</p>
+                </div>
+                <div class="risco-geral-box">
+                    <span class="risco-geral-label">Risco Geral</span>
+                    <span class="badge-risco {classe_geral} badge-risco-lg">{escapar_html(rotulo_geral)}</span>
+                </div>
+            </div>
+            <div class="risco-contadores">
+                <button type="button" class="btn-risco ativo" data-risco-filtro="todos">Todos os riscos</button>
+                <button type="button" class="btn-risco risco-critico" data-risco-filtro="critico">Crítico ({c_crit})</button>
+                <button type="button" class="btn-risco risco-alto" data-risco-filtro="alto">Alto ({c_alto})</button>
+                <button type="button" class="btn-risco risco-medio" data-risco-filtro="medio">Médio ({c_med})</button>
+                <button type="button" class="btn-risco risco-baixo" data-risco-filtro="baixo">Baixo ({c_baix})</button>
+            </div>
+        </section>
+        """
+
+    @classmethod
+    def _renderizar_secao_dependencias(cls, risco: Optional[ResumoRiscoPacote]) -> str:
+        """Renderiza tabela dedicada de dependências aninhadas (BOOT-INF/lib, WEB-INF/lib)."""
+        if risco is None or not risco.dependencias:
+            return ""
+        linhas = []
+        for dep in risco.dependencias:
+            classe_css, rotulo = cls._classe_e_rotulo_risco(dep.nivel_risco)
+            grupo = f"<br><small style='color:var(--text-muted)'>{escapar_html(dep.group_id)}</small>" if dep.group_id else ""
+            linhas.append(
+                "<tr>"
+                f"<td><code>{escapar_html(dep.nome_artefato)}</code>{grupo}</td>"
+                f"<td>{escapar_html(dep.status)}</td>"
+                f"<td><code>{escapar_html(dep.versao_base or '—')}</code></td>"
+                f"<td><code>{escapar_html(dep.versao_alvo or '—')}</code></td>"
+                f"<td>{escapar_html(dep.tipo_bump or '—')}</td>"
+                f"<td><span class='badge-risco {classe_css}'>{escapar_html(rotulo)}</span></td>"
+                "</tr>"
+            )
+        corpo = "".join(linhas)
+        return f"""
+        <section class="secao-dependencias">
+            <h2>[📦] Dependências Aninhadas ({len(risco.dependencias)})</h2>
+            <div class="table-responsive">
+                <table>
+                    <colgroup>
+                        <col style="width: 32%;"><col style="width: 14%;"><col style="width: 16%;">
+                        <col style="width: 16%;"><col style="width: 10%;"><col style="width: 12%;">
+                    </colgroup>
+                    <thead>
+                        <tr>
+                            <th>Artefato</th><th>Status</th><th>Versão Base</th>
+                            <th>Versão Alvo</th><th>Bump</th><th>Risco</th>
+                        </tr>
+                    </thead>
+                    <tbody>{corpo}</tbody>
+                </table>
+            </div>
+        </section>
+        """
+
     def para_html(
         self,
         relatorio: RelatorioComparacao,
@@ -296,10 +419,11 @@ class ExportadorHTML(ProtocoloExportador):
 
             commits_arq = relatorio.commits_por_arquivo.get(m.caminho) or []
             commits_row = self._renderizar_linha_commits(caminho_escapado, commits_arq, "modificados", colspan=6)
+            risco_arq, risco_html = self._renderizar_bloco_risco_arquivo(relatorio.risco, m.caminho)
 
             modificados_html += f"""
-            <tr class="data-row" data-tipo="modificados" data-caminho="{caminho_escapado}">
-                <td class="col-file"><code title="{caminho_escapado}">{caminho_escapado}</code>{rotulo_origem}</td>
+            <tr class="data-row" data-tipo="modificados" data-risco="{risco_arq}" data-caminho="{caminho_escapado}">
+                <td class="col-file"><code title="{caminho_escapado}">{caminho_escapado}</code>{risco_html}{rotulo_origem}</td>
                 <td>{m.base.tamanho_formatado}</td>
                 <td>{m.alvo.tamanho_formatado}</td>
                 <td>{badge_delta}</td>
@@ -334,10 +458,11 @@ class ExportadorHTML(ProtocoloExportador):
 
             commits_arq = relatorio.commits_por_arquivo.get(a.caminho) or []
             commits_row = self._renderizar_linha_commits(caminho_escapado, commits_arq, "adicionados", colspan=3)
+            risco_arq, risco_html = self._renderizar_bloco_risco_arquivo(relatorio.risco, a.caminho)
 
             adicionados_html += f"""
-            <tr class="data-row" data-tipo="adicionados" data-caminho="{caminho_escapado}">
-                <td class="col-file"><code title="{caminho_escapado}">{caminho_escapado}</code></td>
+            <tr class="data-row" data-tipo="adicionados" data-risco="{risco_arq}" data-caminho="{caminho_escapado}">
+                <td class="col-file"><code title="{caminho_escapado}">{caminho_escapado}</code>{risco_html}</td>
                 <td>{a.tamanho_formatado}</td>
                 <td><code title="{escapar_html(a.hash_sha256)}">{escapar_html(a.hash_sha256[:10])}...</code></td>
             </tr>
@@ -369,10 +494,11 @@ class ExportadorHTML(ProtocoloExportador):
 
             commits_arq = relatorio.commits_por_arquivo.get(r.caminho) or []
             commits_row = self._renderizar_linha_commits(caminho_escapado, commits_arq, "removidos", colspan=3)
+            risco_arq, risco_html = self._renderizar_bloco_risco_arquivo(relatorio.risco, r.caminho)
 
             removidos_html += f"""
-            <tr class="data-row" data-tipo="removidos" data-caminho="{caminho_escapado}">
-                <td class="col-file"><code title="{caminho_escapado}">{caminho_escapado}</code></td>
+            <tr class="data-row" data-tipo="removidos" data-risco="{risco_arq}" data-caminho="{caminho_escapado}">
+                <td class="col-file"><code title="{caminho_escapado}">{caminho_escapado}</code>{risco_html}</td>
                 <td>{r.tamanho_formatado}</td>
                 <td><code title="{escapar_html(r.hash_sha256)}">{escapar_html(r.hash_sha256[:10])}...</code></td>
             </tr>
@@ -433,6 +559,8 @@ class ExportadorHTML(ProtocoloExportador):
             else ""
         )
 
+        painel_risco_html = self._renderizar_painel_risco(relatorio.risco)
+        secao_dependencias_html = self._renderizar_secao_dependencias(relatorio.risco)
         commits_db_json = escapar_json_para_html(json.dumps(commits_db, ensure_ascii=False))
 
         return f"""<!DOCTYPE html>
@@ -542,6 +670,84 @@ class ExportadorHTML(ProtocoloExportador):
         }}
         .badge-danger {{ background: rgba(248, 113, 113, 0.2); color: var(--danger); }}
         .badge-info {{ background: rgba(56, 189, 248, 0.2); color: var(--primary); }}
+        .painel-risco {{
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.25rem 1.5rem;
+            margin-bottom: 1.5rem;
+        }}
+        .painel-risco-topo {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 1rem;
+            margin-bottom: 1rem;
+        }}
+        .painel-risco-topo h2 {{ margin-bottom: 0.25rem; }}
+        .risco-geral-box {{
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+        }}
+        .risco-geral-label {{
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            font-weight: 700;
+        }}
+        .badge-risco {{
+            display: inline-block;
+            padding: 0.14rem 0.5rem;
+            border-radius: 999px;
+            font-size: 0.7rem;
+            font-weight: 700;
+            letter-spacing: 0.03em;
+            border: 1px solid transparent;
+            vertical-align: middle;
+        }}
+        .badge-risco-lg {{
+            padding: 0.3rem 0.85rem;
+            font-size: 0.85rem;
+        }}
+        .risco-critico {{ background: rgba(239, 68, 68, 0.2); color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); }}
+        .risco-alto {{ background: rgba(249, 115, 22, 0.2); color: #fdba74; border-color: rgba(249, 115, 22, 0.45); }}
+        .risco-medio {{ background: rgba(250, 204, 21, 0.16); color: #fde047; border-color: rgba(250, 204, 21, 0.4); }}
+        .risco-baixo {{ background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }}
+        .risco-nenhum {{ background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.3); }}
+        .risco-contadores {{
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+        }}
+        .btn-risco {{
+            background: rgba(148, 163, 184, 0.1);
+            color: var(--text-muted);
+            border: 1px solid var(--border);
+            padding: 0.35rem 0.75rem;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+        }}
+        .btn-risco.ativo {{
+            background: var(--primary);
+            color: #0b1120;
+            border-color: var(--primary);
+        }}
+        .risco-motivos {{
+            list-style: none;
+            margin: 0.4rem 0 0 0;
+            padding: 0;
+            font-size: 0.77rem;
+            color: var(--text-muted);
+            white-space: normal;
+            display: flex;
+            flex-direction: column;
+            gap: 0.2rem;
+        }}
         .diff-row td {{
             padding: 0 1rem 1rem 1rem !important;
             border-bottom: 2px solid var(--border);
@@ -956,6 +1162,8 @@ class ExportadorHTML(ProtocoloExportador):
             </div>
         </div>
 
+        {painel_risco_html}
+
         <div class="search-filter-box">
             <div class="search-wrapper">
                 <input type="text" id="filtro-busca" placeholder="🔍 Filtrar por nome do arquivo ou pacote (ex: UserDTO, .xml, service)..." autocomplete="off" />
@@ -973,6 +1181,7 @@ class ExportadorHTML(ProtocoloExportador):
             Nenhum arquivo encontrado para o filtro atual.
         </div>
 
+        {secao_dependencias_html}
         {secao_modificados}
         {secao_adicionados}
         {secao_removidos}
@@ -989,6 +1198,7 @@ class ExportadorHTML(ProtocoloExportador):
         document.addEventListener("DOMContentLoaded", function() {{
             const inputBusca = document.getElementById("filtro-busca");
             const botoes = document.querySelectorAll(".btn-filtro");
+            const botoesRisco = document.querySelectorAll(".btn-risco");
             const statusFiltro = document.getElementById("status-filtro");
             const emptyState = document.getElementById("empty-state");
             const popover = document.getElementById("sp-blame-popover");
@@ -998,6 +1208,7 @@ class ExportadorHTML(ProtocoloExportador):
                 try {{ commitsDb = JSON.parse(dbEl.textContent); }} catch (e) {{ commitsDb = {{}}; }}
             }}
             let tipoAtivo = "todos";
+            let riscoAtivo = "todos";
 
             function atualizarVisualizacao() {{
                 const termo = (inputBusca.value || "").trim().toLowerCase();
@@ -1007,9 +1218,11 @@ class ExportadorHTML(ProtocoloExportador):
                 linhas.forEach(linha => {{
                     const caminho = (linha.getAttribute("data-caminho") || "").toLowerCase();
                     const tipo = linha.getAttribute("data-tipo") || "";
+                    const riscoLinha = linha.getAttribute("data-risco") || "nenhum";
                     const matchTipo = (tipoAtivo === "todos" || tipo === tipoAtivo);
+                    const matchRisco = (riscoAtivo === "todos" || riscoLinha === riscoAtivo);
                     const matchTermo = !termo || caminho.includes(termo);
-                    const exibir = matchTipo && matchTermo;
+                    const exibir = matchTipo && matchRisco && matchTermo;
 
                     linha.style.display = exibir ? "" : "none";
                     let sib = linha.nextElementSibling;
@@ -1043,6 +1256,15 @@ class ExportadorHTML(ProtocoloExportador):
                     botoes.forEach(b => b.classList.remove("ativo"));
                     this.classList.add("ativo");
                     tipoAtivo = this.getAttribute("data-tipo") || "todos";
+                    atualizarVisualizacao();
+                }});
+            }});
+
+            botoesRisco.forEach(btn => {{
+                btn.addEventListener("click", function() {{
+                    botoesRisco.forEach(b => b.classList.remove("ativo"));
+                    this.classList.add("ativo");
+                    riscoAtivo = this.getAttribute("data-risco-filtro") || "todos";
                     atualizarVisualizacao();
                 }});
             }});

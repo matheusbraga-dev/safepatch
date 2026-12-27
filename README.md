@@ -32,7 +32,8 @@ Zero dependências externas: construída exclusivamente com a **biblioteca padr�
   * Registra operações de auditoria, diff e deploy em log imutável append-only JSONL (`~/.safepatch/.auditoria.jsonl`) com timestamp UTC, usuário, máquina e hashes.
   * No Windows, define automaticamente o atributo de sistema de arquivo oculto. Consulta rápida via `--listar-auditoria`.
 * 💡 **Comparação Direta com Código-Fonte (`.java` vs `.class`) e Fat JARs (`BOOT-INF` / `WEB-INF`)**: Audite alterações feitas na sua IDE diretamente contra o `.jar`/`.war` de produção **sem precisar compilar ou rodar build** (`mvn package`, `gradle build`). O SafePatch pareia automaticamente pacotes Spring Boot/WAR (`BOOT-INF/classes/`, `WEB-INF/classes/`), suprime ruídos do descompilador e gera o diff limpo do que mudou em qualquer direção (`.jar` ↔ `.java`).
-* 🔀 **Correlação Exata com Histórico Git (`--com-commits` + `git blame`)**: Cruza os arquivos e trechos modificados com o repositório Git local via `git blame --porcelain`, apontando **qual commit exato** (ou alteração local não commitada `WORKING`) introduziu as linhas divergentes, com destaque `[MODIFICOU O DIFF · N linha(s)]` no Console, Markdown, HTML, JSON e no servidor MCP.
+* 🔀 **Correlação Exata e Rastreabilidade por Linha no Git (`--com-commits`, `--commits-por-linha`)**: Cruza arquivos modificados, adicionados e **removidos** com o histórico Git (`git blame`, `git log -p --follow` e `-S`), identificando **quem introduziu, modificou ou removeu cada trecho** — inclusive o commit que originalmente introduziu linhas removidas — além de links para o **Commit** e **Merge/Pull Request** (GitLab, GitHub, Bitbucket e Azure DevOps) no HTML, JSON, Markdown, Console e servidor MCP.
+* 🚦 **Análise de Risco e Impacto de Patch (`--analisar-risco`, `--falhar-em-risco`)**: Classifica mudanças em `CRÍTICO`, `ALTO`, `MÉDIO` e `BAIXO` detectando **breaking changes de contratos Java** (métodos/construtores/campos públicos removidos ou alterados, redução de visibilidade, interfaces removidas), **dependências aninhadas** (`BOOT-INF/lib/*.jar`, `WEB-INF/lib/*.jar` com *major/minor/patch bump*) e arquivos sensíveis (migrations SQL, certificados, scripts e alterações de chaves em `.properties`/`.yml`/`*.xml` sem expor segredos).
 * 🧩 **Servidor MCP Integrado para IDEs e Agentes (`safepatch[mcp]`)**: Expõe ferramentas nativas para Antigravity, Cursor, VS Code e Claude Desktop compararem artefatos com fontes locais, gerarem relatórios e rastrearem commits via `git blame`.
 * 📁 **Suporte Híbrido a Pacotes, Pastas e Fontes**: Aceita arquivos `.jar`, `.war`, `.zip`, **pastas compiladas** (`target/classes`), **pastas de código-fonte** (`src/main/java`, `.`) ou arquivos `.java` individuais.
 * 🔒 **Verificação de Integridade (SHA-256)**: Compara o hash SHA-256 de cada arquivo interno para garantir a detecção exata de modificações lógicas, mesmo quando as datas de modificação ou atributos forem alterados.
@@ -48,7 +49,7 @@ Zero dependências externas: construída exclusivamente com a **biblioteca padr�
   * **Console (Terminal)**: Colorido via ANSI com modo compacto ou verboso (`--verbose`).
   * **JSON (`--json`)**: Estruturado com metadados e totais, ideal para integrações e APIs.
   * **Markdown (`--markdown / --md`)**: Tabelas e diffs prontas para documentação ou Pull Requests.
-  * **HTML Interativo (`--html`)**: Dashboard visual moderno e responsivo com **campo de busca instantânea**, filtros rápidos por categoria (Modificados, Adicionados, Removidos) e diffs embutidos, 100% offline (zero CDNs externas).
+  * **HTML Interativo (`--html`)**: Dashboard visual moderno e responsivo com **campo de busca instantânea**, filtros rápidos por categoria (Modificados, Adicionados, Removidos), **coluna lateral de autoria estilo *Git Blame*** (agrupada por blocos, com diferenciação visual de código adicionado/modificado/removido e *popover* interativo com histórico completo e links para Commit/MR), 100% offline (zero CDNs externas).
 * 🤖 **Pronto para CI/CD (`--fail-on-conflict`)**: Retorna código de saída `2` se detectar arquivos conflitantes/modificados, permitindo travar esteiras de deploy indesejadas.
 
 ---
@@ -464,11 +465,11 @@ pip install "safepatch[mcp]"
 *(Também pode ser iniciado via `python -m safepatch --mcp --mcp-raiz /caminho/do/seu/workspace`.)*
 
 **Ferramentas (Tools) disponíveis:**
-* `comparar_pacotes`: Compara dois pacotes, diretórios compilados ou código-fonte `.java` retornando totais e listas resumidas (`limite` padrão: `50`), com suporte opcional a `incluir_commits`, `limite_commits` e `caminho_repo_git` (incluindo atribuição via `git blame`).
-* `obter_diff_arquivo`: Gera o diff unificado (inclusive Java descompilado via CFR) de uma classe/arquivo específico e, com `incluir_commits=true`, retorna também os commits exatos (`origem_diff` / `linhas_no_diff`) associados ao trecho.
-* `gerar_relatorio`: Exporta o relatório completo em `html`, `json` ou `markdown` dentro do diretório permitido, aceitando `incluir_commits`, `limite_commits` e `caminho_repo_git`.
+* `comparar_pacotes`: Compara dois pacotes, diretórios compilados ou código-fonte `.java` retornando totais, listas resumidas (`limite` padrão: `50`) e o resumo de `risco` (incluindo `dependencias` e achados por arquivo), com suporte opcional a `incluir_commits`, `limite_commits`, `caminho_repo_git`, `desativar_commits_por_linha`, `url_repo_git`, `analisar_risco` e `desativar_risco`.
+* `obter_diff_arquivo`: Gera o diff unificado (inclusive Java descompilado via CFR) de uma classe/arquivo específico e, com `incluir_commits=true`, retorna os `commits` enriquecidos (com `url_commit`, `mr_id`, `mr_titulo` e `url_mr`) e a `rastreabilidade` linha a linha por padrão (`incluir_rastreabilidade_linhas=true`, com suporte opcional a `url_repo_git`).
+* `gerar_relatorio`: Exporta o relatório completo em `html`, `json` ou `markdown` dentro do diretório permitido, aceitando `incluir_commits`, `limite_commits`, `caminho_repo_git`, `commits_por_linha`, `desativar_commits_por_linha`, `url_repo_git`, `analisar_risco` e `desativar_risco`, retornando também `risco_geral` e `totais_risco`.
 * `consultar_auditoria`: Lê os registros recentes de `~/.safepatch/.auditoria.jsonl`.
-* `rastrear_commits`: Rastreia os commits Git associados às classes ou arquivos alterados; ao informar `caminho_base` + `caminho_alvo` ou `diffs_por_arquivo`, executa atribuição exata via `git blame` (`origem_diff: true` e `linhas_no_diff`).
+* `rastrear_commits`: Rastreia os commits Git associados às classes ou arquivos alterados; ao informar `caminho_base` + `caminho_alvo` ou `diffs_por_arquivo`, executa atribuição exata via `git blame`, suportando também `incluir_rastreabilidade_linhas=true` (retorna `rastreabilidade_por_arquivo` com origem de linhas adicionadas, modificadas e removidas) e `url_repo_git`.
 
 > **Segurança**: Na v1, as ferramentas MCP operam exclusivamente em arquivos locais (destinos SSH são bloqueados) e respeitam o confinamento opcional de `--mcp-raiz` / `SAFEPATCH_MCP_ROOT`.
 
@@ -500,6 +501,9 @@ pip install "safepatch[mcp]"
 | `--commits-por-linha` | `--line-commits` | `flag` | Ativa rastreabilidade linha a linha também em Markdown e Console (implica `--com-commits`). |
 | `--sem-commits-por-linha` | `--no-line-commits` | `flag` | Desativa rastreabilidade por linha inclusive nos relatórios HTML e JSON. |
 | `--url-repo-git` | `--git-repo-url` | `string` | URL web base do repositório Git para montar links de commits e MRs (sobrescreve `origin`). |
+| `--analisar-risco` | `--analyze-risk` | `flag` | Ativa análise profunda de contratos/breaking changes Java mesmo sem `--diff`. |
+| `--sem-risco` | `--no-risk` | `flag` | Desativa completamente a análise de risco e impacto. |
+| `--falhar-em-risco` | `--fail-on-risk` | `string` | Encerra com código `2` se o risco geral atingir o nível (`baixo`, `medio`, `alto`, `critico`). |
 | `--sem-auditoria` | `--no-audit` | `flag` | Desativa a gravação da operação no log `~/.safepatch/.auditoria.jsonl`. |
 | `--chave-ssh` | `--ssh-key` | `string` | Caminho para a chave privada SSH (`~/.ssh/id_rsa`, `.pem`). |
 | `--porta-ssh` | `--ssh-port` | `int` | Porta do servidor SSH remoto (padrão: `22`). |
@@ -581,7 +585,7 @@ cli/
 │       └── bin/                       # Binários embutidos
 │           └── cfr.jar                # Descompilador CFR
 │
-└── tests/                             # Suíte de testes automatizados (190 testes)
+└── tests/                             # Suíte de testes automatizados (199 testes)
     ├── __init__.py
     ├── helpers.py                     # Fixtures e geradores temporários
     ├── unit/                          # Testes unitários (auditoria, remoto, navegador, etc.)

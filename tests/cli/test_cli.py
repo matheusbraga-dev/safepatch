@@ -701,6 +701,54 @@ class TestCLI(unittest.TestCase):
             self.assertFalse(mock_sem_linhas.call_args[1]["incluir_linhas"])
             self.assertIsNone(mock_sem_linhas.call_args[1]["rastreabilidade_saida"])
 
+        # 11. --analisar-risco, --sem-risco e --fail-on-risk (exit code 2 e erro em conflito)
+        with tempfile.TemporaryDirectory() as tmp_risco:
+            dir_v1 = Path(tmp_risco) / "v1"
+            dir_v2 = Path(tmp_risco) / "v2"
+            (dir_v1 / "com" / "ex").mkdir(parents=True)
+            (dir_v2 / "com" / "ex").mkdir(parents=True)
+            (dir_v1 / "com" / "ex" / "Srv.java").write_text("public class Srv { public void a() {} }\n", encoding="utf-8")
+            (dir_v2 / "com" / "ex" / "Srv.java").write_text("public class Srv { public void b() {} }\n", encoding="utf-8")
+
+            with patch("sys.stdout", new_callable=io.StringIO) as out_risco, \
+                 patch("sys.stderr", new_callable=io.StringIO):
+                cod_risco = executar_cli([
+                    "comparar",
+                    str(dir_v1),
+                    str(dir_v2),
+                    "--analisar-risco",
+                    "--fail-on-risk", "alto",
+                    "--json", "-",
+                ])
+                self.assertEqual(cod_risco, 2)
+                json_risco = json.loads(out_risco.getvalue())
+                self.assertEqual(json_risco["risco"]["nivel_geral"], "critico")
+
+            with patch("sys.stdout", new_callable=io.StringIO) as out_sem_risco, \
+                 patch("sys.stderr", new_callable=io.StringIO):
+                cod_sem_risco = executar_cli([
+                    "comparar",
+                    str(dir_v1),
+                    str(dir_v2),
+                    "--sem-risco",
+                    "--json", "-",
+                ])
+                self.assertEqual(cod_sem_risco, 0)
+                self.assertNotIn("risco", json.loads(out_sem_risco.getvalue()))
+
+            with patch("sys.stdout", new_callable=io.StringIO) as out_conf_risco, \
+                 patch("sys.stderr", new_callable=io.StringIO):
+                cod_conf = executar_cli([
+                    "comparar",
+                    str(dir_v1),
+                    str(dir_v2),
+                    "--sem-risco",
+                    "--fail-on-risk", "alto",
+                    "--json", "-",
+                ])
+                self.assertEqual(cod_conf, 1)
+                self.assertEqual(json.loads(out_conf_risco.getvalue())["status"], "erro")
+
 
 if __name__ == "__main__":
     unittest.main()

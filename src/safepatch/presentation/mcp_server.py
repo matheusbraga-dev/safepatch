@@ -65,6 +65,8 @@ def executar_comparar_pacotes(
     caminho_repo_git: Optional[str] = None,
     desativar_commits_por_linha: bool = False,
     url_repo_git: Optional[str] = None,
+    analisar_risco: bool = False,
+    desativar_risco: bool = False,
     raiz_permitida: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Compara dois pacotes/diretórios/fontes locais retornando resumo estruturado para contexto de LLM."""
@@ -87,8 +89,19 @@ def executar_comparar_pacotes(
         caminho_repo_git=repo_git,
         desativar_commits_por_linha=desativar_commits_por_linha,
         url_repo_git=url_repo_validada,
+        analisar_risco=analisar_risco,
+        desativar_risco=desativar_risco,
     )
     relatorio = caso_de_uso.executar(parametros)
+
+    def _anexar_risco(item: Dict[str, Any], caminho_arq: str) -> None:
+        if relatorio.risco is not None:
+            achados_arq = relatorio.risco.achados_do_arquivo(caminho_arq)
+            if achados_arq:
+                item["risco"] = {
+                    "nivel": relatorio.risco.maior_nivel_arquivo(caminho_arq),
+                    "achados": [a.to_dict() for a in achados_arq],
+                }
 
     def _serializar_modificado(m: Any) -> Dict[str, Any]:
         item: Dict[str, Any] = {
@@ -103,6 +116,7 @@ def executar_comparar_pacotes(
         commits_arq = relatorio.commits_por_arquivo.get(m.caminho)
         if commits_arq:
             item["commits"] = [c.to_dict() for c in commits_arq]
+        _anexar_risco(item, m.caminho)
         return item
 
     def _serializar_adicionado(a: Any) -> Dict[str, Any]:
@@ -110,6 +124,7 @@ def executar_comparar_pacotes(
         commits_arq = relatorio.commits_por_arquivo.get(a.caminho)
         if commits_arq:
             item["commits"] = [c.to_dict() for c in commits_arq]
+        _anexar_risco(item, a.caminho)
         return item
 
     def _serializar_removido(r: Any) -> Dict[str, Any]:
@@ -117,6 +132,7 @@ def executar_comparar_pacotes(
         commits_arq = relatorio.commits_por_arquivo.get(r.caminho)
         if commits_arq:
             item["commits"] = [c.to_dict() for c in commits_arq]
+        _anexar_risco(item, r.caminho)
         return item
 
     modificados = [_serializar_modificado(m) for m in relatorio.modificados[:limite_efetivo]]
@@ -129,7 +145,7 @@ def executar_comparar_pacotes(
         or len(relatorio.removidos) > limite_efetivo
     )
 
-    return {
+    resposta_comp: Dict[str, Any] = {
         "pacote_base": relatorio.pacote_base,
         "pacote_alvo": relatorio.pacote_alvo,
         "tem_conflitos": relatorio.tem_conflitos,
@@ -146,6 +162,9 @@ def executar_comparar_pacotes(
         "adicionados": adicionados,
         "removidos": removidos,
     }
+    if relatorio.risco is not None:
+        resposta_comp["risco"] = relatorio.risco.to_dict()
+    return resposta_comp
 
 
 def executar_obter_diff_arquivo(
@@ -215,6 +234,8 @@ def executar_gerar_relatorio(
     commits_por_linha: bool = False,
     desativar_commits_por_linha: bool = False,
     url_repo_git: Optional[str] = None,
+    analisar_risco: bool = False,
+    desativar_risco: bool = False,
     raiz_permitida: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Gera relatório completo em arquivo (html, json ou markdown) validando caminhos locais."""
@@ -248,10 +269,12 @@ def executar_gerar_relatorio(
         commits_por_linha=commits_por_linha,
         desativar_commits_por_linha=desativar_commits_por_linha,
         url_repo_git=url_repo_validada,
+        analisar_risco=analisar_risco,
+        desativar_risco=desativar_risco,
     )
     relatorio = caso_de_uso.executar(parametros)
 
-    return {
+    resp_rel: Dict[str, Any] = {
         "status": "sucesso",
         "formato": fmt,
         "caminho_saida": str(saida),
@@ -264,6 +287,10 @@ def executar_gerar_relatorio(
             "ignorados": relatorio.total_ignorados,
         },
     }
+    if relatorio.risco is not None:
+        resp_rel["risco_geral"] = relatorio.risco.nivel_geral
+        resp_rel["totais_risco"] = dict(relatorio.risco.totais_por_nivel)
+    return resp_rel
 
 
 def executar_consultar_auditoria(
@@ -354,6 +381,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
         caminho_repo_git: Optional[str] = None,
         desativar_commits_por_linha: bool = False,
         url_repo_git: Optional[str] = None,
+        analisar_risco: bool = False,
+        desativar_risco: bool = False,
     ) -> Dict[str, Any]:
         """Compara pacotes (.jar, .war, .zip), pastas compiladas ou código-fonte .java."""
         return executar_comparar_pacotes(
@@ -368,6 +397,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
             caminho_repo_git=caminho_repo_git,
             desativar_commits_por_linha=desativar_commits_por_linha,
             url_repo_git=url_repo_git,
+            analisar_risco=analisar_risco,
+            desativar_risco=desativar_risco,
             raiz_permitida=raiz_path,
         )
 
@@ -413,6 +444,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
         commits_por_linha: bool = False,
         desativar_commits_por_linha: bool = False,
         url_repo_git: Optional[str] = None,
+        analisar_risco: bool = False,
+        desativar_risco: bool = False,
     ) -> Dict[str, Any]:
         """Gera relatório completo da comparação em arquivo (html, json ou markdown)."""
         return executar_gerar_relatorio(
@@ -430,6 +463,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
             commits_por_linha=commits_por_linha,
             desativar_commits_por_linha=desativar_commits_por_linha,
             url_repo_git=url_repo_git,
+            analisar_risco=analisar_risco,
+            desativar_risco=desativar_risco,
             raiz_permitida=raiz_path,
         )
 

@@ -6,22 +6,31 @@ from typing import Any, Optional, Sequence
 from urllib.parse import urlparse
 
 _REGEX_URI_CREDENCIAIS = re.compile(
-    r"((?:ssh|sftp|http|https|git)://[^:/@\s]+:)([^@/\s]+)(@)",
+    r"((?:(?:jdbc:[a-z0-9_+.-]+)|ssh|sftp|http|https|git|amqps?|rediss?|mongodb(?:\+srv)?)://[^:/@\s]*:)([^@/\s]+)(@)",
     re.IGNORECASE,
 )
 _REGEX_HTTP_TOKEN_SOLO = re.compile(
     r"(https?://)([^:/@\s]+)(@)",
     re.IGNORECASE,
 )
+_REGEX_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _REGEX_SHA_GIT = re.compile(r"^[0-9a-fA-F]{7,64}$")
 
 
 def mascarar_uri_ssh(texto: str) -> str:
-    """Mascara senhas e tokens embutidos em URIs (SSH, SFTP, HTTP/HTTPS e Git)."""
+    """Mascara senhas e tokens embutidos em URIs (SSH, SFTP, HTTP/HTTPS, Git, JDBC, Redis, AMQP, Mongo)."""
     if not texto:
         return texto
     resultado = _REGEX_URI_CREDENCIAIS.sub(r"\1***\3", str(texto))
     return _REGEX_HTTP_TOKEN_SOLO.sub(r"\1***\3", resultado)
+
+
+def sanitizar_texto_console(texto: str) -> str:
+    """Remove sequências ANSI e caracteres de controle para prevenir injeção de escape no terminal."""
+    if not texto:
+        return ""
+    sem_ansi = _REGEX_ANSI_ESCAPE.sub("", str(texto))
+    return "".join(" " if (ord(ch) < 32 or ord(ch) == 127) else ch for ch in sem_ansi)
 
 
 def validar_sha_git(sha: Optional[str]) -> bool:

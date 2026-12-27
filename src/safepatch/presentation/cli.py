@@ -15,6 +15,7 @@ from safepatch.application.casos_de_uso import (
 )
 from safepatch.application.dtos import ParametrosComparacao
 from safepatch.domain.excecoes import PacoteInvalidoError, SafePatchError
+from safepatch.domain.modelos import normalizar_nivel_risco
 from safepatch.infrastructure.sistema_arquivos.escritor_atomico import escrever_arquivo_atomico
 from safepatch.presentation.console import RenderizadorConsole
 from safepatch.shared.sanitizacao import mascarar_uri_ssh
@@ -196,6 +197,27 @@ def _adicionar_opcoes_comparacao(alvo: argparse._ActionsContainer, incluir_base_
         dest="url_repo_git",
         help="URL web base do repositório Git para links de commits e MRs (sobrescreve origin)",
     )
+    alvo.add_argument(
+        "--analisar-risco",
+        "--analyze-risk",
+        action="store_true",
+        dest="analisar_risco",
+        help="Ativa análise profunda de contratos/breaking changes Java mesmo sem --diff",
+    )
+    alvo.add_argument(
+        "--sem-risco",
+        "--no-risk",
+        action="store_true",
+        dest="sem_risco",
+        help="Desativa completamente a análise de risco e impacto",
+    )
+    alvo.add_argument(
+        "--falhar-em-risco",
+        "--fail-on-risk",
+        metavar="<nivel>",
+        dest="fail_on_risk",
+        help="Encerra com código 2 se o risco atingir o nível (baixo, medio, alto, critico)",
+    )
 
 
 def _adicionar_opcoes_exportacao(alvo: argparse._ActionsContainer, completo: bool = True) -> None:
@@ -328,6 +350,9 @@ def _normalizar_namespace(ns: argparse.Namespace) -> argparse.Namespace:
         "commits_por_linha": False,
         "sem_commits_por_linha": False,
         "url_repo_git": None,
+        "analisar_risco": False,
+        "sem_risco": False,
+        "fail_on_risk": None,
     }
     for chave, valor_padrao in defaults.items():
         if not hasattr(ns, chave):
@@ -792,45 +817,51 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
         commits_por_linha=args.commits_por_linha,
         desativar_commits_por_linha=args.sem_commits_por_linha,
         url_repo_git=args.url_repo_git,
+        analisar_risco=args.analisar_risco,
+        desativar_risco=args.sem_risco,
+        nivel_falha_risco=args.fail_on_risk,
     )
 
     try:
         relatorio = caso_de_uso.executar(parametros)
     except PacoteInvalidoError as err:
+        msg_err = mascarar_uri_ssh(str(err))
         if eh_stdout_json:
             sys.stdout.write(
                 json.dumps(
-                    {"status": "erro", "tipo": type(err).__name__, "mensagem": str(err)},
+                    {"status": "erro", "tipo": type(err).__name__, "mensagem": msg_err},
                     ensure_ascii=False,
                 )
                 + "\n"
             )
         else:
-            print(f"Erro: {err}")
+            print(f"Erro: {msg_err}")
         return 1
     except SafePatchError as err:
+        msg_err = mascarar_uri_ssh(str(err))
         if eh_stdout_json:
             sys.stdout.write(
                 json.dumps(
-                    {"status": "erro", "tipo": type(err).__name__, "mensagem": str(err)},
+                    {"status": "erro", "tipo": type(err).__name__, "mensagem": msg_err},
                     ensure_ascii=False,
                 )
                 + "\n"
             )
         else:
-            print(f"Erro operacional: {err}")
+            print(f"Erro operacional: {msg_err}")
         return 1
     except Exception as err:
+        msg_err = mascarar_uri_ssh(str(err))
         if eh_stdout_json:
             sys.stdout.write(
                 json.dumps(
-                    {"status": "erro", "tipo": "ErroInesperado", "mensagem": str(err)},
+                    {"status": "erro", "tipo": "ErroInesperado", "mensagem": msg_err},
                     ensure_ascii=False,
                 )
                 + "\n"
             )
         else:
-            print(f"Erro inesperado: {err}")
+            print(f"Erro inesperado: {msg_err}")
         return 1
 
     # Renderiza o resultado no console se não estiver em modo JSON stdout
@@ -846,7 +877,16 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
         )
         renderizador.renderizar(relatorio)
 
-    # Código de saída para CI/CD
+    # Códigos de saída para CI/CD
+    if args.fail_on_risk and relatorio.risco is not None and relatorio.risco.atinge_nivel(args.fail_on_risk):
+        if not eh_stdout_json and not args.silencioso:
+            nivel_lim = normalizar_nivel_risco(args.fail_on_risk) or args.fail_on_risk
+            print(
+                f"\n[FALHA CI/CD] Risco geral '{relatorio.risco.nivel_geral.upper()}' "
+                f"atingiu o limite '{nivel_lim.upper()}'."
+            )
+        return 2
+
     if args.fail_on_conflict and relatorio.tem_conflitos:
         if not eh_stdout_json and not args.silencioso:
             print(f"\n[FALHA CI/CD] {relatorio.total_modificados} conflito(s) detectado(s).")

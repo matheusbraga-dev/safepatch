@@ -8,7 +8,7 @@ from safepatch.domain.modelos import CommitGitInfo, RastreabilidadeArquivo, Rela
 from safepatch.domain.protocolos import ProtocoloDiferenciador, ProtocoloExportador
 from safepatch.infrastructure.diff.motor_diff import MotorDiff
 from safepatch.infrastructure.sistema_arquivos.escritor_atomico import escrever_arquivo_atomico
-from safepatch.shared.sanitizacao import sanitizar_url_http
+from safepatch.shared.sanitizacao import escapar_html, sanitizar_url_http
 
 CaminhoPath = Union[str, Path]
 
@@ -123,6 +123,46 @@ class ExportadorMarkdown(ProtocoloExportador):
             linhas.append(f"| **Ignorados** | {relatorio.total_ignorados} |")
         linhas.append("\n---\n")
 
+        if relatorio.risco is not None:
+            risco = relatorio.risco
+            linhas.append("## Análise de Risco e Impacto\n")
+            linhas.append(
+                f"**Risco Geral:** `{risco.nivel_geral.upper()}` "
+                f"(Análise profunda de contratos Java: {'Sim' if risco.analise_profunda_executada else 'Não'})\n"
+            )
+            linhas.append("| Severidade | Quantidade |")
+            linhas.append("| :--- | :--- |")
+            for niv, rot in (("critico", "Crítico"), ("alto", "Alto"), ("medio", "Médio"), ("baixo", "Baixo")):
+                linhas.append(f"| **{rot}** | {risco.totais_por_nivel.get(niv, 0)} |")
+            linhas.append("")
+
+            if risco.dependencias:
+                linhas.append("### Dependências Alteradas\n")
+                linhas.append("| Artefato | Status | Versão Base | Versão Alvo | Bump | Risco |")
+                linhas.append("| :--- | :--- | :--- | :--- | :--- | :--- |")
+                for dep in risco.dependencias:
+                    linhas.append(
+                        f"| `{_escapar_celula_md(dep.nome_artefato)}` | {dep.status} | "
+                        f"`{_escapar_celula_md(dep.versao_base or '-')}` | "
+                        f"`{_escapar_celula_md(dep.versao_alvo or '-')}` | "
+                        f"{dep.tipo_bump or '-'} | `{dep.nivel_risco.upper()}` |"
+                    )
+                linhas.append("")
+
+            if risco.achados:
+                linhas.append("### Principais Achados de Risco\n")
+                linhas.append("| Nível | Categoria | Arquivo | Descrição |")
+                linhas.append("| :--- | :--- | :--- | :--- |")
+                for ach in risco.achados[:60]:
+                    desc = _escapar_celula_md(ach.titulo)
+                    if ach.detalhe:
+                        desc += f" ({_escapar_celula_md(ach.detalhe)})"
+                    linhas.append(
+                        f"| `{ach.nivel.upper()}` | {ach.categoria} | `{_escapar_celula_md(ach.caminho)}` | {desc} |"
+                    )
+                linhas.append("")
+            linhas.append("---\n")
+
         # 1. Modificados
         if relatorio.modificados:
             linhas.append("## [~] Arquivos Modificados (Atenção / Conflitos)\n")
@@ -152,7 +192,7 @@ class ExportadorMarkdown(ProtocoloExportador):
                         else diff_motor.diff_modificado(caminho_base, caminho_alvo, m.caminho)
                     )
                     linhas.append(
-                        f"<details><summary><b>Diff:</b> <code>{m.caminho}</code></summary>\n"
+                        f"<details><summary><b>Diff:</b> <code>{escapar_html(m.caminho)}</code></summary>\n"
                     )
                     linhas.append("```diff")
                     linhas.append(diff_linhas.strip())
@@ -190,7 +230,7 @@ class ExportadorMarkdown(ProtocoloExportador):
                         else diff_motor.diff_adicionado(caminho_alvo, a.caminho)
                     )
                     linhas.append(
-                        f"<details><summary><b>Novo:</b> <code>{a.caminho}</code></summary>\n"
+                        f"<details><summary><b>Novo:</b> <code>{escapar_html(a.caminho)}</code></summary>\n"
                     )
                     linhas.append("```diff")
                     linhas.append(diff_linhas.strip())
@@ -228,7 +268,7 @@ class ExportadorMarkdown(ProtocoloExportador):
                         else diff_motor.diff_removido(caminho_base, r.caminho)
                     )
                     linhas.append(
-                        f"<details><summary><b>Removido:</b> <code>{r.caminho}</code></summary>\n"
+                        f"<details><summary><b>Removido:</b> <code>{escapar_html(r.caminho)}</code></summary>\n"
                     )
                     linhas.append("```diff")
                     linhas.append(diff_linhas.strip())

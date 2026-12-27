@@ -68,6 +68,13 @@ class ExportadorJSON(ProtocoloExportador):
                 item["commits"] = [c.to_dict() for c in commits_arq]
             if incluir_rastreabilidade_linhas and a.caminho in relatorio.rastreabilidade_por_arquivo:
                 item["rastreabilidade"] = relatorio.rastreabilidade_por_arquivo[a.caminho].to_dict()
+            if relatorio.risco is not None:
+                achados_arq = relatorio.risco.achados_do_arquivo(a.caminho)
+                if achados_arq:
+                    item["risco"] = {
+                        "nivel": relatorio.risco.maior_nivel_arquivo(a.caminho),
+                        "achados": [ach.to_dict() for ach in achados_arq],
+                    }
             resultado["adicionados"].append(item)
 
         for r in relatorio.removidos:
@@ -87,6 +94,13 @@ class ExportadorJSON(ProtocoloExportador):
                 item["commits"] = [c.to_dict() for c in commits_arq]
             if incluir_rastreabilidade_linhas and r.caminho in relatorio.rastreabilidade_por_arquivo:
                 item["rastreabilidade"] = relatorio.rastreabilidade_por_arquivo[r.caminho].to_dict()
+            if relatorio.risco is not None:
+                achados_arq = relatorio.risco.achados_do_arquivo(r.caminho)
+                if achados_arq:
+                    item["risco"] = {
+                        "nivel": relatorio.risco.maior_nivel_arquivo(r.caminho),
+                        "achados": [ach.to_dict() for ach in achados_arq],
+                    }
             resultado["removidos"].append(item)
 
         for m in relatorio.modificados:
@@ -115,7 +129,17 @@ class ExportadorJSON(ProtocoloExportador):
                 item["commits"] = [c.to_dict() for c in commits_arq]
             if incluir_rastreabilidade_linhas and m.caminho in relatorio.rastreabilidade_por_arquivo:
                 item["rastreabilidade"] = relatorio.rastreabilidade_por_arquivo[m.caminho].to_dict()
+            if relatorio.risco is not None:
+                achados_arq = relatorio.risco.achados_do_arquivo(m.caminho)
+                if achados_arq:
+                    item["risco"] = {
+                        "nivel": relatorio.risco.maior_nivel_arquivo(m.caminho),
+                        "achados": [ach.to_dict() for ach in achados_arq],
+                    }
             resultado["modificados"].append(item)
+
+        if relatorio.risco is not None:
+            resultado["risco"] = relatorio.risco.to_dict()
 
         return resultado
 

@@ -139,6 +139,8 @@ class TestFerramentasMCP(unittest.TestCase):
                 desativar_auditoria=True,
             )
             self.assertEqual(res_comp["modificados"][0]["commits"][0]["hash"], "abc1234")
+            self.assertIn("risco", res_comp)
+            self.assertIn("nivel_geral", res_comp["risco"])
 
     def test_mcp_git_blame_em_diff_relatorio_e_rastrear_commits(self):
         from safepatch.domain.modelos import CommitGitInfo

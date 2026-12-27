@@ -1,6 +1,6 @@
 """SafePatch: Ferramenta de auditoria e comparação de pacotes compactados (.jar, .war, .zip)."""
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 from safepatch.application.casos_de_uso import (
     CompararPacotesCasoDeUso,
@@ -22,14 +22,18 @@ from safepatch.domain.excecoes import (
     SafePatchError,
 )
 from safepatch.domain.modelos import (
+    AchadoRisco,
     ArquivoInfo,
     ArquivoModificadoInfo,
     CommitGitInfo,
+    DependenciaAlteradaInfo,
     LinhaDiffRastreada,
     RastreabilidadeArquivo,
     RelatorioComparacao,
+    ResumoRiscoPacote,
 )
 from safepatch.domain.protocolos import (
+    ProtocoloAnalisadorRisco,
     ProtocoloAuditoria,
     ProtocoloComparador,
     ProtocoloDescompilador,
@@ -52,6 +56,7 @@ from safepatch.infrastructure.exportadores.exportador_html import ExportadorHTML
 from safepatch.infrastructure.exportadores.exportador_json import ExportadorJSON
 from safepatch.infrastructure.exportadores.exportador_markdown import ExportadorMarkdown
 from safepatch.infrastructure.git.rastreador_git import RastreadorGit
+from safepatch.infrastructure.risco.analisador_risco import AnalisadorRiscoPacote
 from safepatch.infrastructure.leitores.leitor_diretorio import LeitorDiretorio
 from safepatch.infrastructure.leitores.leitor_fonte import LeitorFonteJava
 from safepatch.infrastructure.leitores.leitor_universal import LeitorPacoteUniversal
@@ -67,12 +72,15 @@ from safepatch.shared.formatacao import formatar_bytes, formatar_delta
 
 __all__ = [
     "__version__",
+    "AchadoRisco",
     "ArquivoInfo",
     "ArquivoModificadoInfo",
     "CommitGitInfo",
+    "DependenciaAlteradaInfo",
     "LinhaDiffRastreada",
     "RastreabilidadeArquivo",
     "RelatorioComparacao",
+    "ResumoRiscoPacote",
     "ParametrosComparacao",
     "CompararPacotesCasoDeUso",
     "RastrearCommitsCasoDeUso",
@@ -83,6 +91,7 @@ __all__ = [
     "ComparadorPacotesConjuntos",
     "DescompiladorCFR",
     "MotorDiff",
+    "AnalisadorRiscoPacote",
     "ExportadorJSON",
     "ExportadorMarkdown",
     "ExportadorHTML",
@@ -91,6 +100,7 @@ __all__ = [
     "eh_destino_ssh",
     "parsear_destino_ssh",
     "ResolvedorCaminhoRemoto",
+    "ProtocoloAnalisadorRisco",
     "ProtocoloAuditoria",
     "ProtocoloDescompilador",
     "ProtocoloRastreadorGit",

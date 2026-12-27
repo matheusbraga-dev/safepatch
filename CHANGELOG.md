@@ -7,6 +7,20 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.8.0] - 2026-12-26
+
+### Adicionado
+- **Análise de Risco e Impacto de Patch (`AnalisadorRiscoPacote`, HTML, JSON, Markdown, Console, CLI e MCP)**:
+  - Novos modelos de domínio `AchadoRisco`, `DependenciaAlteradaInfo` e `ResumoRiscoPacote`, protocolo `ProtocoloAnalisadorRisco` e campo `risco` em `RelatorioComparacao`.
+  - **Breaking Changes Java**: scanner léxico $O(n)$ em Python puro comparando visibilidade de tipos, `extends`/`implements` e assinaturas `public`/`protected` (métodos, construtores e campos), ignorando nomes sintéticos de parâmetros do CFR.
+  - **Dependências Aninhadas (`BOOT-INF/lib/*.jar`, `WEB-INF/lib/*.jar`, `lib/*.jar`)**: pareamento automático por artefato, leitura segura em streaming de `pom.properties` e `META-INF/MANIFEST.MF` com classificação de *major/minor/patch bump*, adições e remoções.
+  - **Arquivos Sensíveis e Configurações**: destaque para migrations SQL, certificados/chaves, scripts e diferenças de chaves em `.properties`, `.yml`/`.yaml` e `*.xml` com **política estrita *key-only*** (sem expor valores/segredos) e parser XML `expat` bloqueando `DOCTYPE`/`ENTITY`.
+  - **Experiência nos Relatórios e CI/CD**: Painel Executivo de Risco, filtros por severidade e Tabela de Dependências no HTML; objeto `risco` no JSON/MCP; resumo e badges no Markdown e Console; novas flags `--analisar-risco` (`--analyze-risk`), `--sem-risco` (`--no-risk`) e `--falhar-em-risco` (`--fail-on-risk`) retornando código `2`.
+- **Hardening Adicional**:
+  - Proteção contra Double Zip Bomb (`ler_entrada_zip_para_spool`), validação contra path traversal/symlinks em ZIPs (`validar_caminho_interno_zip`, `eh_symlink_zip`), mascaramento ampliado para URIs `jdbc:*`, `redis://`, `amqp://`, `mongodb://` e sanitização contra ANSI escape injection no console (`sanitizar_texto_console`).
+
+---
+
 ## [1.7.0] - 2026-12-25
 
 ### Adicionado

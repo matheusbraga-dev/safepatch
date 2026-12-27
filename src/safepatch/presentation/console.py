@@ -8,6 +8,7 @@ from safepatch.domain.modelos import RastreabilidadeArquivo, RelatorioComparacao
 from safepatch.domain.protocolos import ProtocoloDiferenciador
 from safepatch.infrastructure.diff.motor_diff import MotorDiff
 from safepatch.shared.formatacao import formatar_diff_colorido
+from safepatch.shared.sanitizacao import sanitizar_texto_console
 
 CaminhoPath = Union[str, Path]
 
@@ -69,6 +70,14 @@ class RenderizadorConsole:
         self._imprimir(f"Total Inalterados: {relatorio.total_inalterados}")
         if relatorio.ignorados:
             self._imprimir(f"Total Ignorados:   {relatorio.total_ignorados}")
+        if relatorio.risco is not None:
+            t_r = relatorio.risco.totais_por_nivel
+            cor_r = self._cor_por_nivel_risco(relatorio.risco.nivel_geral)
+            self._imprimir(
+                f"Risco Geral:       {cor_r}{relatorio.risco.nivel_geral.upper()}{self.reset} "
+                f"(Crítico: {t_r.get('critico', 0)} | Alto: {t_r.get('alto', 0)} | "
+                f"Médio: {t_r.get('medio', 0)} | Baixo: {t_r.get('baixo', 0)})"
+            )
         self._imprimir("-" * 42)
 
         # 1. Modificados
@@ -85,9 +94,11 @@ class RenderizadorConsole:
 
                 origem_extra = ""
                 if arq.alvo.caminho_origem and arq.alvo.caminho_origem != arq.caminho:
-                    origem_extra = f" (fonte local: {arq.alvo.caminho_origem})"
+                    origem_extra = f" (fonte local: {sanitizar_texto_console(arq.alvo.caminho_origem)})"
 
-                self._imprimir(f"    {arq.caminho}{origem_extra} {self.cor_ciano}{detalhe_delta}{self.reset}")
+                badge_risco = self._formatar_badge_risco_arquivo(relatorio, arq.caminho)
+                self._imprimir(f"    {sanitizar_texto_console(arq.caminho)}{origem_extra} {self.cor_ciano}{detalhe_delta}{self.reset}{badge_risco}")
+                self._imprimir_achados_risco(relatorio, arq.caminho)
 
                 self._imprimir_commits(relatorio.commits_por_arquivo.get(arq.caminho, []))
 
@@ -122,7 +133,9 @@ class RenderizadorConsole:
             self._imprimir(f"\n{self.cor_verde}[+] ARQUIVOS ADICIONADOS:{self.reset}")
             itens = relatorio.adicionados if self.limite is None else relatorio.adicionados[: self.limite]
             for arq in itens:
-                self._imprimir(f"    {arq.caminho} ({arq.tamanho_formatado})")
+                badge_risco = self._formatar_badge_risco_arquivo(relatorio, arq.caminho)
+                self._imprimir(f"    {sanitizar_texto_console(arq.caminho)} ({arq.tamanho_formatado}){badge_risco}")
+                self._imprimir_achados_risco(relatorio, arq.caminho)
                 self._imprimir_commits(relatorio.commits_por_arquivo.get(arq.caminho, []))
                 if self.mostrar_diff:
                     rastr = (
@@ -153,7 +166,9 @@ class RenderizadorConsole:
             self._imprimir(f"\n{self.cor_vermelha}[-] ARQUIVOS REMOVIDOS:{self.reset}")
             itens = relatorio.removidos if self.limite is None else relatorio.removidos[: self.limite]
             for arq in itens:
-                self._imprimir(f"    {arq.caminho} ({arq.tamanho_formatado})")
+                badge_risco = self._formatar_badge_risco_arquivo(relatorio, arq.caminho)
+                self._imprimir(f"    {sanitizar_texto_console(arq.caminho)} ({arq.tamanho_formatado}){badge_risco}")
+                self._imprimir_achados_risco(relatorio, arq.caminho)
                 self._imprimir_commits(relatorio.commits_por_arquivo.get(arq.caminho, []))
                 if self.mostrar_diff:
                     rastr = (
@@ -179,13 +194,64 @@ class RenderizadorConsole:
                 sobrando = len(relatorio.removidos) - self.limite
                 self._imprimir(f"    ... e mais {sobrando} arquivos removidos (use --verbose para ver todos).")
 
-        # 4. Ignorados
+        # 4. Dependências Aninhadas (quando houver análise de risco)
+        if relatorio.risco is not None and relatorio.risco.dependencias:
+            self._imprimir(f"\n{self.cor_ciano}[*] DEPENDÊNCIAS ANINHADAS ({len(relatorio.risco.dependencias)}):{self.reset}")
+            deps_exibir = (
+                relatorio.risco.dependencias
+                if self.limite is None
+                else relatorio.risco.dependencias[: self.limite]
+            )
+            for dep in deps_exibir:
+                cor_d = self._cor_por_nivel_risco(dep.nivel_risco)
+                ver_txt = (
+                    f"{sanitizar_texto_console(dep.versao_base or '?')} → {sanitizar_texto_console(dep.versao_alvo or '?')}"
+                    if dep.status in ("atualizada", "modificada")
+                    else sanitizar_texto_console(dep.versao_alvo or dep.versao_base or "-")
+                )
+                self._imprimir(
+                    f"    {sanitizar_texto_console(dep.nome_artefato)} ({dep.status}: {ver_txt}) "
+                    f"[{cor_d}{dep.nivel_risco.upper()}{self.reset}]"
+                )
+
+        # 5. Ignorados
         if relatorio.ignorados and self.verbose:
             self._imprimir("\n[*] ARQUIVOS IGNORADOS POR PADRÃO DE EXCLUSÃO:")
             for ig in relatorio.ignorados:
                 self._imprimir(f"    {ig}")
 
         self._imprimir("\n")
+
+    def _cor_por_nivel_risco(self, nivel: str) -> str:
+        if not self.usar_cores:
+            return ""
+        if nivel in ("critico", "alto"):
+            return self.cor_vermelha
+        if nivel == "medio":
+            return self.cor_amarela
+        return self.cor_ciano
+
+    def _formatar_badge_risco_arquivo(self, relatorio: RelatorioComparacao, caminho: str) -> str:
+        if relatorio.risco is None:
+            return ""
+        maior = relatorio.risco.maior_nivel_arquivo(caminho)
+        if maior == "nenhum":
+            return ""
+        cor = self._cor_por_nivel_risco(maior)
+        return f" {cor}[RISCO: {maior.upper()}]{self.reset}"
+
+    def _imprimir_achados_risco(self, relatorio: RelatorioComparacao, caminho: str) -> None:
+        if relatorio.risco is None:
+            return
+        achados = relatorio.risco.achados_do_arquivo(caminho)
+        for ach in achados:
+            if not self.verbose and ach.nivel not in ("critico", "alto"):
+                continue
+            det = f" — {sanitizar_texto_console(ach.detalhe)}" if ach.detalhe else ""
+            cor = self._cor_por_nivel_risco(ach.nivel)
+            self._imprimir(
+                f"      {cor}! [{ach.nivel.upper()}] {sanitizar_texto_console(ach.titulo)}{self.reset}{det}"
+            )
 
     def _formatar_tag_rastreio(self, linha) -> str:
         """Formata anotação compacta de commit/origem/MR para linha de diff no console."""

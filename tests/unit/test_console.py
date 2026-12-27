@@ -194,6 +194,43 @@ class TestRenderizadorConsole(unittest.TestCase):
         self.assertIn("rem:222bbbb | orig:111aaaa Alice | MR !7", texto_com)
         self.assertIn("222bbbb · Bob · 2026-12-10 | MR !7", texto_com)
 
+    def test_console_exibe_resumo_risco_e_sanitiza_escape_ansi(self):
+        from safepatch.domain.modelos import (
+            AchadoRisco,
+            DependenciaAlteradaInfo,
+            ResumoRiscoPacote,
+        )
+
+        rel = RelatorioComparacao(
+            pacote_base="v1.jar",
+            pacote_alvo="v2.jar",
+            modificados=[
+                ArquivoModificadoInfo(
+                    "App.java",
+                    ArquivoInfo("App.java", "h1", 10),
+                    ArquivoInfo("App.java", "h2", 20),
+                )
+            ],
+            risco=ResumoRiscoPacote(
+                nivel_geral="alto",
+                totais_por_nivel={"critico": 0, "alto": 1, "medio": 0, "baixo": 0},
+                achados=(
+                    AchadoRisco("App.java", "alto", "breaking_change", "Quebra\x1b[31mDetectada"),
+                ),
+                dependencias=(
+                    DependenciaAlteradaInfo("lib-x", "atualizada", "alto", versao_base="1.0", versao_alvo="2.0", tipo_bump="major"),
+                ),
+            ),
+        )
+        saida = io.StringIO()
+        RenderizadorConsole(usar_cores=False, saida=saida).renderizar(rel)
+        txt = saida.getvalue()
+        self.assertIn("Risco Geral:       ALTO", txt)
+        self.assertIn("[RISCO: ALTO]", txt)
+        self.assertIn("QuebraDetectada", txt)
+        self.assertNotIn("\x1b[31m", txt)
+        self.assertIn("DEPENDÊNCIAS ANINHADAS", txt)
+
 
 if __name__ == "__main__":
     unittest.main()

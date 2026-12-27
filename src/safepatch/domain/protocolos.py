@@ -7,6 +7,7 @@ from safepatch.domain.modelos import (
     CommitGitInfo,
     RastreabilidadeArquivo,
     RelatorioComparacao,
+    ResumoRiscoPacote,
 )
 
 CaminhoPath = Union[str, Path]
@@ -167,4 +168,18 @@ class ProtocoloRastreadorGit(Protocol):
         incluir_linhas: bool = False,
     ) -> Dict[str, List[CommitGitInfo]]:
         """Retorna os últimos commits associados a cada caminho e opcionalmente rastreia linha a linha."""
+        ...
+
+
+class ProtocoloAnalisadorRisco(Protocol):
+    """Contrato para avaliação de risco e impacto de alterações entre pacotes."""
+
+    def analisar(
+        self,
+        relatorio: RelatorioComparacao,
+        caminho_base: Optional[CaminhoPath] = None,
+        caminho_alvo: Optional[CaminhoPath] = None,
+        analise_profunda: bool = False,
+    ) -> ResumoRiscoPacote:
+        """Analisa o relatório e pacotes para classificar riscos, dependências e breaking changes."""
         ...
