@@ -4,9 +4,34 @@ import stat
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import IO, Optional, Sequence
+from typing import IO, Any, Optional, Sequence, cast
 
 from safepatch.domain.excecoes import LimiteTamanhoExcedidoError
+
+
+class _ArquivoSpoolCompativel:
+    """Adapter que garante métodos IOBase ausentes em SpooledTemporaryFile no Python 3.10."""
+
+    def __init__(self, spool: Any) -> None:
+        self._spool = spool
+
+    def seekable(self) -> bool:
+        return True
+
+    def readable(self) -> bool:
+        return True
+
+    def writable(self) -> bool:
+        return True
+
+    def __getattr__(self, nome: str) -> Any:
+        return getattr(self._spool, nome)
+
+    def __enter__(self) -> "_ArquivoSpoolCompativel":
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self._spool.close()
 
 
 def caminho_dentro_da_raiz(raiz: Path, candidato: Path) -> bool:
@@ -116,6 +141,8 @@ def ler_entrada_zip_para_spool(
                     raise LimiteTamanhoExcedidoError(caminho_logico, total_lido, tamanho_maximo)
                 spool.write(bloco)
         spool.seek(0)
+        if not hasattr(spool, "seekable"):
+            return cast(IO[bytes], _ArquivoSpoolCompativel(spool))
         return spool
     except Exception:
         spool.close()

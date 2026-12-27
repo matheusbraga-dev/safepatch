@@ -22,6 +22,8 @@ from safepatch.infrastructure.risco.analisador_configs_e_deps import (
 )
 from safepatch.infrastructure.risco.analisador_risco import AnalisadorRiscoPacote
 from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import (
+    ler_entrada_zip_para_spool,
+    ler_entrada_zip_segura,
     validar_caminho_interno_zip,
 )
 from safepatch.shared.sanitizacao import mascarar_uri_ssh, sanitizar_texto_console
@@ -185,6 +187,39 @@ class TestAnalisadorConfigsEDependencias(unittest.TestCase):
         res = AnalisadorRiscoPacote().analisar(rel, caminho_base="inexistente_1.jar", caminho_alvo="inexistente_2.jar", analise_profunda=True)
         self.assertEqual(res.nivel_geral, "alto")
         self.assertEqual(normalizar_nivel_risco("HIGH"), "alto")
+
+    def test_spool_zip_compativel_python310_sem_seekable(self):
+        class _FakeSpoolPy310:
+            def __init__(self, max_size=0, mode="w+b"):
+                self._buf = io.BytesIO()
+            def write(self, data):
+                return self._buf.write(data)
+            def read(self, n=-1):
+                return self._buf.read(n)
+            def seek(self, offset, whence=0):
+                return self._buf.seek(offset, whence)
+            def tell(self):
+                return self._buf.tell()
+            def close(self):
+                self._buf.close()
+
+        jar_interno = _criar_jar_bytes({"META-INF/MANIFEST.MF": "Implementation-Version: 3.1.0\n"})
+        jar_externo = _criar_jar_bytes({"BOOT-INF/lib/demo-3.1.0.jar": jar_interno})
+        with zipfile.ZipFile(io.BytesIO(jar_externo), "r") as zf_outer:
+            with patch(
+                "safepatch.infrastructure.sistema_arquivos.seguranca_caminhos.tempfile.SpooledTemporaryFile",
+                _FakeSpoolPy310,
+            ):
+                spool = ler_entrada_zip_para_spool(zf_outer, ["BOOT-INF/lib/demo-3.1.0.jar"], "demo.jar", 1024 * 1024)
+        self.assertIsNotNone(spool)
+        assert spool is not None
+        try:
+            self.assertTrue(spool.seekable())
+            with zipfile.ZipFile(spool, "r") as zf_in:
+                conteudo = ler_entrada_zip_segura(zf_in, ["META-INF/MANIFEST.MF"], "MANIFEST.MF", 65536)
+                self.assertIn(b"3.1.0", conteudo)
+        finally:
+            spool.close()
 
 
 if __name__ == "__main__":
