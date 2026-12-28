@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://matheusbraga-dev.github.io/safepatch/sitemap.xml
+Sitemap: https://safepatch.matheusbraga.dev/sitemap.xml
