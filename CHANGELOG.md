@@ -7,6 +7,16 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.9.2] - 2026-12-27
+
+### Corrigido
+- **Metadados PyPI, README e SEO do Site Oficial (`pyproject.toml`, `README.md`, `docs/`)**:
+  - Atualizados `Homepage` (`https://safepatch.matheusbraga.dev/`), `Documentation` (`https://safepatch.matheusbraga.dev/docs/`) e `Changelog` (`https://safepatch.matheusbraga.dev/changelog/`) em `pyproject.toml` para os links oficiais no PyPI.
+  - Atualizado o `README.md` para a versão atual com badge e links para o site oficial, documentação, changelog, atalho `safepatch ui`, detalhamento do código de saída `2` (`--fail-on-conflict` / `--falhar-em-risco`) e pasta `docs/` na estrutura do projeto.
+  - Atualizadas as metatags SEO/Open Graph (`og:url`, `og:image`, `twitter:image`, `rel="canonical"`), `docs/sitemap.xml` e `docs/robots.txt` para o domínio oficial `https://safepatch.matheusbraga.dev/`.
+
+---
+
 ## [1.9.1] - 2026-12-27
 
 ### Corrigido

@@ -2,11 +2,14 @@
 
 [![PyPI version](https://img.shields.io/pypi/v/safepatch.svg)](https://pypi.org/project/safepatch/)
 [![Python Versions](https://img.shields.io/pypi/pyversions/safepatch.svg)](https://pypi.org/project/safepatch/)
+[![Site Oficial](https://img.shields.io/badge/Site-safepatch.matheusbraga.dev-0f766e.svg)](https://safepatch.matheusbraga.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Uma ferramenta de linha de comando (CLI) em Python de alta performance para inspeção, auditoria e comparação de pacotes compactados (`.jar`, `.war`, `.zip`). Desenvolvida para detectar conflitos, arquivos alterados, adições e remoções entre versões de artefatos de release, patches e bibliotecas.
 
 Zero dependências externas: construída exclusivamente com a **biblioteca padrão do Python**.
+
+> 🌐 **Site Oficial & Documentação (`v1.9.2`):** [safepatch.matheusbraga.dev](https://safepatch.matheusbraga.dev/) · [Documentação Completa](https://safepatch.matheusbraga.dev/docs/) · [Changelog](https://safepatch.matheusbraga.dev/changelog/) · [PyPI](https://pypi.org/project/safepatch/)
 
 ---
 
@@ -98,6 +101,8 @@ python -m unittest discover tests
 ### Atalhos por Subcomandos (Recomendado)
 
 ```bash
+safepatch --version                                  # exibe safepatch 1.9.2
+safepatch ui                                         # inicia a Web UI local em 127.0.0.1
 safepatch comparar app-v1.jar app-v2.jar -d          # ou: safepatch compare ...
 safepatch remoto listar deploy@servidor:/opt/app     # ou: safepatch remote list ...
 safepatch remoto navegar deploy@servidor:/opt/app    # ou: safepatch remote browse ...
@@ -282,7 +287,7 @@ safepatch --base "base.jar" --alvo "alvo.jar" --fail-on-conflict
 | :---: | :--- |
 | `0` | Sucesso (análise concluída sem conflitos críticos). |
 | `1` | Erro de execução (arquivo não encontrado, ZIP corrompido, argumentos inválidos). |
-| `2` | Conflito detectado (quando executado com a flag `--fail-on-conflict`). |
+| `2` | Conflito ou risco detectado (quando executado com `--fail-on-conflict` ou `--falhar-em-risco`). |
 
 ---
 
@@ -556,11 +561,12 @@ safepatch ui --sem-navegador
 
 ```text
 cli/
-├── pyproject.toml                     # Metadados e configuração de build (setuptools)
+├── pyproject.toml                     # Metadados e configuração de build (setuptools, v1.9.2)
 ├── README.md                          # Documentação da ferramenta
 ├── CHANGELOG.md                       # Histórico de lançamentos e versões
 ├── LICENSE                            # Termos da licença de código aberto MIT
 ├── main.py                            # Ponto de entrada raiz
+├── docs/                              # Site oficial e docs online (https://safepatch.matheusbraga.dev/)
 │
 ├── src/
 │   └── safepatch/                     # Pacote principal

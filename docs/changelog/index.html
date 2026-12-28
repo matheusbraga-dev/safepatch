@@ -6,9 +6,9 @@
   <title>Changelog — SafePatch</title>
   <meta
     name="description"
-    content="Histórico completo de versões e lançamentos do SafePatch (v1.0.0 até v1.9.1): Web UI local, Análise de Risco O(n), Git Blame linha a linha, MCP Server e conexões SSH/SFTP."
+    content="Histórico completo de versões e lançamentos do SafePatch (v1.0.0 até v1.9.2): Web UI local, Análise de Risco O(n), Git Blame linha a linha, MCP Server e conexões SSH/SFTP."
   />
-  <meta property="og:title" content="Changelog — SafePatch (v1.0.0 – v1.9.1)" />
+  <meta property="og:title" content="Changelog — SafePatch (v1.0.0 – v1.9.2)" />
   <meta
     property="og:description"
     content="Acompanhe todas as releases do SafePatch no formato Keep a Changelog + SemVer."
@@ -80,13 +80,13 @@
       <div class="container" style="position: relative;">
         <div class="hero-eyebrow mono-label">
           <span class="dot" aria-hidden="true"></span>
-          <span data-i18n="cl.hero.eyebrow">Changelog · Keep a Changelog · SemVer · v1.0.0 – v1.9.1</span>
+          <span data-i18n="cl.hero.eyebrow">Changelog · Keep a Changelog · SemVer · v1.0.0 – v1.9.2</span>
         </div>
         <h1 style="font-size: clamp(1.9rem, 3.4vw, 2.7rem);" data-i18n="cl.hero.title">
           Histórico de Releases.
         </h1>
         <p class="hero-desc" style="margin-bottom: 0;" data-i18n="cl.hero.desc">
-          Cada evolução desde o comparador inicial em streaming (v1.0.0) até o servidor MCP, Git Blame linha a linha, Análise de Risco O(n), a Interface Web local (v1.9.0) e o hardening da v1.9.1.
+          Cada evolução desde o comparador inicial em streaming (v1.0.0) até o servidor MCP, Git Blame linha a linha, Análise de Risco O(n), a Interface Web local (v1.9.0), o hardening da v1.9.1 e o domínio oficial na v1.9.2.
         </p>
       </div>
     </section>
@@ -95,17 +95,30 @@
       <div class="container">
         <div class="cli-filter-bar" style="margin-top: 0; margin-bottom: 1.5rem;">
           <div class="cli-cat-btns" role="group" aria-label="Filtrar histórico por área">
-            <button class="cli-cat-btn active" type="button" data-cl-filter="todos" data-i18n="cl.f.all">Todas (16)</button>
+            <button class="cli-cat-btn active" type="button" data-cl-filter="todos" data-i18n="cl.f.all">Todas (17)</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="ui">Web UI</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="risco" data-i18n="cl.f.risk">Risco &amp; Segurança</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="git">Git Blame &amp; Diff</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="ssh">SSH &amp; Deploy</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="mcp">MCP &amp; CLI</button>
           </div>
-          <span id="cl-count" class="cli-count" data-i18n="cl.count">Exibindo 16 de 16 releases</span>
+          <span id="cl-count" class="cli-count" data-i18n="cl.count">Exibindo 17 de 17 releases</span>
         </div>
 
         <div class="changelog-list">
+          <article class="changelog-entry" data-tags="mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.9.2</span>
+              <span class="release-date">2026-12-27</span>
+            </div>
+            <h3 data-i18n="cl.192.t">Metadados Oficiais no PyPI, README e SEO para safepatch.matheusbraga.dev</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.192.l1"><strong>Metadados PyPI</strong> (<code>pyproject.toml</code>): atualizados <code>Homepage</code> (<code>https://safepatch.matheusbraga.dev/</code>), <code>Documentation</code> (<code>/docs/</code>) e <code>Changelog</code> (<code>/changelog/</code>).</li>
+              <li data-i18n="cl.192.l2"><strong>README.md</strong>: atualizado para a versão atual com badge e links para o site oficial, atalho <code>safepatch ui</code>, código de saída <code>2</code> detalhado e pasta <code>docs/</code> na árvore do projeto.</li>
+              <li data-i18n="cl.192.l3"><strong>SEO &amp; Open Graph</strong> (<code>docs/</code>): atualizadas tags <code>og:url</code>, <code>og:image</code>, <code>twitter:image</code>, <code>rel="canonical"</code>, <code>sitemap.xml</code> e <code>robots.txt</code> para o domínio oficial.</li>
+            </ul>
+          </article>
+
           <article class="changelog-entry" data-tags="ui risco git ssh mcp">
             <div class="release-meta">
               <span class="release-ver">v1.9.1</span>
@@ -303,7 +316,7 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>SafePatch v1.9.1</strong> · <span data-i18n="footer.created">Criado por</span>
+        <strong>SafePatch v1.9.2</strong> · <span data-i18n="footer.created">Criado por</span>
         <a class="signal-text" href="https://matheusbraga.dev" target="_blank" rel="noopener noreferrer">Matheus Braga</a>
         · <span data-i18n="footer.license">Licença MIT</span>
       </div>
@@ -334,7 +347,7 @@
       <div id="cmdk-results" class="cmdk-results"></div>
       <div class="cmdk-foot">
         <span data-i18n="cmdk.hint">↑↓ navegar · Enter abrir · Esc fechar</span>
-        <span>SafePatch v1.9.1</span>
+        <span>SafePatch v1.9.2</span>
       </div>
     </div>
   </div>
