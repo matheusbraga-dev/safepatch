@@ -6,9 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 from safepatch.domain.modelos import (
-    AchadoRisco,
     CommitGitInfo,
-    LinhaDiffRastreada,
     RastreabilidadeArquivo,
     RelatorioComparacao,
     ResumoRiscoPacote,
@@ -69,9 +67,10 @@ class ExportadorHTML(ProtocoloExportador):
         commit: Optional[CommitGitInfo], commits_db: Dict[str, Dict[str, Any]]
     ) -> str:
         """Registra commit sanitizado no índice JSON da página e retorna sua chave."""
-        if commit is None:
+        chave = ExportadorHTML._chave_commit(commit)
+        if not chave:
             return ""
-        chave = commit.hash_completo or commit.hash_curto
+        assert commit is not None
         if chave not in commits_db:
             data_curta = commit.data_iso[:10] if len(commit.data_iso) >= 10 else commit.data_iso
             commits_db[chave] = {

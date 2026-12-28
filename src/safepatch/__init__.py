@@ -1,6 +1,6 @@
 """SafePatch: Ferramenta de auditoria e comparação de pacotes compactados (.jar, .war, .zip)."""
 
-__version__ = "1.9.0"
+__version__ = "1.9.1"
 
 from safepatch.application.casos_de_uso import (
     CompararPacotesCasoDeUso,
@@ -35,11 +35,7 @@ from safepatch.domain.modelos import (
 from safepatch.domain.protocolos import (
     ProtocoloAnalisadorRisco,
     ProtocoloAuditoria,
-    ProtocoloComparador,
     ProtocoloDescompilador,
-    ProtocoloDiferenciador,
-    ProtocoloExportador,
-    ProtocoloLeitor,
     ProtocoloRastreadorGit,
     ProtocoloResolvedorRemoto,
 )

@@ -27,8 +27,9 @@ class LeitorPacoteUniversal(ProtocoloLeitor):
         """Determina se o diretório corresponde a um workspace ou árvore de código-fonte Java."""
         if (caminho_dir / "src" / "main" / "java").is_dir():
             return True
-        for _ in caminho_dir.rglob("*.java"):
-            return True
+        for p in caminho_dir.rglob("*.java"):
+            if not p.is_symlink() and p.is_file():
+                return True
         return False
 
     def mapear(self, caminho_pacote: CaminhoPath) -> Dict[str, ArquivoInfo]:

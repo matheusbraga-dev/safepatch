@@ -772,6 +772,48 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(cod_err, 1)
             self.assertIn("Erro ao iniciar interface Web local", out_ui_err.getvalue())
 
+    def test_cli_comparar_misto_auditoria_diff_e_mascaramento_erros_ssh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            a1 = tmp_path / "v1.jar"
+            a2 = tmp_path / "v2.jar"
+            import zipfile
+            for arq, txt in ((a1, "a=1"), (a2, "a=2")):
+                with zipfile.ZipFile(arq, "w") as zf:
+                    zf.writestr("app.properties", txt)
+            log_aud = tmp_path / "custom_aud.jsonl"
+
+            # Subcomando comparar aceita --base + alvo posicional e --diff-arquivo grava em --arquivo-auditoria
+            with patch("sys.stdout", new_callable=io.StringIO), patch("sys.stderr", new_callable=io.StringIO):
+                cod_misto = executar_cli([
+                    "comparar", "--base", str(a1), str(a2),
+                    "--diff-arquivo", "app.properties",
+                    "--arquivo-auditoria", str(log_aud),
+                    "--json-stdout",
+                ])
+                self.assertEqual(cod_misto, 0)
+            self.assertTrue(log_aud.exists())
+            self.assertIn("diff_arquivo", log_aud.read_text(encoding="utf-8"))
+
+            # Erros de --listar-remoto e --publicar mascaram senha de URI SSH
+            with patch(
+                "safepatch.infrastructure.remoto.resolvedor_ssh.ResolvedorCaminhoRemoto.listar_remoto",
+                side_effect=RuntimeError("Falha ssh://deploy:SenhaUltra123@srv/opt"),
+            ), patch("sys.stdout", new_callable=io.StringIO) as out_rem:
+                cod_rem = executar_cli(["--listar-remoto", "deploy@srv:/opt", "--json-stdout"])
+                self.assertEqual(cod_rem, 1)
+                self.assertNotIn("SenhaUltra123", out_rem.getvalue())
+                self.assertIn("***", out_rem.getvalue())
+
+            with patch(
+                "safepatch.infrastructure.remoto.resolvedor_ssh.ResolvedorCaminhoRemoto.publicar_remoto",
+                side_effect=RuntimeError("Erro ssh://deploy:SenhaUltra123@srv/opt/app.jar"),
+            ), patch("sys.stdout", new_callable=io.StringIO) as out_pub:
+                cod_pub = executar_cli(["--publicar", str(a1), "deploy@srv:/opt/app.jar", "--json-stdout"])
+                self.assertEqual(cod_pub, 1)
+                self.assertNotIn("SenhaUltra123", out_pub.getvalue())
+                self.assertIn("***", out_pub.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

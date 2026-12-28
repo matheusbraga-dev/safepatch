@@ -273,9 +273,8 @@ def _parsear_membro(
 ) -> Optional[MembroJavaInfo]:
     """Interpreta declaração de método, construtor ou campo no nível 1 da classe."""
     limpo = _limpar_anotacoes_prefixo(declaracao)
-    if not limpo or limpo.startswith(("package ", "import ", "static")):
-        if limpo == "static":
-            return None
+    if not limpo or limpo == "static" or limpo.startswith(("package ", "import ")):
+        return None
 
     # Verifica se há lista de parâmetros (...)
     idx_abre = limpo.find("(")

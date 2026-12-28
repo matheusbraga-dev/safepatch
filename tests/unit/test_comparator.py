@@ -234,6 +234,17 @@ class TestComparadorPacotesConjuntos(unittest.TestCase):
             "base.jar", ["BOOT-INF/classes/com/app/A.class"]
         )
 
+    def test_jar_vs_jar_preserva_remocao_de_inner_class(self):
+        inv_base = {
+            "com/example/dto/UserDTO.class": ArquivoInfo("com/example/dto/UserDTO.class", "h1", 100),
+            "com/example/dto/UserDTO$Builder.class": ArquivoInfo("com/example/dto/UserDTO$Builder.class", "h2", 80),
+        }
+        inv_alvo = {
+            "com/example/dto/UserDTO.class": ArquivoInfo("com/example/dto/UserDTO.class", "h1", 100),
+        }
+        relatorio = self.comparador.comparar("v1.jar", inv_base, "v2.jar", inv_alvo)
+        self.assertEqual([a.caminho for a in relatorio.removidos], ["com/example/dto/UserDTO$Builder.class"])
+
 
 if __name__ == "__main__":
     unittest.main()

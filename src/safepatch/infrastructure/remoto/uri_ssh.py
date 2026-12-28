@@ -89,7 +89,13 @@ def parsear_destino_ssh(
         if not parsed.hostname:
             return None
 
-        porta = parsed.port or porta_padrao or 22
+        try:
+            porta_uri = parsed.port
+        except ValueError:
+            return None
+        porta = porta_uri or porta_padrao or 22
+        if porta < 1 or porta > 65535:
+            return None
         usuario = unquote(parsed.username) if parsed.username else None
         senha = unquote(parsed.password) if parsed.password else senha_padrao
         caminho_remoto = unquote(parsed.path)
@@ -126,13 +132,16 @@ def parsear_destino_ssh(
         caminho_remoto = grupos["caminho"]
         if not caminho_remoto:
             return None
+        porta_scp = porta_padrao or 22
+        if porta_scp < 1 or porta_scp > 65535:
+            return None
 
         return InfoDestinoSSH(
             host=host,
             caminho_remoto=caminho_remoto,
             usuario=usuario_scp,
             senha=senha_padrao,
-            porta=porta_padrao or 22,
+            porta=porta_scp,
             chave_privada=chave_privada,
         )
 

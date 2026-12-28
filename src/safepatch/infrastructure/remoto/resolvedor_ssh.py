@@ -13,7 +13,8 @@ from safepatch.domain.protocolos import ProtocoloAuditoria
 from safepatch.infrastructure.remoto.transporte import ItemRemotoInfo, ProtocoloTransporteSSH
 from safepatch.infrastructure.remoto.transporte_nativo import TransporteNativoOpenSSH
 from safepatch.infrastructure.remoto.transporte_paramiko import TEM_PARAMIKO, TransporteParamiko
-from safepatch.infrastructure.remoto.uri_ssh import InfoDestinoSSH, eh_destino_ssh, parsear_destino_ssh
+from safepatch.infrastructure.remoto.uri_ssh import eh_destino_ssh, parsear_destino_ssh
+from safepatch.shared.sanitizacao import mascarar_uri_ssh
 
 CaminhoPath = Union[str, Path]
 
@@ -143,7 +144,9 @@ class ResolvedorCaminhoRemoto:
             senha_padrao=senha_ssh,
         )
         if not destino:
-            raise TransferenciaRemotaError(f"O caminho informado não é um destino SSH válido: {destino_uri}")
+            raise TransferenciaRemotaError(
+                f"O caminho informado não é um destino SSH válido: {mascarar_uri_ssh(str(destino_uri))}"
+            )
 
         self.notificador_evento({
             "evento": "progresso",
@@ -163,6 +166,7 @@ class ResolvedorCaminhoRemoto:
         criar_backup: bool = True,
         verificar_integridade: bool = True,
         auditor: Optional[ProtocoloAuditoria] = None,
+        sha256_esperado: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Publica o arquivo local no destino remoto com backup automático, verificação sha256 e auditoria."""
         origem = Path(caminho_origem_local).resolve()
@@ -176,7 +180,9 @@ class ResolvedorCaminhoRemoto:
             senha_padrao=senha_ssh,
         )
         if not destino:
-            raise TransferenciaRemotaError(f"Destino remoto SSH inválido: {destino_uri}")
+            raise TransferenciaRemotaError(
+                f"Destino remoto SSH inválido: {mascarar_uri_ssh(str(destino_uri))}"
+            )
 
         hasher = hashlib.sha256()
         with open(origem, "rb") as fp:
@@ -187,6 +193,11 @@ class ResolvedorCaminhoRemoto:
                 hasher.update(bloco)
         sha_local = hasher.hexdigest().lower()
         tamanho_origem = origem.stat().st_size
+
+        if sha256_esperado and sha_local != sha256_esperado.strip().lower():
+            raise TransferenciaRemotaError(
+                "O arquivo local foi modificado após a revisão (SHA-256 divergente). Gere novo preview antes de publicar."
+            )
 
         self.notificador(f"Iniciando deploy de '{origem.name}' para '{destino.uri_segura}'...")
         self.notificador_evento({
@@ -211,15 +222,46 @@ class ResolvedorCaminhoRemoto:
                 "mensagem": f"Criando backup em {caminho_backup}...",
             })
             try:
-                cmd_backup = f"cp -p {shlex.quote(destino.caminho_remoto)} {shlex.quote(caminho_backup)}"
-                codigo, _, _ = self.transporte.executar_comando(destino, cmd_backup)
+                alvo_q = shlex.quote(destino.caminho_remoto)
+                bak_q = shlex.quote(caminho_backup)
+                cmd_backup = f"if [ -e {alvo_q} ]; then cp -p {alvo_q} {bak_q}; else exit 42; fi"
+                codigo, _, stderr_bak = self.transporte.executar_comando(destino, cmd_backup)
                 if codigo == 0:
                     backup_criado = True
                     self.notificador(f"[BACKUP] Backup remoto concluído com sucesso: {caminho_backup}")
+                elif codigo == 42:
+                    self.notificador("[BACKUP] Aviso: O arquivo remoto ainda não existe; prosseguindo com upload direto.")
                 else:
-                    self.notificador("[BACKUP] Aviso: O arquivo remoto ainda não existe ou não pôde ser copiado; prosseguindo com upload direto.")
+                    raise TransferenciaRemotaError(
+                        f"Falha ao criar backup remoto de '{destino.caminho_remoto}' (código {codigo}): {stderr_bak.strip()}"
+                    )
+            except TransferenciaRemotaError as err:
+                if auditor:
+                    auditor.registrar(
+                        operacao="deploy",
+                        sucesso=False,
+                        detalhes={
+                            "origem_local": str(origem),
+                            "destino_remoto": destino.uri_segura,
+                            "erro": mascarar_uri_ssh(str(err)),
+                            "rollback_executado": False,
+                        },
+                    )
+                raise
             except Exception as err:
-                self.notificador(f"[BACKUP] Aviso: Não foi possível criar backup remoto prévio ({err}); continuando com a publicação.")
+                msg_err = f"Não foi possível criar backup remoto prévio: {mascarar_uri_ssh(str(err))}"
+                if auditor:
+                    auditor.registrar(
+                        operacao="deploy",
+                        sucesso=False,
+                        detalhes={
+                            "origem_local": str(origem),
+                            "destino_remoto": destino.uri_segura,
+                            "erro": msg_err,
+                            "rollback_executado": False,
+                        },
+                    )
+                raise TransferenciaRemotaError(msg_err) from err
 
         def _executar_rollback() -> bool:
             if not (backup_criado and caminho_backup):

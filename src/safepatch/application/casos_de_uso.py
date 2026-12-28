@@ -39,6 +39,11 @@ from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemo
 from safepatch.infrastructure.risco.analisador_risco import AnalisadorRiscoPacote
 from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import caminho_dentro_da_raiz
 from safepatch.shared.formatacao import formatar_bytes
+from safepatch.shared.normalizador_java import (
+    candidatos_caminho_interno,
+    remover_prefixo_container_java,
+    sao_codigos_java_equivalentes,
+)
 from safepatch.shared.sanitizacao import mascarar_uri_ssh
 
 CaminhoPath = Union[str, Path]
@@ -381,17 +386,20 @@ class CompararPacotesCasoDeUso:
                     or resolvedor.eh_remoto(parametros.caminho_alvo)
                 ):
                     for m in relatorio.modificados:
-                        relatorio.diffs_precomputados[m.caminho] = self.motor_diff.diff_modificado(
-                            base_path, alvo_path, m.caminho
-                        )
+                        if m.caminho not in relatorio.diffs_precomputados:
+                            relatorio.diffs_precomputados[m.caminho] = self.motor_diff.diff_modificado(
+                                base_path, alvo_path, m.caminho
+                            )
                     for a in relatorio.adicionados:
-                        relatorio.diffs_precomputados[a.caminho] = self.motor_diff.diff_adicionado(
-                            alvo_path, a.caminho
-                        )
+                        if a.caminho not in relatorio.diffs_precomputados:
+                            relatorio.diffs_precomputados[a.caminho] = self.motor_diff.diff_adicionado(
+                                alvo_path, a.caminho
+                            )
                     for r in relatorio.removidos:
-                        relatorio.diffs_precomputados[r.caminho] = self.motor_diff.diff_removido(
-                            base_path, r.caminho
-                        )
+                        if r.caminho not in relatorio.diffs_precomputados:
+                            relatorio.diffs_precomputados[r.caminho] = self.motor_diff.diff_removido(
+                                base_path, r.caminho
+                            )
 
                 self._notificar_etapa("concluido", 100.0, "Comparação concluída com sucesso.")
 
@@ -436,9 +444,15 @@ class CompararPacotesCasoDeUso:
         porta_ssh: Optional[int] = None,
         senha_ssh: Optional[str] = None,
         desativar_auditoria: bool = False,
+        caminho_auditoria: Optional[CaminhoPath] = None,
     ) -> Dict[str, Any]:
         """Obtém o diff sob demanda para um arquivo individual (útil para inspeção em GUIs)."""
-        auditor = self.auditor if not desativar_auditoria else None
+        if desativar_auditoria:
+            auditor = None
+        elif caminho_auditoria:
+            auditor = GravadorAuditoriaJSONL(caminho_auditoria)
+        else:
+            auditor = self.auditor
 
         try:
             with self.resolvedor_remoto as resolvedor:
@@ -461,33 +475,38 @@ class CompararPacotesCasoDeUso:
 
                 caminho_normalizado = caminho_interno.replace("\\", "/").lstrip("/")
 
-                # Verifica se caminho existe exatamente ou se requer resolução
-                candidato_base = caminho_normalizado if caminho_normalizado in inventario_base else None
-                candidato_alvo = caminho_normalizado if caminho_normalizado in inventario_alvo else None
+                def _localizar_no_inventario(inventario: Dict[str, Any]) -> Optional[str]:
+                    for cand in candidatos_caminho_interno(caminho_normalizado):
+                        if cand in inventario:
+                            return cand
+                    alvo_sem_pref = remover_prefixo_container_java(caminho_normalizado).lower()
+                    for k in inventario:
+                        k_sem_pref = remover_prefixo_container_java(k).lower()
+                        if k_sem_pref == alvo_sem_pref or k.lower().endswith("/" + caminho_normalizado.lower()):
+                            return k
+                    return None
 
-                if not candidato_base and not candidato_alvo:
-                    # Busca tolerante a case ou sufixo
-                    for k in inventario_base:
-                        if k.lower() == caminho_normalizado.lower() or k.endswith("/" + caminho_normalizado):
-                            candidato_base = k
-                            break
-                    for k in inventario_alvo:
-                        if k.lower() == caminho_normalizado.lower() or k.endswith("/" + caminho_normalizado):
-                            candidato_alvo = k
-                            break
+                candidato_base = _localizar_no_inventario(inventario_base)
+                candidato_alvo = _localizar_no_inventario(inventario_alvo)
 
                 if not candidato_base and not candidato_alvo:
                     raise ArquivoNaoEncontradoError(
                         f"O arquivo '{caminho_interno}' não foi encontrado no pacote base nem no pacote alvo."
                     )
 
-                caminho_resolvido = candidato_base or candidato_alvo
+                caminho_resolvido = remover_prefixo_container_java(candidato_alvo or candidato_base or caminho_normalizado)
                 self._notificar_etapa("descompilando", 50.0, f"Gerando diff para '{caminho_resolvido}'...")
 
                 if candidato_base and candidato_alvo:
                     arq_base = inventario_base[candidato_base]
                     arq_alvo = inventario_alvo[candidato_alvo]
-                    if arq_base.hash_sha256 == arq_alvo.hash_sha256:
+                    eh_igual = arq_base.hash_sha256 == arq_alvo.hash_sha256
+                    if not eh_igual and (arq_base.eh_fonte_java or arq_alvo.eh_fonte_java):
+                        linhas_b = self.motor_diff.obter_linhas(base_path, candidato_base)
+                        linhas_a = self.motor_diff.obter_linhas(alvo_path, candidato_alvo)
+                        if linhas_b is not None and linhas_a is not None:
+                            eh_igual = sao_codigos_java_equivalentes("".join(linhas_b), "".join(linhas_a))
+                    if eh_igual:
                         resultado = {
                             "caminho": caminho_resolvido,
                             "status": "inalterado",
@@ -503,17 +522,18 @@ class CompararPacotesCasoDeUso:
                             "linhas": linhas,
                         }
                 elif candidato_alvo:
-                    linhas = self.motor_diff.diff_adicionado(alvo_path, caminho_resolvido)
+                    linhas = self.motor_diff.diff_adicionado(alvo_path, candidato_alvo)
                     resultado = {
-                        "caminho": caminho_resolvido,
+                        "caminho": candidato_alvo,
                         "status": "adicionado",
                         "diff": "".join(linhas),
                         "linhas": linhas,
                     }
                 else:
-                    linhas = self.motor_diff.diff_removido(base_path, caminho_resolvido)
+                    assert candidato_base is not None
+                    linhas = self.motor_diff.diff_removido(base_path, candidato_base)
                     resultado = {
-                        "caminho": caminho_resolvido,
+                        "caminho": candidato_base,
                         "status": "removido",
                         "diff": "".join(linhas),
                         "linhas": linhas,
@@ -722,6 +742,7 @@ class PublicarPacoteCasoDeUso:
         senha_ssh: Optional[str] = None,
         criar_backup: bool = True,
         verificar_integridade: bool = True,
+        sha256_esperado: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Executa o deploy com backup, validação SHA-256 e auditoria."""
         return self.resolvedor_remoto.publicar_remoto(
@@ -733,6 +754,7 @@ class PublicarPacoteCasoDeUso:
             criar_backup=criar_backup,
             verificar_integridade=verificar_integridade,
             auditor=self.auditor,
+            sha256_esperado=sha256_esperado,
         )
 
 

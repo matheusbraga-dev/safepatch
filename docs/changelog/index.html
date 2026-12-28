@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Changelog — SafePatch</title>
+  <meta
+    name="description"
+    content="Histórico completo de versões e lançamentos do SafePatch (v1.0.0 até v1.9.1): Web UI local, Análise de Risco O(n), Git Blame linha a linha, MCP Server e conexões SSH/SFTP."
+  />
+  <meta property="og:title" content="Changelog — SafePatch (v1.0.0 – v1.9.1)" />
+  <meta
+    property="og:description"
+    content="Acompanhe todas as releases do SafePatch no formato Keep a Changelog + SemVer."
+  />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://matheusbraga-dev.github.io/safepatch/changelog/" />
+  <meta property="og:image" content="https://matheusbraga-dev.github.io/safepatch/assets/og-image.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://matheusbraga-dev.github.io/safepatch/assets/og-image.png" />
+  <link rel="canonical" href="https://matheusbraga-dev.github.io/safepatch/changelog/" />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="../assets/styles.css" />
+</head>
+<body data-base="../" data-title-i18n="meta.title.changelog">
+  <header class="site-nav">
+    <div class="container nav-inner">
+      <a class="brand" href="../" aria-label="SafePatch Início">
+        <svg class="brand-mark" viewBox="0 0 64 64" width="24" height="24" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="60" rx="10" fill="var(--surface)" stroke="var(--border)" stroke-width="2.5" />
+          <path d="M32 10L50 17V31.5C50 42.6 42.4 50.8 32 54.4C21.6 50.8 14 42.6 14 31.5V17L32 10Z" fill="var(--signal-soft)" stroke="var(--signal)" stroke-width="2.8" stroke-linejoin="round" />
+          <path d="M23 26H31M27 22V30" stroke="var(--diff-add)" stroke-width="2.8" stroke-linecap="round" />
+          <path d="M34 38H42" stroke="var(--diff-rem)" stroke-width="2.8" stroke-linecap="round" />
+          <path d="M23 38H29M35 26H41" stroke="var(--signal)" stroke-width="2.8" stroke-linecap="round" />
+        </svg>
+        <span class="brand-wordmark">SAFEPATCH</span>
+      </a>
+
+      <nav class="nav-links" id="nav-links" aria-label="Navegação principal">
+        <a href="../" data-i18n="nav.home">Início</a>
+        <a href="../#workbench" data-i18n="nav.workbench">Workbench</a>
+        <a href="../#gerador" data-i18n="nav.generator">Gerador CLI</a>
+        <a href="../#ui-preview" data-i18n="nav.ui">Web UI</a>
+        <a href="../docs/" data-i18n="nav.docs">Documentação</a>
+        <a href="./" aria-current="page" data-i18n="nav.changelog">Changelog</a>
+        <a href="https://github.com/matheusbraga-dev/safepatch" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="cmdk-trigger" class="btn mono-btn cmdk-trigger" type="button">
+          <span data-i18n="nav.search">Buscar</span>
+          <kbd>Ctrl+K</kbd>
+        </button>
+        <button id="lang-toggle" class="btn mono-btn" type="button">EN</button>
+        <button id="theme-toggle" class="btn mono-btn" type="button">Claro</button>
+        <a class="btn btn-signal" href="../#instalar" data-i18n="nav.install">Instalar</a>
+        <button
+          id="nav-toggle"
+          class="btn nav-toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="nav-links"
+          aria-label="Abrir menu"
+        >
+          ≡
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero hero--compact">
+      <div class="grid-bg" aria-hidden="true"></div>
+      <div class="container" style="position: relative;">
+        <div class="hero-eyebrow mono-label">
+          <span class="dot" aria-hidden="true"></span>
+          <span data-i18n="cl.hero.eyebrow">Changelog · Keep a Changelog · SemVer · v1.0.0 – v1.9.1</span>
+        </div>
+        <h1 style="font-size: clamp(1.9rem, 3.4vw, 2.7rem);" data-i18n="cl.hero.title">
+          Histórico de Releases.
+        </h1>
+        <p class="hero-desc" style="margin-bottom: 0;" data-i18n="cl.hero.desc">
+          Cada evolução desde o comparador inicial em streaming (v1.0.0) até o servidor MCP, Git Blame linha a linha, Análise de Risco O(n), a Interface Web local (v1.9.0) e o hardening da v1.9.1.
+        </p>
+      </div>
+    </section>
+
+    <section class="section rule-x">
+      <div class="container">
+        <div class="cli-filter-bar" style="margin-top: 0; margin-bottom: 1.5rem;">
+          <div class="cli-cat-btns" role="group" aria-label="Filtrar histórico por área">
+            <button class="cli-cat-btn active" type="button" data-cl-filter="todos" data-i18n="cl.f.all">Todas (16)</button>
+            <button class="cli-cat-btn" type="button" data-cl-filter="ui">Web UI</button>
+            <button class="cli-cat-btn" type="button" data-cl-filter="risco" data-i18n="cl.f.risk">Risco &amp; Segurança</button>
+            <button class="cli-cat-btn" type="button" data-cl-filter="git">Git Blame &amp; Diff</button>
+            <button class="cli-cat-btn" type="button" data-cl-filter="ssh">SSH &amp; Deploy</button>
+            <button class="cli-cat-btn" type="button" data-cl-filter="mcp">MCP &amp; CLI</button>
+          </div>
+          <span id="cl-count" class="cli-count" data-i18n="cl.count">Exibindo 16 de 16 releases</span>
+        </div>
+
+        <div class="changelog-list">
+          <article class="changelog-entry" data-tags="ui risco git ssh mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.9.1</span>
+              <span class="release-date">2026-12-27</span>
+            </div>
+            <h3 data-i18n="cl.191.t">Hardening de Contratos da Web UI, Pareamento Fat JAR/Java e Blindagem de Leitores/SSH</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.191.l1"><strong>Web UI</strong> (<code>app.js</code> e <code>servidor.py</code>): contratos JSON alinhados com <code>domain/modelos.py</code> e <code>transporte.py</code> (<code>c.hash</code>/<code>c.data</code>, <code>rl.indice_linha</code> em <code>rastreabilidade.commits</code>, <code>caminho_alvo</code>/<code>caminho_base</code> em dependências e <code>item.modificado_em</code> no navegador SSH), extração de senha embutida em <code>#nav-ssh-uri</code> para <code>#nav-ssh-senha</code>, correção de deadlock em <code>ServidorWebSafePatch.encerrar()</code>, validação fim-a-fim de <code>sha256_esperado</code> (anti-TOCTOU) e resolução relativa de <code>chave_ssh</code> com <code>raiz_local</code>.</li>
+              <li data-i18n="cl.191.l2"><strong>Fat JAR vs <code>.java</code> &amp; Risco</strong>: <code>CompararPacotesCasoDeUso.obter_diff_arquivo</code> resolve <code>BOOT-INF/classes/</code> e <code>WEB-INF/classes/</code> com checagem lógica Java; <code>AnalisadorRiscoPacote.analisar</code> isola <code>analise_arquivo_ok</code> por classe; <code>_parsear_membro</code> corrige retorno antecipado em <code>package</code>/<code>import</code>/<code>static</code>; <code>ComparadorPacotesConjuntos</code> preserva remoção de inner classes (<code>$</code>) entre JARs e reaproveita <code>diffs_precomputados</code>.</li>
+              <li data-i18n="cl.191.l3"><strong>Leitores &amp; Streaming</strong>: <code>LeitorPacoteZip.mapear</code> aplica <code>eh_symlink_zip</code>/<code>validar_caminho_interno_zip</code> e contabiliza bytes reais no streaming (<code>_calcular_hash_streaming</code>) contra Zip Bomb com <code>file_size</code> forjado; leitores de diretório/fonte ignoram symlinks e validam <code>caminho_dentro_da_raiz</code> (<code>Path.is_relative_to()</code> em <code>LeitorFonteJava</code>); <code>MotorDiff.obter_linhas</code> valida <code>tamanho_maximo_descompactado</code> antes da leitura do disco.</li>
+              <li data-i18n="cl.191.l4"><strong>SSH, Deploy &amp; CLI</strong>: <code>parsear_destino_ssh</code> trata <code>ValueError</code> e valida portas <code>1..65535</code>; <code>ResolvedorCaminhoRemoto</code> mascara <code>destino_uri</code> em erros e checa existência remota (<code>[ -e ... ]</code>) antes do <code>cp -p</code>; <code>cli.py</code> mascara URIs SSH nos erros, valida mistura posicional + <code>--base</code>, repassa <code>--arquivo-auditoria</code> em <code>obter_diff_arquivo</code> e usa <code>limite_padrao_console</code>; <code>navegador_cli.py</code> corrige <code>..</code> em caminho relativo de 1 segmento (<code>"."</code>).</li>
+              <li data-i18n="cl.191.l5"><strong>Limpeza &amp; Testes</strong>: removido campo morto <code>ParametrosComparacao.diff_arquivo</code> e imports/variáveis não utilizados em 7 arquivos; ajustada exceção no <code>.gitignore</code> para HTMLs de <code>docs/</code>; suíte ampliada de 216 para <strong>225 testes</strong> (<code>python -m unittest discover tests -v</code>).</li>
+            </ul>
+            <div class="changelog-tags"><span class="changelog-tag">ui</span><span class="changelog-tag">ssh</span><span class="changelog-tag" data-i18n="cl.tag.sec">segurança</span></div>
+          </article>
+
+          <article class="changelog-entry" data-tags="ui ssh risco mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.9.0</span>
+              <span class="release-date">2026-12-27</span>
+            </div>
+            <h3 data-i18n="cl.190.t">Interface Web Local Zero-Dependências (<code>safepatch ui</code>) &amp; OpenSSH Nativo</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.190.l1">Servidor HTTP local em <code>127.0.0.1</code> (<code>ThreadingHTTPServer</code>) servindo SPA offline com Comparador em tempo real, Painel Executivo de Risco, navegador Local + SSH com cache TTL 60s, inspetor <em>lazy</em> de diffs/blame, exportação HTML/JSON/MD e Publicação Segura com modal SHA-256 (validação TOCTOU).</li>
+              <li data-i18n="cl.190.l2"><code>GerenciadorSessoesUI</code> (cache LRU de até 5 sessões) e rótulos mascarados para URIs SSH.</li>
+              <li data-i18n="cl.190.l3">Hardening HTTP local: token efêmero <code>X-SafePatch-Token</code>, validação estrita de <code>Host</code>/<code>Origin</code>/<code>Referer</code>, CORS bloqueado, CSP sem scripts inline e construção DOM sem <code>innerHTML</code>.</li>
+              <li data-i18n="cl.190.l4">Autenticação OpenSSH nativa via <code>SSH_ASKPASS</code> (<code>SAFEPATCH_ASKPASS_SECRET</code>), <code>-o GSSAPIAuthentication=no</code>, <code>-T</code> e multiplexação <code>ControlMaster</code> POSIX segura (<code>0o700</code>, <code>os.lstat</code> anti-symlink).</li>
+            </ul>
+            <div class="changelog-tags"><span class="changelog-tag">ui</span><span class="changelog-tag">ssh</span><span class="changelog-tag" data-i18n="cl.tag.sec">segurança</span></div>
+          </article>
+
+          <article class="changelog-entry" data-tags="risco">
+            <div class="release-meta">
+              <span class="release-ver">v1.8.1</span>
+              <span class="release-date">2026-12-27</span>
+            </div>
+            <h3 data-i18n="cl.181.t">Compatibilidade Python 3.10 em JARs Aninhados</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.181.l1">Adicionado <code>_ArquivoSpoolCompativel</code> em <code>ler_entrada_zip_para_spool</code> fornecendo <code>.seekable()</code>, <code>.readable()</code> e <code>.writable()</code> ausentes no <code>SpooledTemporaryFile</code> do Python 3.10 (suíte ampliada para 200+ testes).</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="risco mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.8.0</span>
+              <span class="release-date">2026-12-26</span>
+            </div>
+            <h3 data-i18n="cl.180.t">Análise de Risco e Impacto de Patch (<code>AnalisadorRiscoPacote</code>)</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.180.l1">Scanner léxico <code>O(n)</code> de breaking changes Java (visibilidade, heranças, métodos/construtores/campos públicos e protegidos sem ruído CFR).</li>
+              <li data-i18n="cl.180.l2">Pareamento de dependências aninhadas em <code>BOOT-INF/lib/</code>, <code>WEB-INF/lib/</code> e <code>lib/</code> com bumps semver; configs <em>key-only</em> com bloqueio XXE (<code>DOCTYPE</code>/<code>ENTITY</code>).</li>
+              <li data-i18n="cl.180.l3">Flags <code>--analisar-risco</code>, <code>--sem-risco</code> e <code>--falhar-em-risco</code> (exit code <code>2</code>), além de proteção contra Double Zip Bomb, symlinks em ZIP e ANSI escape injection.</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="git risco mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.7.0</span>
+              <span class="release-date">2026-12-25</span>
+            </div>
+            <h3 data-i18n="cl.170.t">Rastreabilidade Histórica por Trecho/Linha de Diff &amp; Links de MR/PR</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.170.l1">Correlação linha a linha para operações <code>adicionado</code>, <code>modificado</code> e <code>removido</code>, incluindo commit introdutor original de linhas excluídas via <code>git blame</code>, <code>git log -p --follow</code> e <code>-S</code>.</li>
+              <li data-i18n="cl.170.l2">Descoberta de links de Commit e MR/PR (GitLab, GitHub, Bitbucket, Azure DevOps), coluna lateral de blame + popover CSP-safe no HTML offline e flags <code>--commits-por-linha</code>, <code>--sem-commits-por-linha</code> e <code>--url-repo-git</code>.</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="git mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.6.0</span>
+              <span class="release-date">2026-12-20</span>
+            </div>
+            <h3 data-i18n="cl.160.t">Descompilação CFR em Lote/Paralela &amp; Paridade MCP</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.160.l1"><code>descompilar_lote</code> paralelo com <code>ThreadPoolExecutor</code>, cache apenas em memória por SHA-256 e fallback automático para <code>javap</code>.</li>
+              <li data-i18n="cl.160.l2">Simetria total <code>.java ↔ .jar</code> no <code>MotorDiff</code> e paridade de <code>git blame</code> nas tools MCP.</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="git mcp risco">
+            <div class="release-meta">
+              <span class="release-ver">v1.5.0</span>
+              <span class="release-date">2026-12-20</span>
+            </div>
+            <h3 data-i18n="cl.150.t">Correlação Exata com Commits Git (<code>--com-commits</code>) &amp; Fat JAR/WAR</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.150.l1">Atribuição exata de linhas no diff via <code>git blame --porcelain</code> e detecção de <code>WORKING</code> não commitado; nova tool MCP <code>rastrear_commits</code>.</li>
+              <li data-i18n="cl.150.l2">Pareamento canônico para <code>BOOT-INF/classes/</code> e <code>WEB-INF/classes/</code>, redução de ruídos CFR (records/anotações/upcasts) e proteção contra path traversal e ReDoS.</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.4.2</span>
+              <span class="release-date">2026-12-19</span>
+            </div>
+            <h3 data-i18n="cl.142.t">Controle Unificado de Cores no <code>--help</code> (Python 3.14–3.15)</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.142.l1">Feature detection para cores do <code>argparse</code> no Python 3.14+, respeitando integralmente <code>--no-color</code> e <code>NO_COLOR</code>.</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.4.1</span>
+              <span class="release-date">2026-12-19</span>
+            </div>
+            <h3 data-i18n="cl.141.t">Subcomandos Intuitivos Bilíngues e <code>--help</code> Temático</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.141.l1">Subcomandos <code>comparar/compare</code>, <code>remoto/remote</code>, <code>publicar/deploy</code>, <code>auditoria/audit</code> e <code>mcp</code> com preservação de compatibilidade para flags diretas.</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.4.0</span>
+              <span class="release-date">2026-12-19</span>
+            </div>
+            <h3 data-i18n="cl.140.t">Servidor MCP Opcional (<code>safepatch[mcp]</code>) &amp; Python 3.10–3.15</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.140.l1">Entrypoint <code>safepatch-mcp</code> e flags <code>--mcp</code> / <code>--mcp-raiz</code> com ferramentas locais para IDEs e agentes, além de suporte atualizado de Python <code>3.10</code> até <code>3.15</code>.</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="ssh mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.3.2</span>
+              <span class="release-date">2026-12-19</span>
+            </div>
+            <h3 data-i18n="cl.132.t">Casos de Uso Desacoplados &amp; Streaming Local SHA-256 no Deploy</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.132.l1">Novos casos de uso dedicados em <code>application/</code>, pré-cálculo de diffs para origens SSH e cálculo SHA-256 em streaming de 64 KB antes de publicar.</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="ssh risco">
+            <div class="release-meta">
+              <span class="release-ver">v1.3.1</span>
+              <span class="release-date">2026-12-19</span>
+            </div>
+            <h3 data-i18n="cl.131.t">Hardening SSH/SFTP, Mascaramento de Segredos e CSP no HTML</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.131.l1">Aplicação de <code>shlex.quote()</code>, separador <code>--</code>, suporte a <code>SAFEPATCH_SSH_PASSWORD</code>, permissões <code>0o700</code>/<code>0o600</code> em auditoria, <code>paramiko.RejectPolicy()</code> e bloqueio de bypass no rollback SHA-256.</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="ssh mcp risco">
+            <div class="release-meta">
+              <span class="release-ver">v1.3.0</span>
+              <span class="release-date">2026-10-28</span>
+            </div>
+            <h3 data-i18n="cl.130.t">Conexão Remota SSH/SFTP, Navegador Interativo, Deploy com Rollback e Canal Headless</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.130.l1">Suporte híbrido OpenSSH/Paramiko, navegador remoto por teclado (<code>--navegar-remoto</code>), publicação segura <code>--publicar</code> com backup <code>.bak</code> e rollback SHA-256, streaming NDJSON (<code>--eventos-progresso</code>), <code>--diff-arquivo</code> e log <code>~/.safepatch/.auditoria.jsonl</code>.</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="git">
+            <div class="release-meta">
+              <span class="release-ver">v1.2.0</span>
+              <span class="release-date">2026-10-25</span>
+            </div>
+            <h3 data-i18n="cl.120.t">Comparação Direta de Código-Fonte <code>.java</code> vs Pacote <code>.jar</code> sem Build</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.120.l1"><code>LeitorFonteJava</code> com extração de <code>package</code>, normalização semântica Java e supressão de falsos positivos para inner classes (<code>$</code>).</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="git mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.1.0</span>
+              <span class="release-date">2026-10-25</span>
+            </div>
+            <h3 data-i18n="cl.110.t">Suporte Direto a Diretórios Locais, Filtros Glob <code>-f</code> e Busca no HTML</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.110.l1"><code>LeitorPacoteUniversal</code> e <code>LeitorDiretorio</code> com caminhos normalizados POSIX e dashboard HTML interativo 100% offline.</li>
+            </ul>
+          </article>
+
+          <article class="changelog-entry" data-tags="mcp git">
+            <div class="release-meta">
+              <span class="release-ver">v1.0.0</span>
+              <span class="release-date">2026-10-25</span>
+            </div>
+            <h3 data-i18n="cl.100.t">Lançamento Inicial do SafePatch</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.100.l1">Comparação em streaming de 64 KB para <code>.jar</code>, <code>.war</code> e <code>.zip</code>, SHA-256, delta em bytes, diff descompilado via CFR, filtros <code>-i</code>, exportação JSON/Markdown/HTML/Console e exit code <code>2</code> em CI/CD.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>SafePatch v1.9.1</strong> · <span data-i18n="footer.created">Criado por</span>
+        <a class="signal-text" href="https://matheusbraga.dev" target="_blank" rel="noopener noreferrer">Matheus Braga</a>
+        · <span data-i18n="footer.license">Licença MIT</span>
+      </div>
+      <div class="footer-links">
+        <a href="../" data-i18n="nav.home">Início</a>
+        <a href="../docs/" data-i18n="nav.docs">Docs</a>
+        <a href="https://github.com/matheusbraga-dev/safepatch" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://pypi.org/project/safepatch/" target="_blank" rel="noopener noreferrer">PyPI</a>
+        <a href="https://github.com/matheusbraga-dev/safepatch/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Modal Busca Global (Ctrl+K) -->
+  <div id="cmdk-backdrop" class="cmdk-backdrop" aria-hidden="true">
+    <div class="cmdk-modal" role="dialog" aria-modal="true" aria-label="Busca global na documentação">
+      <div class="cmdk-input-row">
+        <span class="mono-label signal-text">/</span>
+        <input
+          id="cmdk-input"
+          class="cmdk-input"
+          type="search"
+          data-i18n-placeholder="cmdk.placeholder"
+          placeholder="Buscar capítulos, flags CLI (--diff, --publicar), tools MCP ou FAQ..."
+          autocomplete="off"
+        />
+      </div>
+      <div id="cmdk-results" class="cmdk-results"></div>
+      <div class="cmdk-foot">
+        <span data-i18n="cmdk.hint">↑↓ navegar · Enter abrir · Esc fechar</span>
+        <span>SafePatch v1.9.1</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="../assets/i18n.js"></script>
+  <script src="../assets/app.js"></script>
+</body>
+</html>

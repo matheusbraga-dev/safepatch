@@ -8,6 +8,7 @@ from safepatch.config.configuracoes import CONFIGURACOES_PADRAO, ConfiguracoesSa
 from safepatch.domain.excecoes import ArquivoNaoEncontradoError, LimiteTamanhoExcedidoError
 from safepatch.domain.modelos import ArquivoInfo
 from safepatch.domain.protocolos import ProtocoloLeitor
+from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import caminho_dentro_da_raiz
 
 CaminhoPath = Union[str, Path]
 
@@ -31,7 +32,7 @@ class LeitorDiretorio(ProtocoloLeitor):
         inventario: Dict[str, ArquivoInfo] = {}
 
         for item in sorted(dir_valido.rglob("*")):
-            if not item.is_file():
+            if item.is_symlink() or not item.is_file() or not caminho_dentro_da_raiz(dir_valido, item):
                 continue
 
             # Garante barras normais ('/') no estilo POSIX para paridade com arquivos ZIP/JAR

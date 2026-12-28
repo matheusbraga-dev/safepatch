@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SafePatch — Inspecione pacotes. Rastreie commits. Publique sem susto.</title>
+  <meta
+    name="description"
+    content="CLI, Web UI local e servidor MCP em Python com zero dependências para comparar .jar, .war, .zip e fontes .java, rastrear commits linha a linha, analisar risco O(n) e publicar via SSH com rollback SHA-256."
+  />
+  <meta property="og:title" content="SafePatch — Inspecione pacotes. Rastreie commits. Publique sem susto." />
+  <meta
+    property="og:description"
+    content="Compare .jar/.war/.zip e fontes .java sem build, rastreie commits linha a linha, detecte breaking changes Java e publique via SSH com rollback SHA-256."
+  />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://matheusbraga-dev.github.io/safepatch/" />
+  <meta property="og:image" content="https://matheusbraga-dev.github.io/safepatch/assets/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="SafePatch — Auditoria, Risco e Deploy Seguro" />
+  <meta name="twitter:description" content="Zero dependências obrigatórias. Streaming 64 KB, CFR em lote, Git Blame por linha e rollback SHA-256." />
+  <meta name="twitter:image" content="https://matheusbraga-dev.github.io/safepatch/assets/og-image.png" />
+  <link rel="canonical" href="https://matheusbraga-dev.github.io/safepatch/" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./assets/styles.css" />
+</head>
+<body data-base="./" data-title-i18n="meta.title.home">
+  <header class="site-nav">
+    <div class="container nav-inner">
+      <a class="brand" href="./" aria-label="SafePatch Início">
+        <svg class="brand-mark" viewBox="0 0 64 64" width="24" height="24" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="60" rx="10" fill="var(--surface)" stroke="var(--border)" stroke-width="2.5" />
+          <path d="M32 10L50 17V31.5C50 42.6 42.4 50.8 32 54.4C21.6 50.8 14 42.6 14 31.5V17L32 10Z" fill="var(--signal-soft)" stroke="var(--signal)" stroke-width="2.8" stroke-linejoin="round" />
+          <path d="M23 26H31M27 22V30" stroke="var(--diff-add)" stroke-width="2.8" stroke-linecap="round" />
+          <path d="M34 38H42" stroke="var(--diff-rem)" stroke-width="2.8" stroke-linecap="round" />
+          <path d="M23 38H29M35 26H41" stroke="var(--signal)" stroke-width="2.8" stroke-linecap="round" />
+        </svg>
+        <span class="brand-wordmark">SAFEPATCH</span>
+      </a>
+
+      <nav class="nav-links" id="nav-links" aria-label="Navegação principal">
+        <a href="./" aria-current="page" data-i18n="nav.home">Início</a>
+        <a href="#workbench" data-i18n="nav.workbench">Workbench</a>
+        <a href="#gerador" data-i18n="nav.generator">Gerador CLI</a>
+        <a href="#ui-preview" data-i18n="nav.ui">Web UI</a>
+        <a href="./docs/" data-i18n="nav.docs">Documentação</a>
+        <a href="./changelog/" data-i18n="nav.changelog">Changelog</a>
+        <a href="https://github.com/matheusbraga-dev/safepatch" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="cmdk-trigger" class="btn mono-btn cmdk-trigger" type="button">
+          <span data-i18n="nav.search">Buscar</span>
+          <kbd>Ctrl+K</kbd>
+        </button>
+        <button id="lang-toggle" class="btn mono-btn" type="button">EN</button>
+        <button id="theme-toggle" class="btn mono-btn" type="button">Claro</button>
+        <a class="btn btn-signal" href="#instalar" data-i18n="nav.install">Instalar</a>
+        <button
+          id="nav-toggle"
+          class="btn nav-toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="nav-links"
+          aria-label="Abrir menu"
+        >
+          ≡
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="topo">
+    <!-- HERO -->
+    <section class="hero">
+      <div class="grid-bg" aria-hidden="true"></div>
+      <div class="container hero-grid">
+        <div>
+          <div class="hero-eyebrow mono-label">
+            <span class="dot" aria-hidden="true"></span>
+            <span data-i18n="hero.eyebrow">v1.9.1 · zero dependências · MIT · Python &gt;=3.10</span>
+          </div>
+
+          <h1>
+            SafePatch
+            <span class="hero-subtitle">
+              <span data-i18n="hero.subtitle.prefix">Inspecione pacotes.</span>
+              <span class="signal-text" data-i18n="hero.subtitle.signal">Rastreie commits.</span>
+              <span data-i18n="hero.subtitle.suffix">Publique sem susto.</span>
+            </span>
+          </h1>
+
+          <p class="hero-desc" data-i18n="hero.desc">
+            Ferramenta CLI, Web UI local e servidor MCP em Python puro para comparar .jar, .war, .zip, pastas compiladas e código-fonte .java sem precisar de build — com descompilação CFR em lote, Git Blame por linha, análise de risco O(n) e deploy SSH com rollback SHA-256.
+          </p>
+
+          <div class="hero-ctas">
+            <a class="btn btn-signal" href="#instalar" data-i18n="hero.cta.install">Instalar via PyPI</a>
+            <a class="btn" href="./docs/" data-i18n="hero.cta.docs">Ler a documentação</a>
+            <a
+              class="btn btn-ghost"
+              href="https://github.com/matheusbraga-dev/safepatch"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="hero.cta.github"
+            >
+              Ver no GitHub →
+            </a>
+          </div>
+
+          <div class="install-strip" id="instalar">
+            <div class="install-tabs" role="tablist" aria-label="Modos de instalação">
+              <button class="install-tab active" type="button" data-install="core" data-i18n="hero.install.core">Core (0 deps)</button>
+              <button class="install-tab" type="button" data-install="ssh" data-i18n="hero.install.ssh">SSH / SFTP</button>
+              <button class="install-tab" type="button" data-install="mcp" data-i18n="hero.install.mcp">MCP (IDE)</button>
+              <button class="install-tab" type="button" data-install="dev" data-i18n="hero.install.dev">Fonte / Dev</button>
+            </div>
+            <div class="install-row">
+              <div class="install-cmd">
+                <span class="prompt" aria-hidden="true">$</span>
+                <code id="install-cmd-text">pip install safepatch</code>
+              </div>
+              <button id="install-copy-btn" class="copy-btn" type="button" data-copy="pip install safepatch">
+                copiar
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <aside class="code-frame" aria-label="Demonstração de execução do SafePatch">
+          <div class="code-frame-head">
+            <div class="code-frame-tabs" role="tablist" aria-label="Exemplos de execução">
+              <button class="code-tab active" type="button" data-hero-tab="comparar" data-i18n="hero.tab.1">auditoria.sh</button>
+              <button class="code-tab" type="button" data-hero-tab="risco" data-i18n="hero.tab.2">risco.sh</button>
+              <button class="code-tab" type="button" data-hero-tab="publicar" data-i18n="hero.tab.3">publicar.sh</button>
+            </div>
+            <button id="hero-copy-btn" class="copy-btn" type="button" data-copy="">copiar</button>
+          </div>
+          <div class="code-lines" id="hero-code-lines"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 01 · IDENTIDADE -->
+    <section class="section rule-x" id="identidade">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-index">
+            <span class="section-num">01</span>
+            <span class="mono-label" data-i18n="s01.label">Identidade</span>
+          </div>
+          <h2 data-i18n="s01.title">O ponto cego entre a IDE e produção, eliminado.</h2>
+        </div>
+
+        <p class="identity-statement" data-i18n="s01.statement">
+          O SafePatch audita artefatos Java e pacotes compactados em streaming, revelando exatamente o que mudou no código, quem alterou cada linha no Git e qual o risco antes de sobrescrever o ambiente do cliente.
+        </p>
+
+        <div class="spec-grid">
+          <article class="spec-cell">
+            <div class="spec-cell-kicker mono-label" data-i18n="s01.c1.kicker">Leitura &amp; Memória</div>
+            <h3 data-i18n="s01.c1.title">Streaming 64 KB</h3>
+            <p data-i18n="s01.c1.desc">
+              Processa entradas em blocos de 64 KB (65536 bytes) para calcular SHA-256 e comparar pacotes pesados sem carregar artefatos inteiros na RAM, com teto de segurança de 50 MB contra Zip Bombs.
+            </p>
+          </article>
+
+          <article class="spec-cell">
+            <div class="spec-cell-kicker mono-label" data-i18n="s01.c2.kicker">Núcleo Runtime</div>
+            <h3 data-i18n="s01.c2.title">Zero Dependências</h3>
+            <p data-i18n="s01.c2.desc">
+              Construído 100% com a biblioteca padrão do Python (&gt;=3.10 até 3.15). Transporte paramiko ([ssh]) e servidor mcp ([mcp]) são apenas extras opcionais.
+            </p>
+          </article>
+
+          <article class="spec-cell">
+            <div class="spec-cell-kicker mono-label" data-i18n="s01.c3.kicker">Portabilidade</div>
+            <h3 data-i18n="s01.c3.title">Cross-Platform</h3>
+            <p data-i18n="s01.c3.desc">
+              Executa nativamente em Linux, macOS e Windows (com normalização interna de caminhos POSIX /), oferecendo CLI bilíngue, Web UI local em 127.0.0.1 e integração headless JSON/NDJSON.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02 · POSICIONAMENTO -->
+    <section class="section rule-x" id="posicionamento">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-index">
+            <span class="section-num">02</span>
+            <span class="mono-label" data-i18n="s02.label">Posicionamento</span>
+          </div>
+          <h2 data-i18n="s02.title">SafePatch não é apenas um diff de arquivos.</h2>
+          <p class="section-lead" data-i18n="s02.lead">
+            Comparadores binários comuns mostram que um .class mudou, mas não explicam o impacto semântico, o autor do trecho nem se o deploy será íntegro.
+          </p>
+        </div>
+
+        <div class="positioning-grid">
+          <article class="pos-card">
+            <span class="mono-label" data-i18n="s02.c1.kicker">01 / Pareamento Fat JAR &amp; WAR</span>
+            <h3 data-i18n="s02.c1.title">BOOT-INF/WEB-INF direto contra .java</h3>
+            <p data-i18n="s02.c1.desc">
+              Pareia chaves canônicas de BOOT-INF/classes/ e WEB-INF/classes/ diretamente com fontes .java da sua IDE (src/main/java, arquivo único ou .) sem rodar mvn package ou gradle build.
+            </p>
+          </article>
+
+          <article class="pos-card">
+            <span class="mono-label" data-i18n="s02.c2.kicker">02 / Bytecode Legível</span>
+            <h3 data-i18n="s02.c2.title">Descompilação CFR em lote + normalização</h3>
+            <p data-i18n="s02.c2.desc">
+              Descompila arquivos .class em paralelo com ThreadPoolExecutor e cache em memória por SHA-256 (com fallback javap), suprimindo ruídos sintéticos do CFR em records, anotações e upcasts.
+            </p>
+          </article>
+
+          <article class="pos-card">
+            <span class="mono-label" data-i18n="s02.c3.kicker">03 / Autoria &amp; Origem</span>
+            <h3 data-i18n="s02.c3.title">Git Blame por linha e histórico de remoções</h3>
+            <p data-i18n="s02.c3.desc">
+              Com --com-commits, cruza git blame --porcelain, git log -p --follow e -S para apontar commits de linhas adicionadas, modificadas, WORKING não commitado e até o commit original de linhas removidas — com links de Commit e MR/PR.
+            </p>
+          </article>
+
+          <article class="pos-card">
+            <span class="mono-label" data-i18n="s02.c4.kicker">04 / Impacto &amp; Contratos</span>
+            <h3 data-i18n="s02.c4.title">Análise de risco Java O(n) e key-only</h3>
+            <p data-i18n="s02.c4.desc">
+              Detecta remoção ou alteração de assinaturas public/protected e heranças, identifica bumps de dependências em BOOT-INF/lib/*.jar e audita chaves em .properties/.yml/.xml sem expor segredos.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03 · WORKBENCH -->
+    <section class="section rule-x" id="workbench">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-index">
+            <span class="section-num">03</span>
+            <span class="mono-label" data-i18n="s03.label">Workbench</span>
+          </div>
+          <h2 data-i18n="s03.title">Inspeção, risco e deploy em um fluxo verificável.</h2>
+          <p class="section-lead" data-i18n="s03.lead">
+            Simule abaixo os três pilares operacionais do SafePatch: diff .jar ↔ .java com autoria por linha, triagem de risco e o protocolo --publicar com rollback automático.
+          </p>
+        </div>
+
+        <div class="workbench-frame">
+          <div class="workbench-bar">
+            <div class="wb-tabs" role="tablist" aria-label="Visões do Workbench">
+              <button class="wb-tab active" type="button" role="tab" aria-selected="true" data-wb="diff" data-i18n="s03.tab.diff">
+                01. Diff .jar ↔ .java + Blame
+              </button>
+              <button class="wb-tab" type="button" role="tab" aria-selected="false" data-wb="risk" data-i18n="s03.tab.risk">
+                02. Filtro de Risco Java / Deps / Configs
+              </button>
+              <button class="wb-tab" type="button" role="tab" aria-selected="false" data-wb="deploy" data-i18n="s03.tab.deploy">
+                03. Protocolo --publicar (SHA-256)
+              </button>
+            </div>
+            <span class="mono-label" data-i18n="s03.offline">Evidência offline · Zero CDNs</span>
+          </div>
+
+          <!-- Painel 1 -->
+          <div class="wb-panel active" id="wb-diff" role="tabpanel">
+            <div class="diff-layout">
+              <div class="diff-sidebar" aria-label="Arquivos alterados na simulação">
+                <span class="mono-label" style="padding: 0.2rem 0.35rem 0.4rem;" data-i18n="wb.diff.sidebar">Artefatos divergentes</span>
+                <button class="file-btn active" type="button" data-file="preco">
+                  <span class="file-btn-name">[!] PrecoService.class</span>
+                  <span class="file-btn-meta" data-i18n="wb.diff.f1">Fonte: PrecoService.java · CRÍTICO</span>
+                </button>
+                <button class="file-btn" type="button" data-file="user">
+                  <span class="file-btn-name">[~] UserDTO.class</span>
+                  <span class="file-btn-meta" data-i18n="wb.diff.f2">Fonte: UserDTO.java · BAIXO</span>
+                </button>
+                <button class="file-btn" type="button" data-file="migration">
+                  <span class="file-btn-name">[+] V42__alter_pagamentos.sql</span>
+                  <span class="file-btn-meta" data-i18n="wb.diff.f3">Migration SQL · ALTO</span>
+                </button>
+              </div>
+
+              <div class="diff-pane">
+                <div class="diff-pane-head" id="diff-pane-head"></div>
+                <div class="diff-table" id="diff-table"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Painel 2 -->
+          <div class="wb-panel" id="wb-risk" role="tabpanel">
+            <div class="risk-bar">
+              <div>
+                <strong data-i18n="wb.risk.title">Painel de Risco do Pacote</strong>
+                <span class="muted" style="margin-left: 0.5rem;" data-i18n="wb.risk.filter">Filtre por severidade:</span>
+              </div>
+              <div class="sev-filters" role="group" aria-label="Filtrar severidade de risco">
+                <button class="sev-btn active" type="button" data-sev="todos" data-i18n="wb.risk.all">Todos (4)</button>
+                <button class="sev-btn" type="button" data-sev="critico" data-i18n="wb.risk.crit">CRÍTICO (1)</button>
+                <button class="sev-btn" type="button" data-sev="alto" data-i18n="wb.risk.high">ALTO (2)</button>
+                <button class="sev-btn" type="button" data-sev="medio" data-i18n="wb.risk.med">MÉDIO (1)</button>
+              </div>
+            </div>
+
+            <div class="risk-items">
+              <article class="risk-row" data-sev="critico">
+                <span class="risk-tag critico" data-i18n="wb.risk.badge.crit">Crítico</span>
+                <div>
+                  <h4 data-i18n="wb.risk.r1.title">Método público removido em <code>com/empresa/PrecoService.class</code></h4>
+                  <p data-i18n="wb.risk.r1.desc">Assinatura <code>calcularDesconto(BigDecimal)</code> existente no JAR base foi removida na versão alvo.</p>
+                </div>
+                <span class="risk-cat" data-i18n="wb.risk.cat.java">Contrato Java</span>
+              </article>
+
+              <article class="risk-row" data-sev="alto">
+                <span class="risk-tag alto" data-i18n="wb.risk.badge.high">Alto</span>
+                <div>
+                  <h4 data-i18n="wb.risk.r2.title">Dependência aninhada atualizada em <code>BOOT-INF/lib/jackson-databind.jar</code></h4>
+                  <p data-i18n="wb.risk.r2.desc">Bump detectado via <code>pom.properties</code> / <code>MANIFEST.MF</code>: <code>2.15.2 → 2.17.0</code> (minor bump).</p>
+                </div>
+                <span class="risk-cat" data-i18n="wb.risk.cat.dep">Dependência</span>
+              </article>
+
+              <article class="risk-row" data-sev="alto">
+                <span class="risk-tag alto" data-i18n="wb.risk.badge.high">Alto</span>
+                <div>
+                  <h4 data-i18n="wb.risk.r3.title">Migration SQL adicionada: <code>db/migration/V42__alter_pagamentos.sql</code></h4>
+                  <p data-i18n="wb.risk.r3.desc">Arquivo sensível de esquema de banco incluído no artefato; exige revisão antes da publicação.</p>
+                </div>
+                <span class="risk-cat" data-i18n="wb.risk.cat.sens">Arquivo Sensível</span>
+              </article>
+
+              <article class="risk-row" data-sev="medio">
+                <span class="risk-tag medio" data-i18n="wb.risk.badge.med">Médio</span>
+                <div>
+                  <h4 data-i18n="wb.risk.r4.title">Chave alterada em <code>application-prod.yml</code>: <code>app.checkout.timeout-ms</code></h4>
+                  <p data-i18n="wb.risk.r4.desc">Política estrita <em>key-only</em>: exibe apenas o nome da chave modificada, nunca valores ou segredos.</p>
+                </div>
+                <span class="risk-cat" data-i18n="wb.risk.cat.cfg">Configuração</span>
+              </article>
+            </div>
+          </div>
+
+          <!-- Painel 3 -->
+          <div class="wb-panel" id="wb-deploy" role="tabpanel">
+            <div class="deploy-head">
+              <div>
+                <strong data-i18n="wb.dep.title">Protocolo <code>--publicar</code> em 4 etapas</strong>
+                <p class="muted" style="margin: 0.2rem 0 0; font-size: 0.86rem;" data-i18n="wb.dep.sub">
+                  Execute uma simulação para ver a criação do <code>.bak</code>, validação SHA-256 e rollback automático.
+                </p>
+              </div>
+              <div class="deploy-actions">
+                <button id="sim-deploy-ok" class="btn btn-signal btn-sm" type="button" data-i18n="wb.dep.btn.ok">Simular Deploy Íntegro</button>
+                <button id="sim-deploy-rollback" class="btn btn-sm" type="button" data-i18n="wb.dep.btn.fail">Simular Hash Divergente (Rollback)</button>
+              </div>
+            </div>
+
+            <div class="deploy-steps">
+              <div class="deploy-step">
+                <div class="deploy-step-num" data-i18n="wb.dep.s1.num">ETAPA 01</div>
+                <h4 data-i18n="wb.dep.s1.t">Backup remoto</h4>
+                <p data-i18n="wb.dep.s1.d">Gera cópia preservada com timestamp: <code>app.jar.bak_YYYYMMDD_HHMMSS</code>.</p>
+              </div>
+              <div class="deploy-step">
+                <div class="deploy-step-num" data-i18n="wb.dep.s2.num">ETAPA 02</div>
+                <h4 data-i18n="wb.dep.s2.t">Transferência SSH</h4>
+                <p data-i18n="wb.dep.s2.d">Envia o pacote via OpenSSH nativo ou SFTP (<code>safepatch[ssh]</code>).</p>
+              </div>
+              <div class="deploy-step">
+                <div class="deploy-step-num" data-i18n="wb.dep.s3.num">ETAPA 03</div>
+                <h4 data-i18n="wb.dep.s3.t">Validação SHA-256</h4>
+                <p data-i18n="wb.dep.s3.d">Compara o hash calculado localmente em streaming com o hash no servidor.</p>
+              </div>
+              <div class="deploy-step">
+                <div class="deploy-step-num" data-i18n="wb.dep.s4.num">ETAPA 04</div>
+                <h4 data-i18n="wb.dep.s4.t">Commit ou Rollback</h4>
+                <p data-i18n="wb.dep.s4.d">Mantém se idênticos; restaura o <code>.bak</code> imediatamente se divergirem.</p>
+              </div>
+            </div>
+
+            <pre class="deploy-terminal" id="deploy-terminal" data-i18n="wb.dep.term.idle">Selecione uma simulação acima para inspecionar a saída do protocolo --publicar.</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 · GERADOR INTERATIVO DE COMANDO CLI -->
+    <section class="section rule-x" id="gerador">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-index">
+            <span class="section-num">04</span>
+            <span class="mono-label" data-i18n="s04.label">Gerador CLI</span>
+          </div>
+          <h2 data-i18n="s04.title">Monte o comando exato para o seu cenário.</h2>
+          <p class="section-lead" data-i18n="s04.lead">
+            Escolha o cenário, o shell (Bash ou PowerShell), o idioma das flags (PT-BR ou aliases em inglês) e copie o comando pronto com o código de saída esperado.
+          </p>
+        </div>
+
+        <div class="gen-layout">
+          <div class="gen-panel">
+            <div class="gen-group">
+              <span class="mono-label gen-label" data-i18n="gen.scenario">Cenário</span>
+              <div class="gen-pills" role="group" aria-label="Cenário CLI">
+                <button class="gen-pill active" type="button" data-gen-scenario="jar" data-i18n="gen.sc.jar">JAR vs JAR local</button>
+                <button class="gen-pill" type="button" data-gen-scenario="pasta" data-i18n="gen.sc.pasta">Pasta compilada vs JAR</button>
+                <button class="gen-pill" type="button" data-gen-scenario="ide" data-i18n="gen.sc.ide">JAR vs IDE (.java)</button>
+                <button class="gen-pill" type="button" data-gen-scenario="ssh" data-i18n="gen.sc.ssh">Produção SSH vs IDE</button>
+                <button class="gen-pill" type="button" data-gen-scenario="remoto" data-i18n="gen.sc.remoto">Explorar SSH</button>
+                <button class="gen-pill" type="button" data-gen-scenario="deploy" data-i18n="gen.sc.deploy">Publicar SSH</button>
+                <button class="gen-pill" type="button" data-gen-scenario="cicd" data-i18n="gen.sc.cicd">Gate CI/CD</button>
+                <button class="gen-pill" type="button" data-gen-scenario="headless" data-i18n="gen.sc.headless">Headless GUI (NDJSON)</button>
+                <button class="gen-pill" type="button" data-gen-scenario="ui" data-i18n="gen.sc.ui">Web UI Local</button>
+                <button class="gen-pill" type="button" data-gen-scenario="mcp" data-i18n="gen.sc.mcp">Servidor MCP</button>
+                <button class="gen-pill" type="button" data-gen-scenario="auditoria" data-i18n="gen.sc.auditoria">Consultar Auditoria</button>
+              </div>
+            </div>
+
+            <div class="gen-group gen-fields">
+              <div id="gen-base-wrap" class="gen-field">
+                <label id="gen-base-label" class="mono-label gen-label" for="gen-base">Pacote Base (.jar/.war/.zip)</label>
+                <input id="gen-base" class="gen-input" type="text" value="app-v1.0.jar" />
+              </div>
+              <div id="gen-alvo-wrap" class="gen-field">
+                <label id="gen-alvo-label" class="mono-label gen-label" for="gen-alvo">Pacote Alvo (.jar/.war/.zip)</label>
+                <input id="gen-alvo" class="gen-input" type="text" value="app-v1.1.jar" />
+              </div>
+            </div>
+
+            <div id="gen-filter-wrap" class="gen-group gen-field">
+              <label class="mono-label gen-label" for="gen-filter" data-i18n="gen.filter">Filtro glob opcional (-f)</label>
+              <input id="gen-filter" class="gen-input" type="text" data-i18n-placeholder="gen.filter.ph" placeholder="Ex: *Service* ou com/empresa/*" />
+            </div>
+
+            <div id="gen-extras-wrap" class="gen-group" hidden>
+              <span id="gen-extras-label" class="mono-label gen-label">Modo</span>
+              <div id="gen-extras-pills" class="gen-pills" role="group" aria-label="Opções do subcomando"></div>
+            </div>
+
+            <div class="gen-group">
+              <span class="mono-label gen-label" data-i18n="gen.options">Opções</span>
+              <div class="gen-checks">
+                <label class="gen-check"><input id="gen-opt-diff" type="checkbox" checked /> <span data-i18n="gen.opt.diff">Diff descompilado (--diff)</span></label>
+                <label class="gen-check"><input id="gen-opt-commits" type="checkbox" /> <span data-i18n="gen.opt.commits">Git Blame (--com-commits)</span></label>
+                <label class="gen-check"><input id="gen-opt-risk" type="checkbox" checked /> <span data-i18n="gen.opt.risk">Análise de Risco (--analisar-risco)</span></label>
+                <label class="gen-check"><input id="gen-opt-ignore" type="checkbox" checked /> <span data-i18n="gen.opt.ignore">Ignorar META-INF/* (-i)</span></label>
+                <label class="gen-check"><input id="gen-opt-html" type="checkbox" checked /> <span data-i18n="gen.opt.html">Exportar HTML (--html)</span></label>
+                <label class="gen-check"><input id="gen-opt-md" type="checkbox" /> <span data-i18n="gen.opt.md">Exportar Markdown (--md)</span></label>
+                <label class="gen-check"><input id="gen-opt-json" type="checkbox" /> <span data-i18n="gen.opt.json">Headless JSON (--json -)</span></label>
+                <label class="gen-check"><input id="gen-opt-progress" type="checkbox" /> <span data-i18n="gen.opt.progress">Progresso NDJSON</span></label>
+                <label class="gen-check"><input id="gen-opt-fail" type="checkbox" /> <span data-i18n="gen.opt.fail">Falhar em conflito / risco</span></label>
+              </div>
+            </div>
+
+            <div class="gen-group gen-fields">
+              <div>
+                <span class="mono-label gen-label">Shell</span>
+                <div class="gen-pills" role="group" aria-label="Formato de shell">
+                  <button class="gen-pill active" type="button" data-gen-shell="bash">Bash / Zsh (\)</button>
+                  <button class="gen-pill" type="button" data-gen-shell="ps">PowerShell (`)</button>
+                </div>
+              </div>
+              <div>
+                <span class="mono-label gen-label" data-i18n="gen.flags">Flags</span>
+                <div class="gen-pills" role="group" aria-label="Idioma das flags">
+                  <button class="gen-pill active" type="button" data-gen-lang="pt">Português (PT-BR)</button>
+                  <button class="gen-pill" type="button" data-gen-lang="en">English Aliases</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="code-frame">
+            <div class="code-frame-head">
+              <span class="mono-label" data-i18n="gen.output.head">comando gerado</span>
+              <button id="gen-copy-btn" class="copy-btn" type="button" data-copy="">copiar</button>
+            </div>
+            <div class="code-lines" id="gen-code-lines"></div>
+            <div class="gen-output-meta">
+              <span data-i18n="gen.output.expected">Saída esperada:</span>
+              <span id="gen-exit-badge" class="gen-exit-badge">Exit 0 (sucesso)</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05 · MOCKUP INTERATIVO WEB UI & RELATÓRIO HTML -->
+    <section class="section rule-x" id="ui-preview">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-index">
+            <span class="section-num">05</span>
+            <span class="mono-label" data-i18n="s05.label">Showcase Visual</span>
+          </div>
+          <h2 data-i18n="s05.title">Preview interativo da Web UI (<code>safepatch ui</code>) e do Relatório HTML offline.</h2>
+          <p class="section-lead" data-i18n="s05.lead">
+            Navegue pelas abas dentro da janela abaixo para conhecer a interface local em 127.0.0.1 (Comparador, Publicar SSH, Auditoria) e o Painel Executivo do relatório HTML exportado.
+          </p>
+        </div>
+
+        <div class="mockup-frame">
+          <div class="mockup-chrome">
+            <div class="wb-tabs" role="tablist" aria-label="Abas do preview da interface">
+              <button class="wb-tab active" type="button" data-mockup-tab="comparador" data-i18n="ui.tab.cmp">Comparador (UI)</button>
+              <button class="wb-tab" type="button" data-mockup-tab="publicar" data-i18n="ui.tab.pub">Publicar SSH (UI)</button>
+              <button class="wb-tab" type="button" data-mockup-tab="auditoria" data-i18n="ui.tab.aud">Auditoria (.jsonl)</button>
+              <button class="wb-tab" type="button" data-mockup-tab="html" data-i18n="ui.tab.html">Relatório HTML Offline</button>
+            </div>
+            <span id="mockup-url-bar" class="mockup-url">http://127.0.0.1:8765/#comparador</span>
+          </div>
+
+          <div class="mockup-body">
+            <!-- View 1: Comparador UI -->
+            <div class="mockup-view active" id="mockup-comparador">
+              <div class="mockup-stats">
+                <div class="mockup-stat"><strong>2</strong><span data-i18n="ui.cmp.st1">Modificados</span></div>
+                <div class="mockup-stat"><strong>1</strong><span data-i18n="ui.cmp.st2">Adicionado</span></div>
+                <div class="mockup-stat"><strong>0</strong><span data-i18n="ui.cmp.st3">Removidos</span></div>
+                <div class="mockup-stat"><strong class="signal-text" data-i18n="ui.cmp.st4v">CRÍTICO</strong><span data-i18n="ui.cmp.st4">Risco Geral</span></div>
+              </div>
+              <div class="mockup-split">
+                <div class="mockup-panel">
+                  <span class="mono-label" style="display:block;margin-bottom:0.55rem;" data-i18n="ui.cmp.cache">Sessão em Cache · X-SafePatch-Token</span>
+                  <div class="mockup-item"><span>PrecoService.class</span><span class="signal-text" data-i18n="ui.cmp.st4v">CRÍTICO</span></div>
+                  <div class="mockup-item"><span>UserDTO.class</span><span class="muted" data-i18n="ui.cmp.low">BAIXO</span></div>
+                  <div class="mockup-item"><span>jackson-databind.jar</span><span class="signal-text">2.15→2.17</span></div>
+                </div>
+                <div class="mockup-panel">
+                  <span class="mono-label" style="display:block;margin-bottom:0.45rem;" data-i18n="ui.cmp.lazy">Inspetor Lazy (--diff-arquivo + Blame)</span>
+                  <p class="muted" style="margin:0 0 0.5rem;font-size:0.84rem;" data-i18n="ui.cmp.desc">
+                    Pacote SSH baixado uma única vez na sessão (<code>GerenciadorSessoesUI</code>, cache LRU de 5 sessões).
+                    Clicar em qualquer arquivo solicita apenas o diff + Git Blame correspondente.
+                  </p>
+                  <div class="mockup-popover">
+                    <strong data-i18n="ui.cmp.pop.t">Popover Blame · b5cf612 (MR !482)</strong>
+                    <div class="muted" style="margin-top:0.25rem;" data-i18n="ui.cmp.pop.d">
+                      Autor: Matheus · 2026-12-19 · feat(preco): validar limite antes de aplicar cupom
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- View 2: Publicar SSH UI -->
+            <div class="mockup-view" id="mockup-publicar">
+              <div class="mockup-panel">
+                <span class="mono-label" style="display:block;margin-bottom:0.5rem;" data-i18n="ui.pub.title">Preview Pré-Deploy (Verificação TOCTOU)</span>
+                <p class="muted" style="margin:0 0 0.65rem;font-size:0.85rem;" data-i18n="ui.pub.desc">
+                  Antes de enviar via SSH, <code>/api/publicar/preview</code> calcula o SHA-256 local do artefato em streaming
+                  e trava o envio em um modal de confirmação se o arquivo mudar no disco antes de executar.
+                </p>
+                <div class="mockup-item"><span data-i18n="ui.pub.r1">Local</span><span>./dist/app-corrigido.jar (18.4 MB)</span></div>
+                <div class="mockup-item"><span data-i18n="ui.pub.r2">SHA-256 travado</span><span class="signal-text">9f86d081884c7d659a2feaa0c55ad015...</span></div>
+                <div class="mockup-item"><span data-i18n="ui.pub.r3">Opções ativas</span><span data-i18n="ui.pub.r3v">Backup .bak + Validação SHA-256 pós-envio</span></div>
+              </div>
+            </div>
+
+            <!-- View 3: Auditoria UI -->
+            <div class="mockup-view" id="mockup-auditoria">
+              <div class="mockup-panel">
+                <span class="mono-label" style="display:block;margin-bottom:0.55rem;" data-i18n="ui.aud.title">~/.safepatch/.auditoria.jsonl (Append-Only · Oculto no Windows)</span>
+                <div class="mockup-item"><span>2026-12-27T21:10Z · deploy</span><span class="signal-text" data-i18n="ui.aud.ok">OK · SHA-256 validado</span></div>
+                <div class="mockup-item"><span>2026-12-27T21:04Z · comparacao</span><span class="muted">deploy@***:/opt/app.jar → src/main/java</span></div>
+                <div class="mockup-item"><span>2026-12-27T20:58Z · diff_arquivo</span><span class="muted">com/empresa/PrecoService.class</span></div>
+              </div>
+            </div>
+
+            <!-- View 4: HTML Report -->
+            <div class="mockup-view" id="mockup-html">
+              <div class="mockup-stats">
+                <div class="mockup-stat"><strong>0</strong><span data-i18n="ui.html.st1">CDNs Externas</span></div>
+                <div class="mockup-stat"><strong>Anti-XSS</strong><span data-i18n="ui.html.st2">CSP + Sanitização</span></div>
+                <div class="mockup-stat"><strong>Blame</strong><span data-i18n="ui.html.st3">Coluna + Popover</span></div>
+                <div class="mockup-stat"><strong class="signal-text">Deps</strong><span data-i18n="ui.html.st4">Tabela Aninhada</span></div>
+              </div>
+              <div class="mockup-panel">
+                <span class="mono-label" style="display:block;margin-bottom:0.45rem;" data-i18n="ui.html.frame">ExportadorHTML (--html relatorio.html)</span>
+                <p class="muted" style="margin:0;font-size:0.85rem;" data-i18n="ui.html.desc">
+                  Arquivo único 100% offline com Painel Executivo de Risco, filtros por severidade, tabela de dependências
+                  <code>BOOT-INF/lib/*.jar</code>, busca instantânea por classe, blocos de diff colapsáveis e coluna lateral
+                  estilo <em>Git Blame</em> agrupada por origem de adição, modificação e remoção.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 06 · DIAGRAMAS EDITORIAIS SVG -->
+    <section class="section rule-x" id="diagramas">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-index">
+            <span class="section-num">06</span>
+            <span class="mono-label" data-i18n="s06.label">Arquitetura &amp; Fluxo</span>
+          </div>
+          <h2 data-i18n="s06.title">Garantias estruturais verificáveis no código.</h2>
+          <p class="section-lead" data-i18n="s06.lead">
+            Diagramas vetoriais do protocolo de publicação segura (--publicar) e da separação de camadas em Clean Architecture.
+          </p>
+        </div>
+
+        <div class="diagrams-grid">
+          <article class="diagram-card">
+            <div class="diagram-head">
+              <span class="mono-label" data-i18n="diag.1.title">Fluxo Atômico · --publicar SSH</span>
+              <span class="mono-label signal-text" data-i18n="diag.1.badge">Rollback Automático</span>
+            </div>
+            <div class="diagram-wrap">
+              <svg class="diagram-svg" viewBox="0 0 560 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagrama de fluxo SSH com backup, SHA-256 e rollback automático">
+                <rect x="16" y="20" width="150" height="58" rx="4" fill="#22242a" stroke="#383b45" />
+                <text x="28" y="44" fill="#eb9b38" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">01. BACKUP .BAK</text>
+                <text x="28" y="64" fill="#9ca3b3" font-family="JetBrains Mono, monospace" font-size="10">app.jar.bak_ts</text>
+
+                <line x1="166" y1="49" x2="204" y2="49" stroke="#eb9b38" stroke-width="1.5" />
+                <polygon points="204,45 212,49 204,53" fill="#eb9b38" />
+
+                <rect x="212" y="20" width="150" height="58" rx="4" fill="#22242a" stroke="#383b45" />
+                <text x="224" y="44" fill="#eb9b38" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">02. SCP / SFTP</text>
+                <text x="224" y="64" fill="#9ca3b3" font-family="JetBrains Mono, monospace" font-size="10" data-i18n="diag.1.s2">OpenSSH ou Paramiko</text>
+
+                <line x1="362" y1="49" x2="394" y2="49" stroke="#eb9b38" stroke-width="1.5" />
+                <polygon points="394,45 402,49 394,53" fill="#eb9b38" />
+
+                <rect x="402" y="20" width="142" height="58" rx="4" fill="#22242a" stroke="#eb9b38" />
+                <text x="414" y="44" fill="#f1f2f5" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">03. SHA-256</text>
+                <text x="414" y="64" fill="#9ca3b3" font-family="JetBrains Mono, monospace" font-size="10" data-i18n="diag.1.s3">local == remoto?</text>
+
+                <line x1="473" y1="78" x2="473" y2="140" stroke="#7ec699" stroke-width="1.5" />
+                <line x1="473" y1="140" x2="390" y2="140" stroke="#7ec699" stroke-width="1.5" />
+                <polygon points="390,136 382,140 390,144" fill="#7ec699" />
+
+                <rect x="212" y="114" width="170" height="54" rx="4" fill="#1b2620" stroke="#7ec699" />
+                <text x="226" y="138" fill="#7ec699" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" data-i18n="diag.1.ok">IGUAL · DEPLOY OK</text>
+                <text x="226" y="156" fill="#9ca3b3" font-family="JetBrains Mono, monospace" font-size="10">Exit 0 · .auditoria.jsonl</text>
+
+                <line x1="430" y1="78" x2="430" y2="206" stroke="#e06c75" stroke-width="1.5" stroke-dasharray="4 3" />
+                <line x1="430" y1="206" x2="196" y2="206" stroke="#e06c75" stroke-width="1.5" stroke-dasharray="4 3" />
+                <polygon points="196,202 188,206 196,210" fill="#e06c75" />
+
+                <rect x="16" y="178" width="172" height="56" rx="4" fill="#291b1e" stroke="#e06c75" />
+                <text x="28" y="202" fill="#e06c75" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" data-i18n="diag.1.fail">DIVERGENTE · ROLLBACK</text>
+                <text x="28" y="220" fill="#9ca3b3" font-family="JetBrains Mono, monospace" font-size="10" data-i18n="diag.1.faild">Restaura .bak · Exit 1</text>
+              </svg>
+            </div>
+          </article>
+
+          <article class="diagram-card">
+            <div class="diagram-head">
+              <span class="mono-label" data-i18n="diag.2.title">Clean Architecture · Zero Dependências</span>
+              <span class="mono-label signal-text">domain/ = Zero I/O</span>
+            </div>
+            <div class="diagram-wrap">
+              <svg class="diagram-svg" viewBox="0 0 560 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagrama de camadas Clean Architecture do SafePatch">
+                <rect x="16" y="18" width="528" height="44" rx="4" fill="#22242a" stroke="#383b45" />
+                <text x="30" y="38" fill="#eb9b38" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">PRESENTATION</text>
+                <text x="155" y="38" fill="#f1f2f5" font-family="JetBrains Mono, monospace" font-size="10">cli.py · console.py · ui/ (127.0.0.1) · mcp_server.py</text>
+
+                <line x1="280" y1="62" x2="280" y2="76" stroke="#9ca3b3" stroke-width="1.3" />
+                <polygon points="276,75 280,82 284,75" fill="#9ca3b3" />
+
+                <rect x="16" y="82" width="528" height="44" rx="4" fill="#22242a" stroke="#383b45" />
+                <text x="30" y="102" fill="#eb9b38" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">APPLICATION</text>
+                <text x="155" y="102" fill="#f1f2f5" font-family="JetBrains Mono, monospace" font-size="10">CompararPacotesCasoDeUso · PublicarPacote · DTOs</text>
+
+                <line x1="280" y1="126" x2="280" y2="140" stroke="#9ca3b3" stroke-width="1.3" />
+                <polygon points="276,139 280,146 284,139" fill="#9ca3b3" />
+
+                <rect x="16" y="146" width="528" height="44" rx="4" fill="#2a2319" stroke="#eb9b38" />
+                <text x="30" y="166" fill="#eb9b38" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" data-i18n="diag.2.dom">DOMAIN (PURO)</text>
+                <text x="155" y="166" fill="#f1f2f5" font-family="JetBrains Mono, monospace" font-size="10">modelos.py · protocolos.py · excecoes.py (Zero I/O)</text>
+
+                <line x1="280" y1="190" x2="280" y2="202" stroke="#eb9b38" stroke-width="1.3" stroke-dasharray="3 3" />
+                <rect x="16" y="202" width="528" height="36" rx="4" fill="#1a1b1f" stroke="#383b45" />
+                <text x="30" y="224" fill="#8bb8e8" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">INFRASTRUCTURE (I/O)</text>
+                <text x="190" y="224" fill="#9ca3b3" font-family="JetBrains Mono, monospace" font-size="10">leitores/ · cfr · git/ · risco/ · remoto/ · exportadores/</text>
+              </svg>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 07 · SEGURANÇA & CTA -->
+    <section class="section rule-x" id="seguranca">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-index">
+            <span class="section-num">07</span>
+            <span class="mono-label" data-i18n="s07.label">Segurança &amp; Próximos Passos</span>
+          </div>
+          <h2 data-i18n="s07.title">Segurança como invariante, não como acessório.</h2>
+        </div>
+
+        <div class="security-grid">
+          <article class="sec-cell">
+            <span class="mono-label" data-i18n="sec.1.k">Credenciais &amp; Transporte</span>
+            <h3 data-i18n="sec.1.t">Sigilo de segredos e SSH seguro</h3>
+            <p data-i18n="sec.1.d">
+              <code>--senha-ssh</code>, <code>SAFEPATCH_SSH_PASSWORD</code> e strings <code>ssh://</code>,
+              <code>jdbc:*</code>, <code>redis://</code>, <code>amqp://</code> e <code>mongodb://</code> são
+              mascarados antes de logs e auditoria. Autenticação via <code>SSH_ASKPASS</code> sem senha em disco.
+            </p>
+          </article>
+
+          <article class="sec-cell">
+            <span class="mono-label" data-i18n="sec.2.k">Parsing &amp; Disco</span>
+            <h3 data-i18n="sec.2.t">Anti-XXE, Zip Bomb e escrita atômica</h3>
+            <p data-i18n="sec.2.d">
+              Entradas compactadas bloqueiam path traversal, symlinks e arquivos acima do limite de 50 MB em streaming;
+              parser XML rejeita <code>DOCTYPE</code>/<code>ENTITY</code>; gravações usam <code>escrever_arquivo_atomico</code>.
+            </p>
+          </article>
+
+          <article class="sec-cell">
+            <span class="mono-label" data-i18n="sec.3.k">Apresentação &amp; Web UI</span>
+            <h3 data-i18n="sec.3.t">Zero CDNs, Anti-XSS e 127.0.0.1</h3>
+            <p data-i18n="sec.3.d">
+              Relatórios HTML são 100% offline com sanitização anti-XSS; Web UI em <code>127.0.0.1</code> exige token
+              efêmero <code>X-SafePatch-Token</code>, CSP estrita e validação <code>Host</code>/<code>Origin</code>.
+            </p>
+          </article>
+        </div>
+
+        <div class="final-cta">
+          <div>
+            <h3 data-i18n="s07.cta.title">Explore a referência completa da CLI, ferramentas MCP e releases.</h3>
+            <p data-i18n="s07.cta.desc">
+              Acesse os 11 capítulos da documentação técnica com busca instantânea ou confira o histórico completo da v1.0.0 à v1.9.1.
+            </p>
+          </div>
+          <div class="final-cta-actions">
+            <a class="btn btn-signal" href="./docs/" data-i18n="s07.cta.docs">Abrir Documentação</a>
+            <a class="btn" href="./changelog/" data-i18n="s07.cta.changelog">Ver Changelog</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>SafePatch v1.9.1</strong> · <span data-i18n="footer.created">Criado por</span>
+        <a class="signal-text" href="https://matheusbraga.dev" target="_blank" rel="noopener noreferrer">Matheus Braga</a>
+        · <span data-i18n="footer.license">Licença MIT</span>
+      </div>
+      <div class="footer-links">
+        <a href="./docs/">Docs</a>
+        <a href="./changelog/">Changelog</a>
+        <a href="https://github.com/matheusbraga-dev/safepatch" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://pypi.org/project/safepatch/" target="_blank" rel="noopener noreferrer">PyPI</a>
+        <a href="https://github.com/matheusbraga-dev/safepatch/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Modal Busca Global (Ctrl+K) -->
+  <div id="cmdk-backdrop" class="cmdk-backdrop" aria-hidden="true">
+    <div class="cmdk-modal" role="dialog" aria-modal="true" aria-label="Busca global na documentação">
+      <div class="cmdk-input-row">
+        <span class="mono-label signal-text">/</span>
+        <input
+          id="cmdk-input"
+          class="cmdk-input"
+          type="search"
+          data-i18n-placeholder="cmdk.placeholder"
+          placeholder="Buscar capítulos, flags CLI (--diff, --publicar), tools MCP ou FAQ..."
+          autocomplete="off"
+        />
+      </div>
+      <div id="cmdk-results" class="cmdk-results"></div>
+      <div class="cmdk-foot">
+        <span data-i18n="cmdk.hint">↑↓ navegar · Enter abrir · Esc fechar</span>
+        <span>SafePatch v1.9.1</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="./assets/i18n.js"></script>
+  <script src="./assets/app.js"></script>
+</body>
+</html>

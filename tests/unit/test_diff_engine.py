@@ -298,6 +298,19 @@ class TestMotorDiff(unittest.TestCase):
             diff_iso = "".join(self.diff_engine.diff_modificado(java_iso, jar, "latin.txt"))
             self.assertIn("--- a/Demo.java", diff_iso)
 
+    def test_obter_linhas_valida_limite_tamanho_para_java_em_disco(self):
+        from safepatch.config.configuracoes import ConfiguracoesSafePatch
+        from safepatch.domain.excecoes import LimiteTamanhoExcedidoError
+
+        engine_lim = MotorDiff(configuracoes=ConfiguracoesSafePatch(tamanho_maximo_descompactado=20))
+        with tempfile.TemporaryDirectory() as tmp:
+            java_file = Path(tmp) / "Grande.java"
+            java_file.write_text("public class Grande { int a = 1234567890; }\n", encoding="utf-8")
+            with self.assertRaises(LimiteTamanhoExcedidoError):
+                engine_lim.obter_linhas(java_file, "Grande.class")
+            with self.assertRaises(LimiteTamanhoExcedidoError):
+                engine_lim.obter_linhas(Path(tmp), "Grande.java")
+
 
 if __name__ == "__main__":
     unittest.main()

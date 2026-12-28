@@ -165,7 +165,7 @@ class TransporteParamiko(ProtocoloTransporteSSH):
         """Executa um comando no servidor remoto utilizando canal SSH."""
         cliente = self._criar_cliente(destino)
         try:
-            stdin, stdout, stderr = cliente.exec_command(comando, timeout=self.timeout)
+            _, stdout, stderr = cliente.exec_command(comando, timeout=self.timeout)
             codigo = stdout.channel.recv_exit_status()
             out = stdout.read().decode("utf-8", errors="replace")
             err = stderr.read().decode("utf-8", errors="replace")
@@ -189,7 +189,7 @@ class TransporteParamiko(ProtocoloTransporteSSH):
         try:
             # 1. Tenta calcular rapidamente via utilitários do SO remoto
             cmd_remoto = montar_comando_sha256_remoto(alvo)
-            stdin, stdout, stderr = cliente.exec_command(cmd_remoto, timeout=self.timeout)
+            _, stdout, _ = cliente.exec_command(cmd_remoto, timeout=self.timeout)
             codigo = stdout.channel.recv_exit_status()
             if codigo == 0:
                 texto = stdout.read().decode("utf-8", errors="replace")

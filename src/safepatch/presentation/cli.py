@@ -14,6 +14,7 @@ from safepatch.application.casos_de_uso import (
     PublicarPacoteCasoDeUso,
 )
 from safepatch.application.dtos import ParametrosComparacao
+from safepatch.config.configuracoes import CONFIGURACOES_PADRAO
 from safepatch.domain.excecoes import PacoteInvalidoError, SafePatchError
 from safepatch.domain.modelos import normalizar_nivel_risco
 from safepatch.infrastructure.sistema_arquivos.escritor_atomico import escrever_arquivo_atomico
@@ -225,7 +226,13 @@ def _adicionar_opcoes_comparacao(alvo: argparse._ActionsContainer, incluir_base_
 def _adicionar_opcoes_exportacao(alvo: argparse._ActionsContainer, completo: bool = True) -> None:
     if completo:
         alvo.add_argument("-v", "--verbose", action="store_true", help="Lista todos os arquivos sem limite")
-        alvo.add_argument("--limite", metavar="<n>", type=int, default=10, help="Máximo de itens no console (padrão: 10)")
+        alvo.add_argument(
+            "--limite",
+            metavar="<n>",
+            type=int,
+            default=CONFIGURACOES_PADRAO.limite_padrao_console,
+            help=f"Máximo de itens no console (padrão: {CONFIGURACOES_PADRAO.limite_padrao_console})",
+        )
         alvo.add_argument("--no-color", action="store_true", help="Desativa cores ANSI no terminal")
     alvo.add_argument(
         "-s",
@@ -325,7 +332,7 @@ def _normalizar_namespace(ns: argparse.Namespace) -> argparse.Namespace:
         "silencioso": False,
         "eventos_progresso": False,
         "verbose": False,
-        "limite": 10,
+        "limite": CONFIGURACOES_PADRAO.limite_padrao_console,
         "no_color": False,
         "caminho_json": None,
         "json_stdout": False,
@@ -394,6 +401,11 @@ def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) ->
         p.add_argument("--salvar-copia-local", "--dir-backup", metavar="<pasta>", dest="dir_copia_local", help="Salva cópia local do pacote remoto")
         _adicionar_opcoes_auditoria(p.add_argument_group("Auditoria"), incluir_listar=False)
         ns = p.parse_args(resto)
+        if ns.base and getattr(ns, "base_pos", None) and not ns.alvo and not getattr(ns, "alvo_pos", None):
+            ns.alvo = ns.base_pos
+            ns.base_pos = None
+        elif (ns.base and getattr(ns, "base_pos", None)) or (ns.alvo and getattr(ns, "alvo_pos", None)):
+            p.error("não misture argumentos posicionais com --base/--alvo já informados.")
         ns.base = ns.base or getattr(ns, "base_pos", None)
         ns.alvo = ns.alvo or getattr(ns, "alvo_pos", None)
         return _normalizar_namespace(ns)
@@ -686,16 +698,17 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                 )
             return 0
         except Exception as err:
+            msg_erro = mascarar_uri_ssh(str(err))
             if eh_stdout_json:
                 sys.stdout.write(
                     json.dumps(
-                        {"status": "erro", "tipo": type(err).__name__, "mensagem": str(err)},
+                        {"status": "erro", "tipo": type(err).__name__, "mensagem": msg_erro},
                         ensure_ascii=False,
                     )
                     + "\n"
                 )
             else:
-                print(f"Erro ao listar destino remoto: {err}")
+                print(f"Erro ao listar destino remoto: {msg_erro}")
             return 1
 
     # 3. Modo de Navegação Interativa no Terminal
@@ -764,16 +777,17 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"    SHA-256:  {resultado_deploy['sha256']}")
             return 0
         except Exception as err:
+            msg_erro = mascarar_uri_ssh(str(err))
             if eh_stdout_json:
                 sys.stdout.write(
                     json.dumps(
-                        {"status": "erro", "tipo": type(err).__name__, "mensagem": str(err)},
+                        {"status": "erro", "tipo": type(err).__name__, "mensagem": msg_erro},
                         ensure_ascii=False,
                     )
                     + "\n"
                 )
             else:
-                print(f"Erro na publicação remota: {err}")
+                print(f"Erro na publicação remota: {msg_erro}")
             return 1
 
     # Validação dos caminhos obrigatórios quando não for nenhum modo especial
@@ -799,30 +813,33 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
                 porta_ssh=args.porta_ssh,
                 senha_ssh=senha_ssh_efetiva,
                 desativar_auditoria=args.sem_auditoria,
+                caminho_auditoria=args.arquivo_auditoria,
             )
         except SafePatchError as err:
+            msg_erro = mascarar_uri_ssh(str(err))
             if eh_stdout_json:
                 sys.stdout.write(
                     json.dumps(
-                        {"status": "erro", "tipo": type(err).__name__, "mensagem": str(err)},
+                        {"status": "erro", "tipo": type(err).__name__, "mensagem": msg_erro},
                         ensure_ascii=False,
                     )
                     + "\n"
                 )
             else:
-                print(f"Erro: {err}")
+                print(f"Erro: {msg_erro}")
             return 1
         except Exception as err:
+            msg_erro = mascarar_uri_ssh(str(err))
             if eh_stdout_json:
                 sys.stdout.write(
                     json.dumps(
-                        {"status": "erro", "tipo": "ErroInesperado", "mensagem": str(err)},
+                        {"status": "erro", "tipo": "ErroInesperado", "mensagem": msg_erro},
                         ensure_ascii=False,
                     )
                     + "\n"
                 )
             else:
-                print(f"Erro inesperado: {err}")
+                print(f"Erro inesperado: {msg_erro}")
             return 1
 
         if eh_stdout_json:
@@ -854,7 +871,6 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
         caminho_json=caminho_json_efetivo,
         caminho_md=args.caminho_md,
         caminho_html=args.caminho_html,
-        diff_arquivo=None,
         chave_ssh=args.chave_ssh,
         porta_ssh=args.porta_ssh,
         senha_ssh=senha_ssh_efetiva,

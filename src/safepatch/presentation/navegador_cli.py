@@ -1,12 +1,20 @@
 """Navegador de arquivos remotos para terminal e linha de comando do SafePatch."""
 
 import sys
-from pathlib import Path
 from typing import List, Optional
 
 from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
 from safepatch.infrastructure.remoto.transporte import ItemRemotoInfo
 from safepatch.infrastructure.remoto.uri_ssh import parsear_destino_ssh
+
+
+def _caminho_pai_remoto(caminho: str) -> str:
+    """Calcula o diretório pai remoto preservando caminhos absolutos e relativos de 1 segmento."""
+    limpo = caminho.rstrip("/")
+    if "/" not in limpo:
+        return "."
+    pai, _ = limpo.rsplit("/", 1)
+    return pai if pai else "/"
 
 
 def formatar_tabela_remota(
@@ -86,13 +94,11 @@ class NavegadorRemotoTerminal:
 
         # Adiciona entrada para subir de nível '..' se não estiver na raiz
         itens_com_pai: List[ItemRemotoInfo] = []
-        if caminho_efetivo not in ("/", ""):
-            partes = caminho_efetivo.rstrip("/").rsplit("/", 1)
-            pai = partes[0] if partes[0] else "/"
+        if caminho_efetivo not in ("/", "", "."):
             itens_com_pai.append(
                 ItemRemotoInfo(
                     nome="..",
-                    caminho=pai,
+                    caminho=_caminho_pai_remoto(caminho_efetivo),
                     eh_diretorio=True,
                 )
             )
@@ -136,10 +142,14 @@ class NavegadorRemotoTerminal:
             )
 
             lista_exibicao: List[ItemRemotoInfo] = []
-            if caminho_atual not in ("/", ""):
-                partes = caminho_atual.rstrip("/").rsplit("/", 1)
-                pai = partes[0] if partes[0] else "/"
-                lista_exibicao.append(ItemRemotoInfo(nome="..", caminho=pai, eh_diretorio=True))
+            if caminho_atual not in ("/", "", "."):
+                lista_exibicao.append(
+                    ItemRemotoInfo(
+                        nome="..",
+                        caminho=_caminho_pai_remoto(caminho_atual),
+                        eh_diretorio=True,
+                    )
+                )
             lista_exibicao.extend(itens)
 
             if not lista_exibicao:
@@ -171,13 +181,11 @@ class NavegadorRemotoTerminal:
                     caminho_atual = item_atual.caminho
                     indice_selecionado = 0
                 else:
-                    uri_arquivo = f"{destino.uri_segura.rsplit('/', 1)[0]}/{item_atual.nome}"
                     print(f"\n[OK] Arquivo selecionado: {item_atual.caminho}")
                     return item_atual.caminho
             elif tecla == "BACK":
-                if caminho_atual not in ("/", ""):
-                    partes = caminho_atual.rstrip("/").rsplit("/", 1)
-                    caminho_atual = partes[0] if partes[0] else "/"
+                if caminho_atual not in ("/", "", "."):
+                    caminho_atual = _caminho_pai_remoto(caminho_atual)
                     indice_selecionado = 0
             elif tecla in ("QUIT", "ESC"):
                 print("\nNavegação remota cancelada.")

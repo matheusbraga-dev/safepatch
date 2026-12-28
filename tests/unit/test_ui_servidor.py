@@ -40,7 +40,11 @@ class TestServidorWebUI(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             fn()
         err = ctx.exception
-        self.addCleanup(err.close)
+        try:
+            err.read()
+        except Exception:
+            pass
+        err.close()
         return err
 
     def test_fluxo_completo_seguranca_comparacao_diff_export_auditoria_e_deploy(self):
@@ -621,6 +625,77 @@ class TestServidorWebUI(unittest.TestCase):
             self.assertEqual(cod, 0)
             mock_browser.assert_called_once()
             self.assertGreaterEqual(mock_enc.call_count, 1)
+
+    def test_encerrar_sem_iniciar_thread_nao_trava_e_valida_sha_vazio_e_raiz_relativa(self):
+        # 1. Encerrar instância nunca iniciada em thread não deve causar deadlock em _httpd.shutdown()
+        srv_parado = criar_servidor_ui(porta=0)
+        srv_parado.encerrar()
+
+        # 2. raiz_local resolve relativo dentro da raiz, bloqueia chave_ssh externa e rejeita sha256_esperado vazio
+        with tempfile.TemporaryDirectory() as tmp_raiz, tempfile.TemporaryDirectory() as tmp_fora:
+            raiz_p = Path(tmp_raiz)
+            fora_p = Path(tmp_fora)
+            (raiz_p / "rel.jar").write_bytes(b"PK\x03\x04")
+            chave_fora = fora_p / "id_rsa"
+            chave_fora.write_text("KEY", encoding="utf-8")
+
+            srv = criar_servidor_ui(porta=0, raiz_local=raiz_p)
+            srv.iniciar_em_thread()
+            try:
+                base_url = srv.url.rstrip("/")
+
+                err_chave = self._ler_http_erro(
+                    lambda: self._post_json(
+                        base_url + "/api/remoto/listar",
+                        {"destino_uri": "deploy@srv:/opt", "chave_ssh": str(chave_fora)},
+                        token=srv.token,
+                    )
+                )
+                self.assertEqual(err_chave.code, 400)
+
+                err_sha_vazio = self._ler_http_erro(
+                    lambda: self._post_json(
+                        base_url + "/api/publicar/executar",
+                        {
+                            "caminho_origem_local": "rel.jar",
+                            "destino_remoto": "deploy@srv:/opt/a.jar",
+                            "confirmado": True,
+                            "sha256_esperado": "",
+                        },
+                        token=srv.token,
+                    )
+                )
+                self.assertEqual(err_sha_vazio.code, 400)
+
+                # Caminho relativo dentro de raiz_local é aceito no preview
+                with self._post_json(
+                    base_url + "/api/publicar/preview",
+                    {"caminho_origem_local": "rel.jar", "destino_remoto": "deploy@srv:/opt/a.jar"},
+                    token=srv.token,
+                ) as r_prev:
+                    prev = json.loads(r_prev.read().decode("utf-8"))
+                    self.assertEqual(len(prev["sha256"]), 64)
+            finally:
+                srv.encerrar()
+
+    def test_app_js_alinhado_aos_contratos_json_do_dominio(self):
+        app_js = (
+            Path(__file__).resolve().parents[2]
+            / "src"
+            / "safepatch"
+            / "presentation"
+            / "ui"
+            / "assets"
+            / "app.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn("rl.indice_linha", app_js)
+        self.assertIn("rastreabilidade.commits", app_js)
+        self.assertIn("d.caminho_alvo", app_js)
+        self.assertIn("item.modificado_em", app_js)
+        self.assertNotIn("indice_linha_diff", app_js)
+        self.assertNotIn("hash_curto", app_js)
+        self.assertNotIn("data_iso", app_js)
+        self.assertNotIn("data_modificacao", app_js)
 
 
 class TestGerenciadorSessoesETarefasUI(unittest.TestCase):

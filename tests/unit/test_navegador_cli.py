@@ -138,6 +138,15 @@ class TestNavegadorCLI(unittest.TestCase):
             with patch.object(msvcrt, "getch", return_value=b"q"):
                 self.assertEqual(navegador._ler_entrada_teclado(), "QUIT")
 
+    def test_caminho_pai_remoto_relativo_um_segmento(self):
+        resolvedor_mock = MagicMock()
+        resolvedor_mock.listar_remoto.return_value = []
+        navegador = NavegadorRemotoTerminal(resolvedor_mock)
+        with patch("builtins.print"):
+            itens = navegador.exibir_listagem("deploy@servidor:pasta_app")
+        self.assertEqual(itens[0].nome, "..")
+        self.assertEqual(itens[0].caminho, ".")
+
 
 if __name__ == "__main__":
     unittest.main()

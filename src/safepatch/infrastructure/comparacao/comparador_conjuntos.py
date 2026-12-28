@@ -93,6 +93,9 @@ class ComparadorPacotesConjuntos(ProtocoloComparador):
         relatorio = RelatorioComparacao(pacote_base=nome_base, pacote_alvo=nome_alvo)
         diff_engine = diferenciador or self.diferenciador
 
+        tem_fonte_java = any(arq.eh_fonte_java for arq in inventario_base.values()) or any(
+            arq.eh_fonte_java for arq in inventario_alvo.values()
+        )
         normalizar = self._deve_normalizar_prefixos(inventario_base, inventario_alvo)
         mapa_base = self._indexar_inventario(inventario_base, normalizar)
         mapa_alvo = self._indexar_inventario(inventario_alvo, normalizar)
@@ -118,8 +121,8 @@ class ComparadorPacotesConjuntos(ProtocoloComparador):
 
         # 2. Removidos: presentes na base mas não no alvo
         for caminho in sorted(caminhos_filtrados_base - caminhos_filtrados_alvo):
-            # Se for uma classe interna (ex: UserDTO$Builder.class) e a classe externa estiver no alvo:
-            if "$" in caminho and caminho.endswith(".class"):
+            # Em comparação com código-fonte .java, o arquivo .java principal já cobre suas inner classes
+            if tem_fonte_java and "$" in caminho and caminho.endswith(".class"):
                 classe_externa = caminho.split("$")[0] + ".class"
                 if classe_externa in caminhos_filtrados_alvo:
                     continue

@@ -87,13 +87,15 @@ def _parsear_porta_opcional(valor: Any) -> Optional[int]:
     return porta
 
 
-def _validar_caminho_local_confinado(raiz_local: Optional[Path], caminho: str) -> None:
-    """Se raiz_local estiver configurada, impede acesso a caminhos locais fora dela."""
+def _validar_caminho_local_confinado(raiz_local: Optional[Path], caminho: str) -> str:
+    """Se raiz_local estiver configurada, valida e resolve caminhos locais dentro da raiz."""
     if raiz_local is None or not caminho or eh_destino_ssh(caminho):
-        return
-    candidato = Path(caminho).expanduser()
+        return caminho
+    p = Path(caminho).expanduser()
+    candidato = p if p.is_absolute() else (raiz_local / p)
     if not caminho_dentro_da_raiz(raiz_local, candidato):
         raise PacoteInvalidoError(f"Caminho fora da raiz permitida: '{caminho}'.")
+    return str(candidato.resolve())
 
 
 def _calcular_sha256_streaming(caminho: Path, tamanho_bloco: int = CONFIGURACOES_PADRAO.tamanho_bloco) -> Tuple[str, int]:
@@ -383,6 +385,8 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
             if not destino_uri:
                 raise PacoteInvalidoError("Informe a URI SSH de destino.")
             chave_ssh = payload.get("chave_ssh") or None
+            if chave_ssh:
+                chave_ssh = _validar_caminho_local_confinado(contexto.config.raiz_local, str(chave_ssh))
             porta_ssh = _parsear_porta_opcional(payload.get("porta_ssh"))
             senha_ssh = payload.get("senha_ssh") or os.environ.get("SAFEPATCH_SSH_PASSWORD") or None
 
@@ -408,8 +412,8 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
             if not caminho_base or not caminho_alvo:
                 raise PacoteInvalidoError("Os campos 'caminho_base' e 'caminho_alvo' são obrigatórios.")
 
-            _validar_caminho_local_confinado(contexto.config.raiz_local, caminho_base)
-            _validar_caminho_local_confinado(contexto.config.raiz_local, caminho_alvo)
+            caminho_base = _validar_caminho_local_confinado(contexto.config.raiz_local, caminho_base)
+            caminho_alvo = _validar_caminho_local_confinado(contexto.config.raiz_local, caminho_alvo)
 
             url_repo_raw = payload.get("url_repo_git")
             url_repo_validada = sanitizar_url_http(url_repo_raw) if url_repo_raw else None
@@ -417,6 +421,8 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
                 raise PacoteInvalidoError("URL de repositório inválida. Use http:// ou https:// sem credenciais.")
 
             chave_ssh = payload.get("chave_ssh") or None
+            if chave_ssh:
+                chave_ssh = _validar_caminho_local_confinado(contexto.config.raiz_local, str(chave_ssh))
             porta_ssh = _parsear_porta_opcional(payload.get("porta_ssh"))
             senha_ssh = payload.get("senha_ssh") or os.environ.get("SAFEPATCH_SSH_PASSWORD") or None
             filtros = [str(f).strip() for f in (payload.get("filtros") or []) if str(f).strip()]
@@ -425,7 +431,7 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
             limite_commits = max(1, int(payload.get("limite_commits") or 5))
             caminho_repo_git = str(payload.get("caminho_repo_git") or "").strip() or None
             if caminho_repo_git:
-                _validar_caminho_local_confinado(contexto.config.raiz_local, caminho_repo_git)
+                caminho_repo_git = _validar_caminho_local_confinado(contexto.config.raiz_local, caminho_repo_git)
             desativar_commits_linha = bool(payload.get("desativar_commits_por_linha", False))
             analisar_risco = bool(payload.get("analisar_risco", True))
             desativar_risco = bool(payload.get("desativar_risco", False))
@@ -576,14 +582,17 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
             if not origem_local or not destino_uri:
                 raise PacoteInvalidoError("Informe 'caminho_origem_local' e 'destino_remoto'.")
 
-            _validar_caminho_local_confinado(contexto.config.raiz_local, origem_local)
+            origem_local = _validar_caminho_local_confinado(contexto.config.raiz_local, origem_local)
             caminho_origem = Path(origem_local).expanduser().resolve()
             if not caminho_origem.is_file():
                 raise ArquivoNaoEncontradoError(str(caminho_origem))
 
+            chave_ssh_prev = payload.get("chave_ssh") or None
+            if chave_ssh_prev:
+                chave_ssh_prev = _validar_caminho_local_confinado(contexto.config.raiz_local, str(chave_ssh_prev))
             destino = parsear_destino_ssh(
                 destino_uri,
-                chave_privada=payload.get("chave_ssh") or None,
+                chave_privada=chave_ssh_prev,
                 porta_padrao=_parsear_porta_opcional(payload.get("porta_ssh")),
             )
             if destino is None:
@@ -628,12 +637,16 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
             if not origem_local or not destino_uri:
                 raise PacoteInvalidoError("Informe 'caminho_origem_local' e 'destino_remoto'.")
 
-            _validar_caminho_local_confinado(contexto.config.raiz_local, origem_local)
+            origem_local = _validar_caminho_local_confinado(contexto.config.raiz_local, origem_local)
             caminho_origem = Path(origem_local).expanduser().resolve()
             if not caminho_origem.is_file():
                 raise ArquivoNaoEncontradoError(str(caminho_origem))
 
             sha256_esperado = str(payload.get("sha256_esperado") or "").strip().lower()
+            if "sha256_esperado" in payload and (
+                len(sha256_esperado) != 64 or any(c not in "0123456789abcdef" for c in sha256_esperado)
+            ):
+                raise PacoteInvalidoError("O campo 'sha256_esperado' deve ser um hash SHA-256 válido.")
             if sha256_esperado:
                 sha_atual, _ = _calcular_sha256_streaming(caminho_origem)
                 if sha_atual != sha256_esperado:
@@ -642,6 +655,8 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
                     )
 
             chave_ssh = payload.get("chave_ssh") or None
+            if chave_ssh:
+                chave_ssh = _validar_caminho_local_confinado(contexto.config.raiz_local, str(chave_ssh))
             porta_ssh = _parsear_porta_opcional(payload.get("porta_ssh"))
             senha_ssh = payload.get("senha_ssh") or os.environ.get("SAFEPATCH_SSH_PASSWORD") or None
             criar_backup = bool(payload.get("criar_backup", True))
@@ -654,13 +669,14 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
                     notificador_evento=emitir,
                 )
                 return caso.executar(
-                    caminho_origem_local=origem_local,
+                    caminho_origem_local=str(caminho_origem),
                     destino_uri=destino_uri,
                     chave_ssh=chave_ssh,
                     porta_ssh=porta_ssh,
                     senha_ssh=senha_ssh,
                     criar_backup=criar_backup,
                     verificar_integridade=verificar_integridade,
+                    sha256_esperado=sha256_esperado or None,
                 )
 
             job_id = contexto.tarefas.iniciar(executar_deploy)
@@ -678,6 +694,8 @@ class ServidorWebSafePatch:
         handler_cls = _criar_handler(self.contexto)
         self._httpd = ThreadingHTTPServer(("127.0.0.1", self.config.porta), handler_cls)
         self._httpd.daemon_threads = True
+        self._servindo = threading.Event()
+        self._encerrado = threading.Event()
         porta_real = int(self._httpd.server_address[1])
         self.contexto.atualizar_porta(porta_real)
 
@@ -693,25 +711,36 @@ class ServidorWebSafePatch:
     def token(self) -> str:
         return self.contexto.token
 
+    def _executar_loop(self) -> None:
+        if self._encerrado.is_set():
+            return
+        self._servindo.set()
+        try:
+            self._httpd.serve_forever()
+        finally:
+            self._servindo.clear()
+
     def iniciar_em_thread(self) -> threading.Thread:
         """Inicia o loop do servidor em thread daemon (útil para testes automatizados)."""
-        t = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        t = threading.Thread(target=self._executar_loop, daemon=True)
         t.start()
         return t
 
     def servir_para_sempre(self) -> None:
         """Mantém o servidor ativo até KeyboardInterrupt ou encerramento explícito."""
         try:
-            self._httpd.serve_forever()
+            self._executar_loop()
         finally:
             self.encerrar()
 
     def encerrar(self) -> None:
         """Encerra o servidor e limpa todos os temporários de sessão."""
-        try:
-            self._httpd.shutdown()
-        except Exception:
-            pass
+        self._encerrado.set()
+        if self._servindo.is_set():
+            try:
+                self._httpd.shutdown()
+            except Exception:
+                pass
         try:
             self._httpd.server_close()
         except Exception:
@@ -725,11 +754,13 @@ def criar_servidor_ui(
     alvo_inicial: Optional[str] = None,
     raiz_local: Optional[Path] = None,
     caminho_auditoria: Optional[Path] = None,
+    abrir_navegador: bool = True,
 ) -> ServidorWebSafePatch:
     """Factory pública para instanciar o servidor Web UI local."""
     return ServidorWebSafePatch(
         ConfiguracaoUI(
             porta=porta,
+            abrir_navegador=abrir_navegador,
             base_inicial=base_inicial,
             alvo_inicial=alvo_inicial,
             raiz_local=raiz_local,
@@ -753,10 +784,11 @@ def iniciar_servidor_ui(
         alvo_inicial=alvo_inicial,
         raiz_local=raiz_local,
         caminho_auditoria=caminho_auditoria,
+        abrir_navegador=abrir_navegador,
     )
     print(f"SafePatch Web UI v{__version__} disponível em: {servidor.url}")
     print("Pressione Ctrl+C para encerrar com segurança (limpa downloads temporários SSH).")
-    if abrir_navegador:
+    if servidor.config.abrir_navegador:
         try:
             webbrowser.open(servidor.url, new=2)
         except Exception:

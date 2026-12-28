@@ -1,7 +1,7 @@
 """Orquestrador concreto de análise de risco e impacto entre pacotes Java/compactados."""
 
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Union
 
 from safepatch.config.configuracoes import CONFIGURACOES_PADRAO, ConfiguracoesSafePatch
 from safepatch.domain.modelos import (
@@ -273,6 +273,7 @@ class AnalisadorRiscoPacote(ProtocoloAnalisadorRisco):
 
             if _eh_codigo_java(m.caminho):
                 quebras: List[AchadoRisco] = []
+                analise_arquivo_ok = False
                 if analise_profunda and self.diferenciador and base_path and alvo_path:
                     try:
                         linhas_b = self.diferenciador.obter_linhas(base_path, m.base.caminho)
@@ -281,6 +282,7 @@ class AnalisadorRiscoPacote(ProtocoloAnalisadorRisco):
                         linhas_b, linhas_a = None, None
                     if linhas_b is not None and linhas_a is not None:
                         profunda_executada = True
+                        analise_arquivo_ok = True
                         quebras = detectar_breaking_changes_java(m.caminho, linhas_b, linhas_a)
 
                 if quebras:
@@ -293,7 +295,7 @@ class AnalisadorRiscoPacote(ProtocoloAnalisadorRisco):
                             categoria="codigo",
                             titulo=(
                                 "Alteração compatível de código Java (sem quebra de assinatura pública)"
-                                if profunda_executada
+                                if analise_arquivo_ok
                                 else "Código Java modificado"
                             ),
                         )

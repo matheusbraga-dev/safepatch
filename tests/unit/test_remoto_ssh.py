@@ -670,9 +670,9 @@ class TestSegurancaRemotaSSH(unittest.TestCase):
                     )
                 self.assertTrue(auditor_mock.registrar.call_args[1]["detalhes"]["rollback_executado"])
 
-                # Backup retorna código != 0 prossegue sem backup_criado
+                # Destino inexistente (código 42) prossegue sem backup_criado; falha operacional (código 1) aborta
                 transporte_mock.enviar_arquivo.side_effect = None
-                transporte_mock.executar_comando.return_value = (1, "", "no such file")
+                transporte_mock.executar_comando.return_value = (42, "", "")
                 res = resolvedor.publicar_remoto(
                     caminho_origem_local=tmp_path,
                     destino_uri="deploy@srv:/opt/app.jar",
@@ -680,6 +680,32 @@ class TestSegurancaRemotaSSH(unittest.TestCase):
                     verificar_integridade=False,
                 )
                 self.assertIsNone(res["backup_remoto"])
+
+                transporte_mock.executar_comando.return_value = (1, "", "permission denied")
+                with self.assertRaises(TransferenciaRemotaError):
+                    resolvedor.publicar_remoto(
+                        caminho_origem_local=tmp_path,
+                        destino_uri="deploy@srv:/opt/app.jar",
+                        criar_backup=True,
+                        verificar_integridade=False,
+                        auditor=auditor_mock,
+                    )
+
+                # Anti-TOCTOU: sha256_esperado divergente aborta antes do envio
+                with self.assertRaises(TransferenciaRemotaError):
+                    resolvedor.publicar_remoto(
+                        caminho_origem_local=tmp_path,
+                        destino_uri="deploy@srv:/opt/app.jar",
+                        sha256_esperado="0" * 64,
+                    )
+
+                # URI malformada com senha não vaza senha na exceção
+                with self.assertRaises(TransferenciaRemotaError) as ctx_uri:
+                    resolvedor.listar_remoto("ssh://deploy:Segredo99@-host/opt")
+                self.assertNotIn("Segredo99", str(ctx_uri.exception))
+                with self.assertRaises(TransferenciaRemotaError) as ctx_pub:
+                    resolvedor.publicar_remoto(tmp_path, "ssh://deploy:Segredo99@-host/opt/app.jar")
+                self.assertNotIn("Segredo99", str(ctx_pub.exception))
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -853,6 +879,11 @@ class TestSegurancaRemotaSSH(unittest.TestCase):
              patch("safepatch.infrastructure.remoto.transporte_nativo.os.chmod") as mock_chmod_uid:
             self.assertIsNone(TransporteNativoOpenSSH._obter_control_path_posix())
             mock_chmod_uid.assert_not_called()
+
+
+        # Rejeita porta inválida na URI sem lançar ValueError
+        self.assertIsNone(parsear_destino_ssh("ssh://deploy@srv:99999/opt/app.jar"))
+        self.assertIsNone(parsear_destino_ssh("ssh://deploy@srv:abc/opt/app.jar"))
 
 
 if __name__ == "__main__":

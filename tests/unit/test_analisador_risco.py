@@ -221,6 +221,38 @@ class TestAnalisadorConfigsEDependencias(unittest.TestCase):
         finally:
             spool.close()
 
+    def test_nao_vaza_flag_analise_profunda_entre_arquivos_java(self):
+        from unittest.mock import MagicMock
+        from safepatch.domain.modelos import ArquivoModificadoInfo
+
+        rel = RelatorioComparacao(
+            pacote_base="v1.jar",
+            pacote_alvo="v2.jar",
+            modificados=[
+                ArquivoModificadoInfo("com/ex/A.class", ArquivoInfo("com/ex/A.class", "1", 10), ArquivoInfo("com/ex/A.class", "2", 12)),
+                ArquivoModificadoInfo("com/ex/B.class", ArquivoInfo("com/ex/B.class", "3", 10), ArquivoInfo("com/ex/B.class", "4", 12)),
+            ],
+        )
+        diff_mock = MagicMock()
+        diff_mock.obter_linhas.side_effect = [
+            ["package com.ex;\npublic class A { public void ok() {} }\n"],
+            ["package com.ex;\npublic class A { public void ok() {} }\n"],
+            None,
+            None,
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            j1 = Path(tmp) / "v1.jar"
+            j2 = Path(tmp) / "v2.jar"
+            j1.write_bytes(b"PK")
+            j2.write_bytes(b"PK")
+            res = AnalisadorRiscoPacote(diferenciador=diff_mock).analisar(
+                rel, caminho_base=j1, caminho_alvo=j2, analise_profunda=True
+            )
+        achado_a = next(a for a in res.achados if a.caminho == "com/ex/A.class")
+        achado_b = next(a for a in res.achados if a.caminho == "com/ex/B.class")
+        self.assertIn("Alteração compatível", achado_a.titulo)
+        self.assertEqual(achado_b.titulo, "Código Java modificado")
+
 
 if __name__ == "__main__":
     unittest.main()

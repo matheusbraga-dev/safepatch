@@ -157,6 +157,13 @@ class MotorDiff(ProtocoloDiferenciador):
 
         # 1. Se o próprio caminho_pacote for um único arquivo .java
         if caminho_pacote_path.is_file() and caminho_pacote_path.name.endswith(".java"):
+            tamanho = caminho_pacote_path.stat().st_size
+            if tamanho > self.configuracoes.tamanho_maximo_descompactado:
+                raise LimiteTamanhoExcedidoError(
+                    caminho_interno,
+                    tamanho,
+                    self.configuracoes.tamanho_maximo_descompactado,
+                )
             try:
                 texto = caminho_pacote_path.read_text(encoding="utf-8-sig", errors="replace").lstrip("\ufeff")
                 return [linha + "\n" for linha in texto.splitlines()]
@@ -173,6 +180,13 @@ class MotorDiff(ProtocoloDiferenciador):
                     else:
                         linhas = self.descompilador.descompilar(arquivo_disco.parent, arquivo_disco.name)
                     return remover_cabecalho_cfr(linhas) if linhas else None
+                tamanho = arquivo_disco.stat().st_size
+                if tamanho > self.configuracoes.tamanho_maximo_descompactado:
+                    raise LimiteTamanhoExcedidoError(
+                        caminho_interno,
+                        tamanho,
+                        self.configuracoes.tamanho_maximo_descompactado,
+                    )
                 try:
                     texto = arquivo_disco.read_text(encoding="utf-8-sig", errors="replace").lstrip("\ufeff")
                     return [linha + "\n" for linha in texto.splitlines()]

@@ -487,6 +487,44 @@ class TestCompararPacotesCasoDeUso(unittest.TestCase):
                     if p_obj.exists():
                         p_obj.unlink()
 
+    def test_obter_diff_arquivo_fat_jar_vs_fonte_java_e_equivalencia(self):
+        from unittest.mock import MagicMock
+        from tests.helpers import criar_jar_temporario
+
+        jar_fat = criar_jar_temporario({
+            "BOOT-INF/classes/com/ex/FatDemo.class": b"bytecode-placeholder",
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            arq_java = ws / "src" / "main" / "java" / "com" / "ex" / "FatDemo.java"
+            arq_java.parent.mkdir(parents=True)
+            arq_java.write_text("package com.ex;\npublic class FatDemo { int x = 2; }\n", encoding="utf-8")
+
+            motor_mock = MagicMock()
+            motor_mock.obter_linhas.side_effect = [
+                ["package com.ex;\n", "public class FatDemo { int x = 1; }\n"],
+                ["package com.ex;\n", "public class FatDemo { int x = 2; }\n"],
+            ]
+            motor_mock.diff_modificado.return_value = ["-    int x = 1;\n", "+    int x = 2;\n"]
+
+            try:
+                caso = CompararPacotesCasoDeUso(motor_diff=motor_mock, desativar_auditoria=True)
+                res_mod = caso.obter_diff_arquivo(jar_fat, ws, "BOOT-INF/classes/com/ex/FatDemo.class")
+                self.assertEqual(res_mod["status"], "modificado")
+                self.assertEqual(res_mod["caminho"], "com/ex/FatDemo.class")
+
+                # Equivalência lógica semântica (@Override / comentário) retorna 'inalterado'
+                motor_eq = MagicMock()
+                motor_eq.obter_linhas.side_effect = [
+                    ["package com.ex;\n", "public class FatDemo {\n", "    public String ok() { return \"1\"; }\n", "}\n"],
+                    ["package com.ex;\n", "// comentario\n", "public class FatDemo {\n", "    @Override\n", "    public String ok() { return \"1\"; }\n", "}\n"],
+                ]
+                caso_eq = CompararPacotesCasoDeUso(motor_diff=motor_eq, desativar_auditoria=True)
+                res_eq = caso_eq.obter_diff_arquivo(jar_fat, ws, "com/ex/FatDemo.class")
+                self.assertEqual(res_eq["status"], "inalterado")
+            finally:
+                Path(jar_fat).unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,37 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.9.1] - 2026-12-27
+
+### Corrigido
+- **Web UI (`src/safepatch/presentation/ui/assets/app.js` e `servidor.py`)**:
+  - Alinhados os contratos JSON consumidos pela SPA com `domain/modelos.py` e `transporte.py` (`c.hash` / `c.data`, `rl.indice_linha` com *lookup* em `rastreabilidade.commits`, `caminho_alvo` / `caminho_base` na tabela de dependências e `item.modificado_em` no navegador SSH).
+  - Extraída senha embutida da URI `#nav-ssh-uri` para `#nav-ssh-senha` sem permanecer em texto claro no campo da URI.
+  - Corrigido potencial *deadlock* em `ServidorWebSafePatch.encerrar()` quando o loop HTTP não foi iniciado.
+  - Propagada e validada fim-a-fim a verificação de `sha256_esperado` em `/api/publicar/executar` (anti-TOCTOU).
+  - Aplicada resolução relativa e validação de `chave_ssh` quando `raiz_local` está configurada.
+- **Comparação Fat JAR vs `.java` e Análise de Risco**:
+  - `CompararPacotesCasoDeUso.obter_diff_arquivo` resolve `BOOT-INF/classes/` e `WEB-INF/classes/` e checa equivalência lógica Java sem classificar modificados como adicionados ou removidos.
+  - `AnalisadorRiscoPacote.analisar` isola `analise_arquivo_ok` por classe evitando vazamento de rótulo entre arquivos avaliados.
+  - `_parsear_membro` (`analisador_assinaturas_java.py`) corrige retorno antecipado em declarações `package`, `import` e blocos `static`.
+  - `ComparadorPacotesConjuntos` preserva remoção de *inner classes* (`$`) em comparações `.jar` vs `.jar` e evita recomputação de `diffs_precomputados` já calculados com `--com-commits` + `--diff`.
+- **Leitores, Streaming e Blindagem**:
+  - `LeitorPacoteZip.mapear` agora aplica `eh_symlink_zip` e `validar_caminho_interno_zip` e contabiliza bytes reais no streaming (`_calcular_hash_streaming`) contra Zip Bomb com `file_size` forjado.
+  - Leitores de diretório e código-fonte ignoram symlinks e validam `caminho_dentro_da_raiz` (`LeitorFonteJava` passa a usar `Path.is_relative_to()` nativo do Python 3.10+).
+  - `MotorDiff.obter_linhas` valida `tamanho_maximo_descompactado` antes de ler arquivos `.java`/texto do disco.
+- **SSH, Deploy e CLI**:
+  - `parsear_destino_ssh` trata `ValueError` em portas inválidas e valida a faixa `1..65535`.
+  - `ResolvedorCaminhoRemoto` mascara `destino_uri` em exceções de URI inválida e verifica existência remota (`[ -e ... ]`) antes do `cp -p` para não sobrescrever arquivo existente se o backup falhar.
+  - `cli.py` mascara URIs SSH nos erros de `--listar-remoto`, `--publicar` e `--diff-arquivo`, valida mistura posicional + `--base`, encaminha `--arquivo-auditoria` para `obter_diff_arquivo` e usa `CONFIGURACOES_PADRAO.limite_padrao_console`.
+  - `navegador_cli.py` corrige `..` para caminho remoto relativo de 1 segmento (`"."`).
+- **Limpeza & Higiene**:
+  - Removidos campo morto `ParametrosComparacao.diff_arquivo` e imports/variáveis não utilizados (`__init__.py`, `exportador_html.py`, `analisador_risco.py`, `resolvedor_ssh.py`, `navegador_cli.py`, `transporte_paramiko.py`, `docs/assets/app.js`).
+  - Atualizada exceção no `.gitignore` para rastrear HTMLs de `docs/` sem liberar relatórios temporários na raiz.
+- **Testes**:
+  - Suíte ampliada de 216 para **225 testes** (`python -m unittest discover tests -v` -> `Ran 225 tests ... OK`).
+
+---
+
 ## [1.9.0] - 2026-12-27
 
 ### Adicionado

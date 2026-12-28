@@ -356,7 +356,7 @@
             el("td", null, el("code", { textContent: d.versao_alvo || "-" })),
             el("td", { textContent: d.tipo_bump || "-" }),
             el("td", null, el("span", { className: "tag risco-" + (d.nivel_risco || "baixo"), textContent: (d.nivel_risco || "").toUpperCase() })),
-            el("td", null, el("code", { textContent: d.caminho || "" })),
+            el("td", null, el("code", { textContent: d.caminho_alvo || d.caminho_base || "" })),
           ]);
           depsBody.appendChild(tr);
         }
@@ -536,9 +536,9 @@
       comBox.appendChild(el("h4", { textContent: "Commits Git Relacionados" }));
       const ul = el("ul", { className: "commit-list" });
       for (const c of dados.commits) {
-        const dataCurta = (c.data_iso || "").slice(0, 10);
+        const dataCurta = (c.data || "").slice(0, 10);
         const li = el("li", null, [
-          criarLinkSeguro(c.hash_curto || "commit", c.url_commit),
+          criarLinkSeguro(c.hash || "commit", c.url_commit),
           " · " + dataCurta + " · " + (c.autor || "") + " — " + (c.mensagem || ""),
         ]);
         if (c.mr_id) {
@@ -560,10 +560,11 @@
       return;
     }
 
+    const commitsMapa = (dados.rastreabilidade && dados.rastreabilidade.commits) || {};
     const mapaRast = new Map();
     if (dados.rastreabilidade && dados.rastreabilidade.linhas) {
       for (const rl of dados.rastreabilidade.linhas) {
-        mapaRast.set(rl.indice_linha_diff, rl);
+        mapaRast.set(rl.indice_linha, rl);
       }
     }
 
@@ -578,16 +579,16 @@
       const row = el("div", { className: "diff-row" });
       const blameCell = el("div", { className: "blame-cell" });
       const infoBlame = mapaRast.get(idx);
-      if (infoBlame && infoBlame.commit) {
-        const c = infoBlame.commit;
+      const commitPrincipal = infoBlame && infoBlame.commit_hash ? commitsMapa[infoBlame.commit_hash] : null;
+      if (infoBlame && commitPrincipal) {
         const btnBlame = el("button", {
           type: "button",
           className: "blame-pill",
-          textContent: (c.hash_curto || "") + " " + (c.autor || "").split(" ")[0],
+          textContent: (commitPrincipal.hash || "") + " " + (commitPrincipal.autor || "").split(" ")[0],
         });
         btnBlame.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          abrirBlamePopover(btnBlame, infoBlame);
+          abrirBlamePopover(btnBlame, infoBlame, commitsMapa);
         });
         blameCell.appendChild(btnBlame);
       }
@@ -603,20 +604,20 @@
     document.getElementById("btn-toggle-blame").textContent = oculto ? "Exibir autoria" : "Ocultar autoria";
   });
 
-  function abrirBlamePopover(ancora, info) {
+  function abrirBlamePopover(ancora, info, commitsMapa) {
     const pop = document.getElementById("blame-popover");
     limpar(pop);
-    const c = info.commit;
+    const c = (info.commit_hash && commitsMapa[info.commit_hash]) || {};
     pop.appendChild(el("h4", { textContent: "Operação: " + (info.operacao || "").toUpperCase() }));
-    pop.appendChild(el("p", null, [criarLinkSeguro(c.hash_curto || "", c.url_commit), " — ", el("strong", { textContent: c.autor || "" })]));
-    pop.appendChild(el("p", { className: "muted", textContent: (c.data_iso || "") + " · " + (c.mensagem || "") }));
+    pop.appendChild(el("p", null, [criarLinkSeguro(c.hash || "", c.url_commit), " — ", el("strong", { textContent: c.autor || "" })]));
+    pop.appendChild(el("p", { className: "muted", textContent: (c.data || "") + " · " + (c.mensagem || "") }));
     if (c.mr_id) {
       pop.appendChild(el("p", null, ["MR/PR: ", criarLinkSeguro(c.mr_id + (c.mr_titulo ? " — " + c.mr_titulo : ""), c.url_mr)]));
     }
-    if (info.commit_origem) {
-      const o = info.commit_origem;
+    const o = info.commit_origem_hash ? commitsMapa[info.commit_origem_hash] : null;
+    if (o) {
       pop.appendChild(el("h4", { textContent: "Introduzido originalmente por" }));
-      pop.appendChild(el("p", null, [criarLinkSeguro(o.hash_curto || "", o.url_commit), " — ", (o.autor || ""), " (", (o.data_iso || "").slice(0, 10), ")"]));
+      pop.appendChild(el("p", null, [criarLinkSeguro(o.hash || "", o.url_commit), " — ", (o.autor || ""), " (", (o.data || "").slice(0, 10), ")"]));
     }
     pop.hidden = false;
     const rect = ancora.getBoundingClientRect();
@@ -844,12 +845,13 @@
   }
 
   function renderizarPastaSsh(uri, dados) {
-    estado.navSshBaseUri = uri;
-    document.getElementById("nav-ssh-uri").value = uri;
+    const uriLimpa = _uriSemSenhaParaCache(uri);
+    estado.navSshBaseUri = uriLimpa;
+    document.getElementById("nav-ssh-uri").value = uriLimpa;
     const tbody = document.getElementById("nav-tbody");
     limpar(tbody);
     for (const item of dados.itens || []) {
-      const uriItem = uri.replace(/\/+$/, "") + "/" + item.nome;
+      const uriItem = uriLimpa.replace(/\/+$/, "") + "/" + item.nome;
       const btnAcao = el("button", {
         type: "button",
         className: "btn " + (item.eh_diretorio ? "btn-secondary" : "btn-primary"),
@@ -860,10 +862,11 @@
         if (item.eh_diretorio) carregarPastaSsh(uriItem);
         else confirmarSelecaoNavegador(uriItem);
       });
+      const modTexto = (item.modificado_em || "").slice(0, 19).replace("T", " ");
       const tr = el("tr", null, [
         el("td", null, el("code", { textContent: (item.eh_diretorio ? "[DIR] " : "") + item.nome })),
         el("td", { textContent: item.tamanho_formatado || "-" }),
-        el("td", { textContent: (item.permissoes || "") + " " + (item.data_modificacao || "") }),
+        el("td", { textContent: ((item.permissoes || "") + " " + modTexto).trim() || "-" }),
         el("td", null, btnAcao),
       ]);
       tr.addEventListener("dblclick", () => {
@@ -875,32 +878,44 @@
     }
   }
 
-  function _uriSemSenhaParaCache(uri) {
+  function _extrairSenhaUriSsh(uri) {
     const t = (uri || "").trim();
-    if (!/^(?:ssh|sftp):\/\//i.test(t)) return t;
+    if (!/^(?:ssh|sftp):\/\//i.test(t)) return { uriLimpa: t, senhaEmbutida: null };
     try {
       const u = new URL(t);
       if (u.password) {
+        const senha = decodeURIComponent(u.password);
         u.password = "";
-        return u.href;
+        return { uriLimpa: u.href, senhaEmbutida: senha };
       }
     } catch (_) {}
-    return t;
+    return { uriLimpa: t, senhaEmbutida: null };
+  }
+
+  function _uriSemSenhaParaCache(uri) {
+    return _extrairSenhaUriSsh(uri).uriLimpa;
   }
 
   async function carregarPastaSsh(uriForcada, forcar) {
     if (estado.navCarregando) return;
-    const uri = (uriForcada || document.getElementById("nav-ssh-uri").value).trim();
-    if (!uri) {
+    const uriBruta = (uriForcada || document.getElementById("nav-ssh-uri").value).trim();
+    if (!uriBruta) {
       mostrarToast("Informe a URI SSH para listar (ex: usuario@host:/opt/app).");
       return;
+    }
+    const { uriLimpa: uri, senhaEmbutida } = _extrairSenhaUriSsh(uriBruta);
+    const inputNavUri = document.getElementById("nav-ssh-uri");
+    const inputNavSenha = document.getElementById("nav-ssh-senha");
+    if (senhaEmbutida) {
+      if (inputNavUri) inputNavUri.value = uri;
+      if (inputNavSenha && !inputNavSenha.value) inputNavSenha.value = senhaEmbutida;
     }
     sincronizarCredenciaisSshDoModal();
 
     const porta = document.getElementById("nav-ssh-porta").value.trim() || "";
     const chaveSsh = document.getElementById("nav-ssh-chave").value.trim() || "";
-    const senhaSsh = document.getElementById("nav-ssh-senha").value || null;
-    const chaveCache = "ssh::" + _uriSemSenhaParaCache(uri) + "::" + porta + "::" + chaveSsh;
+    const senhaSsh = (inputNavSenha ? inputNavSenha.value : "") || senhaEmbutida || null;
+    const chaveCache = "ssh::" + uri + "::" + porta + "::" + chaveSsh;
 
     if (!forcar) {
       const cached = _obterCacheNav(chaveCache);

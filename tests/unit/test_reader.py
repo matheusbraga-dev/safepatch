@@ -231,6 +231,35 @@ class TestLeitorFonteJava(unittest.TestCase):
             with self.assertRaises(LimiteTamanhoExcedidoError):
                 leitor_limitado.mapear(arq_sem_pkg)
 
+    def test_leitor_zip_bloqueia_symlink_traversal_e_zip_bomb_forjada(self):
+        import stat as _stat
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            jar_seg = Path(tmp_dir) / "seguro.jar"
+            with zipfile.ZipFile(jar_seg, "w") as zf:
+                zf.writestr("ok/App.txt", b"ok")
+                zf.writestr("../fora.txt", b"evil")
+                zi_sym = zipfile.ZipInfo("link.txt")
+                zi_sym.external_attr = (_stat.S_IFLNK | 0o777) << 16
+                zf.writestr(zi_sym, b"/etc/passwd")
+
+            inv = LeitorPacoteZip().mapear(jar_seg)
+            self.assertIn("ok/App.txt", inv)
+            self.assertNotIn("../fora.txt", inv)
+            self.assertNotIn("link.txt", inv)
+
+            # Simula stream que entrega mais bytes que info.file_size forjado
+            reader_lim = LeitorPacoteZip(ConfiguracoesSafePatch(tamanho_maximo_descompactado=50, tamanho_bloco=16))
+            with zipfile.ZipFile(jar_seg, "w") as zf:
+                zf.writestr("bomba.txt", b"X" * 10)
+
+            import io
+            from unittest.mock import patch
+            with patch.object(zipfile.ZipFile, "open", return_value=io.BytesIO(b"X" * 200)):
+                with self.assertRaises(LimiteTamanhoExcedidoError):
+                    reader_lim.mapear(jar_seg)
+
 
 if __name__ == "__main__":
     unittest.main()

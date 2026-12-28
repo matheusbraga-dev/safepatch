@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://matheusbraga-dev.github.io/safepatch/sitemap.xml

@@ -14,6 +14,10 @@ from safepatch.domain.excecoes import (
 )
 from safepatch.domain.modelos import ArquivoInfo
 from safepatch.domain.protocolos import ProtocoloLeitor
+from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import (
+    eh_symlink_zip,
+    validar_caminho_interno_zip,
+)
 
 CaminhoPath = Union[str, Path]
 
@@ -47,6 +51,8 @@ class LeitorPacoteZip(ProtocoloLeitor):
                 for info in arquivo_zip.infolist():
                     if info.is_dir():
                         continue
+                    if eh_symlink_zip(info) or not validar_caminho_interno_zip(info.filename):
+                        continue
 
                     # Proteção contra Zip Bomb (exaustão de memória/disco)
                     if info.file_size > self.configuracoes.tamanho_maximo_descompactado:
@@ -56,11 +62,11 @@ class LeitorPacoteZip(ProtocoloLeitor):
                             self.configuracoes.tamanho_maximo_descompactado,
                         )
 
-                    hash_sha256 = self._calcular_hash_streaming(arquivo_zip, info)
+                    hash_sha256, tamanho_real = self._calcular_hash_streaming(arquivo_zip, info)
                     registro = ArquivoInfo(
                         caminho=info.filename,
                         hash_sha256=hash_sha256,
-                        tamanho_bytes=info.file_size,
+                        tamanho_bytes=tamanho_real,
                     )
                     inventario[registro.caminho] = registro
         except zipfile.BadZipFile as err:
@@ -70,15 +76,23 @@ class LeitorPacoteZip(ProtocoloLeitor):
 
     def _calcular_hash_streaming(
         self, arquivo_zip: zipfile.ZipFile, info_arquivo: zipfile.ZipInfo
-    ) -> str:
-        """Calcula o hash SHA-256 lendo em blocos sob demanda para manter baixo consumo de memória."""
+    ) -> tuple[str, int]:
+        """Calcula o hash SHA-256 e valida tamanho real em streaming contra Zip Bomb."""
         sha256 = hashlib.sha256()
+        total_lido = 0
 
         with arquivo_zip.open(info_arquivo) as fluxo:
             while True:
                 bloco = fluxo.read(self.configuracoes.tamanho_bloco)
                 if not bloco:
                     break
+                total_lido += len(bloco)
+                if total_lido > self.configuracoes.tamanho_maximo_descompactado:
+                    raise LimiteTamanhoExcedidoError(
+                        info_arquivo.filename,
+                        total_lido,
+                        self.configuracoes.tamanho_maximo_descompactado,
+                    )
                 sha256.update(bloco)
 
-        return sha256.hexdigest()
+        return sha256.hexdigest(), total_lido

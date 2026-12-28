@@ -8,6 +8,7 @@ from safepatch.config.configuracoes import CONFIGURACOES_PADRAO, ConfiguracoesSa
 from safepatch.domain.excecoes import ArquivoNaoEncontradoError, LimiteTamanhoExcedidoError
 from safepatch.domain.modelos import ArquivoInfo
 from safepatch.domain.protocolos import ProtocoloLeitor
+from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import caminho_dentro_da_raiz
 from safepatch.shared.normalizador_java import extrair_declaracao_pacote, normalizar_codigo_java
 
 CaminhoPath = Union[str, Path]
@@ -114,7 +115,7 @@ class LeitorFonteJava(ProtocoloLeitor):
         tem_layout_maven = pasta_java_maven.is_dir()
 
         for item in sorted(raiz.rglob("*")):
-            if not item.is_file():
+            if item.is_symlink() or not item.is_file() or not caminho_dentro_da_raiz(raiz, item):
                 continue
 
             # Pula pastas ignoradas (.git, target, build, etc.)
@@ -167,7 +168,7 @@ class LeitorFonteJava(ProtocoloLeitor):
                 inventario[registro.caminho] = registro
 
             # Caso B: Arquivos de Recursos (properties, xml, yaml, etc.)
-            elif tem_layout_maven and pasta_resources_maven.is_dir() and self._eh_relativo_a(item, pasta_resources_maven):
+            elif tem_layout_maven and pasta_resources_maven.is_dir() and item.is_relative_to(pasta_resources_maven):
                 caminho_recurso = item.relative_to(pasta_resources_maven).as_posix()
                 hash_recurso = self._calcular_hash_conteudo(item.read_bytes())
                 registro = ArquivoInfo(
@@ -198,11 +199,3 @@ class LeitorFonteJava(ProtocoloLeitor):
 
     def _calcular_hash_conteudo(self, raw_bytes: bytes) -> str:
         return hashlib.sha256(raw_bytes).hexdigest()
-
-    def _eh_relativo_a(self, caminho: Path, base: Path) -> bool:
-        """Verifica compatibilidade com Python 3.8 para Path.is_relative_to."""
-        try:
-            caminho.relative_to(base)
-            return True
-        except ValueError:
-            return False
