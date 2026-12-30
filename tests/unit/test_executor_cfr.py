@@ -210,7 +210,7 @@ class TestDescompiladorCFR(unittest.TestCase):
 
             self.assertTrue(any("-Xmx512m" in c for c in cmds))
             # Timeout em lote vai direto ao javap sem repetir CFR por arquivo
-            cfr_cmds = [c for c in cmds if str(fake_cfr) in c]
+            cfr_cmds = [c for c in cmds if str(desc._caminho_cfr) in c]
             javap_cmds = [c for c in cmds if c[0] == "javap"]
             self.assertEqual(len(cfr_cmds), 1)
             self.assertEqual(len(javap_cmds), 2)
