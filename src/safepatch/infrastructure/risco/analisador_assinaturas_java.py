@@ -1,12 +1,60 @@
 """Scanner léxico O(n) de contratos e assinaturas públicas Java para detecção de breaking changes."""
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from safepatch.domain.modelos import AchadoRisco
 
 _MAX_BYTES_JAVA = 2 * 1024 * 1024
 _MAX_CHARS_LINHA = 16384
+_ANOTACOES_DI_RUNTIME = frozenset(
+    {
+        "Autowired",
+        "Inject",
+        "Resource",
+        "Value",
+        "Bean",
+        "Transactional",
+        "Scheduled",
+        "Schedules",
+        "EventListener",
+        "TransactionalEventListener",
+        "FeignClient",
+        "KafkaListener",
+        "RabbitListener",
+        "JmsListener",
+        "RestController",
+        "Controller",
+        "Service",
+        "Repository",
+        "Component",
+        "Configuration",
+        "Aspect",
+        "PreAuthorize",
+        "PostAuthorize",
+        "Secured",
+        "RolesAllowed",
+        "PostConstruct",
+        "PreDestroy",
+    }
+)
+
+
+def _limitar_linhas_java_incremental(linhas: Sequence[str]) -> str:
+    """Concatena linhas truncadas por linha respeitando o teto global de bytes Java."""
+    partes: List[str] = []
+    acumulado = 0
+    for linha in linhas:
+        trecho = linha[:_MAX_CHARS_LINHA]
+        restante = _MAX_BYTES_JAVA - acumulado
+        if restante <= 0:
+            break
+        if len(trecho) > restante:
+            partes.append(trecho[:restante])
+            break
+        partes.append(trecho)
+        acumulado += len(trecho)
+    return "".join(partes)
 _MODIFICADORES_JAVA = {
     "public",
     "protected",
@@ -74,6 +122,21 @@ def _remover_comentarios_e_mascarar_strings_linear(codigo: str) -> str:
                     saida.append("\n")
                 i += 1
             i += 2 if i + 1 < n else 1
+            continue
+        # Bloco de texto Java 15+ (""" ... """)
+        if codigo[i : i + 3] == '"""':
+            i += 3
+            while i < n:
+                if codigo[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if codigo[i : i + 3] == '"""':
+                    i += 3
+                    break
+                if codigo[i] == "\n":
+                    saida.append("\n")
+                i += 1
+            saida.append(" __STR__ ")
             continue
         # Literal de string ou char
         if ch in ('"', "'"):
@@ -359,12 +422,14 @@ def _parsear_membro(
 
 def extrair_contrato_java(linhas: Sequence[str]) -> Optional[ContratoJava]:
     """Extrai o contrato público/protegido do tipo Java principal em O(n)."""
-    linhas_limitadas = [l[:_MAX_CHARS_LINHA] for l in linhas]
-    codigo = _remover_comentarios_e_mascarar_strings_linear("".join(linhas_limitadas))
+    codigo = _remover_comentarios_e_mascarar_strings_linear(
+        _limitar_linhas_java_incremental(linhas)
+    )
     if not codigo.strip():
         return None
 
     profundidade = 0
+    paren_prof = 0
     buffer_stmt: List[str] = []
     nome_tipo = ""
     especie_tipo = "class"
@@ -375,6 +440,22 @@ def extrair_contrato_java(linhas: Sequence[str]) -> Optional[ContratoJava]:
     tipo_encontrado = False
 
     for ch in codigo:
+        if ch == "(":
+            if profundidade <= 1:
+                paren_prof += 1
+                buffer_stmt.append(ch)
+            continue
+        if ch == ")":
+            if profundidade <= 1:
+                if paren_prof > 0:
+                    paren_prof -= 1
+                buffer_stmt.append(ch)
+            continue
+
+        if paren_prof > 0 and profundidade <= 1:
+            buffer_stmt.append(ch)
+            continue
+
         if ch == "{":
             decl = " ".join("".join(buffer_stmt).split())
             buffer_stmt = []
@@ -416,14 +497,104 @@ def extrair_contrato_java(linhas: Sequence[str]) -> Optional[ContratoJava]:
     )
 
 
-def detectar_breaking_changes_java(
+def _eh_segmento_identificador_java(seg: str) -> bool:
+    if not seg:
+        return False
+    primeiro = seg[0]
+    if not (primeiro.isalpha() or primeiro in ("_", "$")):
+        return False
+    return all(ch.isalnum() or ch in ("_", "$") for ch in seg[1:])
+
+
+def extrair_imports_java(linhas: Sequence[str]) -> Set[Tuple[bool, str]]:
+    """Extrai conjunto de (eh_static, alvo) de declarações `import` antes do primeiro bloco `{`."""
+    codigo = _remover_comentarios_e_mascarar_strings_linear(
+        _limitar_linhas_java_incremental(linhas)
+    )
+    if not codigo.strip():
+        return set()
+
+    pos_chave = codigo.find("{")
+    cabecalho = codigo if pos_chave == -1 else codigo[:pos_chave]
+    imports: Set[Tuple[bool, str]] = set()
+
+    for stmt_raw in cabecalho.split(";"):
+        stmt = " ".join(stmt_raw.split())
+        if not stmt.startswith("import"):
+            continue
+        while " ." in stmt or ". " in stmt:
+            stmt = stmt.replace(" .", ".").replace(". ", ".")
+        tokens = stmt.split()
+        if not tokens or tokens[0] != "import":
+            continue
+        if len(tokens) >= 2 and tokens[1] == "static":
+            eh_static = True
+            resto = tokens[2:]
+        else:
+            eh_static = False
+            resto = tokens[1:]
+        if len(resto) != 1:
+            continue
+        alvo = resto[0].strip(".")
+        partes = alvo.split(".")
+        if not partes:
+            continue
+        valido = True
+        for idx, seg in enumerate(partes):
+            if idx == len(partes) - 1 and seg == "*" and len(partes) >= 2:
+                continue
+            if not _eh_segmento_identificador_java(seg):
+                valido = False
+                break
+        if valido:
+            imports.add((eh_static, alvo))
+
+    return imports
+
+
+def extrair_anotacoes_java(linhas: Sequence[str], apenas_relevantes: bool = True) -> Set[str]:
+    """Extrai apenas nomes simples de anotações Java (ex.: Autowired, Value) sem expor literais."""
+    codigo = _remover_comentarios_e_mascarar_strings_linear(
+        _limitar_linhas_java_incremental(linhas)
+    )
+    if not codigo:
+        return set()
+
+    anotacoes: Set[str] = set()
+    n = len(codigo)
+    i = 0
+    while i < n:
+        if codigo[i] != "@":
+            i += 1
+            continue
+        if i > 0 and (codigo[i - 1].isalnum() or codigo[i - 1] in ("_", "$", ".")):
+            i += 1
+            continue
+        j = i + 1
+        while j < n and codigo[j].isspace():
+            j += 1
+        inicio = j
+        while j < n and (codigo[j].isalnum() or codigo[j] in ("_", "$", ".")):
+            j += 1
+        token = codigo[inicio:j].strip(".")
+        i = j if j > i + 1 else i + 1
+        if not token:
+            continue
+        nome = token.rsplit(".", 1)[-1]
+        if nome == "interface" or not _eh_segmento_identificador_java(nome):
+            continue
+        if not apenas_relevantes or nome in _ANOTACOES_DI_RUNTIME:
+            anotacoes.add(nome)
+
+    return anotacoes
+
+
+def detectar_breaking_changes_contratos(
     caminho: str,
-    linhas_base: Sequence[str],
-    linhas_alvo: Sequence[str],
+    contrato_base: Optional[ContratoJava],
+    contrato_alvo: Optional[ContratoJava],
 ) -> List[AchadoRisco]:
-    """Compara contratos Java base vs alvo e retorna achados de quebra de compatibilidade."""
-    contrato_base = extrair_contrato_java(linhas_base)
-    contrato_alvo = extrair_contrato_java(linhas_alvo)
+    """Compara dois contratos Java já extraídos para detectar quebras de compatibilidade."""
     if contrato_base is None or contrato_alvo is None:
         return []
 
@@ -507,3 +678,34 @@ def detectar_breaking_changes_java(
             )
 
     return achados
+
+
+def detectar_adicoes_contrato_java(
+    contrato_base: Optional[ContratoJava],
+    contrato_alvo: Optional[ContratoJava],
+) -> Tuple[List[str], int, int]:
+    """Identifica novos membros public/protected adicionados ao contrato alvo."""
+    if contrato_base is None or contrato_alvo is None:
+        return [], 0, 0
+
+    novos_membros: List[str] = []
+    qtd_construtores = 0
+    for chave in sorted(contrato_alvo.membros.keys()):
+        if chave not in contrato_base.membros:
+            membro = contrato_alvo.membros[chave]
+            novos_membros.append(membro.assinatura_exibicao)
+            if membro.especie == "construtor":
+                qtd_construtores += 1
+
+    return novos_membros, len(novos_membros), qtd_construtores
+
+
+def detectar_breaking_changes_java(
+    caminho: str,
+    linhas_base: Sequence[str],
+    linhas_alvo: Sequence[str],
+) -> List[AchadoRisco]:
+    """Compara contratos Java base vs alvo e retorna achados de quebra de compatibilidade."""
+    contrato_base = extrair_contrato_java(linhas_base)
+    contrato_alvo = extrair_contrato_java(linhas_alvo)
+    return detectar_breaking_changes_contratos(caminho, contrato_base, contrato_alvo)

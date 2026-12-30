@@ -797,5 +797,214 @@ class TestGerenciadorSessoesETarefasUI(unittest.TestCase):
         self.assertIn("***", evts[0]["mensagem"])
 
 
+class TestContratosWebUISiteEConfinamento(unittest.TestCase):
+    def test_ui_html_css_js_e_docs_quoting_e_repo_git(self):
+        import shutil
+        import subprocess
+
+        root = Path(__file__).resolve().parents[2]
+        ui_html = (root / "src" / "safepatch" / "presentation" / "ui" / "assets" / "index.html").read_text(encoding="utf-8")
+        ui_js = (root / "src" / "safepatch" / "presentation" / "ui" / "assets" / "app.js").read_text(encoding="utf-8")
+        ui_css = (root / "src" / "safepatch" / "presentation" / "ui" / "assets" / "app.css").read_text(encoding="utf-8")
+        docs_html = (root / "docs" / "index.html").read_text(encoding="utf-8")
+
+        # Controles Git visíveis antes de <details class="advanced-box">
+        pos_details = ui_html.index('<details class="advanced-box">')
+        pos_repo = ui_html.index('id="cmp-repo-git"')
+        pos_commits = ui_html.index('id="cmp-com-commits"')
+        self.assertLess(pos_repo, pos_details)
+        self.assertLess(pos_commits, pos_details)
+        self.assertNotIn('id="cmp-sem-risco"', ui_html)
+        self.assertIn('data-local-only="true"', ui_html)
+        self.assertIn('data-only-dirs="true"', ui_html)
+        self.assertIn("Procurar Pasta", ui_html)
+        self.assertIn("diff-legend-toolbar", ui_html)
+
+        # Inspetor da Web UI alinhado ao ExportadorHTML
+        self.assertIn("diff-blame-grid", ui_js)
+        self.assertIn("blame-cont", ui_js)
+        self.assertIn("MAX_DIFF_LINHAS", ui_js)
+        self.assertIn("u.username", ui_js)
+        self.assertIn(".diff-blame-grid", ui_css)
+        self.assertIn('id="gen-git-repo"', docs_html)
+
+        # Se node estiver instalado, valida quoting real do gerador CLI em docs/assets/app.js
+        node_bin = shutil.which("node")
+        if node_bin:
+            script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const code = fs.readFileSync('docs/assets/app.js', 'utf8');
+const i18n = fs.readFileSync('docs/assets/i18n.js', 'utf8');
+function mkEl(id) {
+  const attrs = {}, listeners = {};
+  return {
+    id, value: '', checked: false, disabled: false, textContent: '', innerHTML: '', lang: 'pt-BR',
+    classList: { add(){}, remove(){}, toggle(){} },
+    setAttribute(k, v){ attrs[k] = String(v); },
+    getAttribute(k){ return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+    addEventListener(ev, fn){ (listeners[ev] = listeners[ev] || []).push(fn); },
+    dispatch(ev){ (listeners[ev] || []).forEach(fn => fn()); },
+    appendChild(){}, append(){}, replaceChildren(){}, closest(){ return null; }, style: {}, querySelectorAll(){ return []; },
+  };
+}
+const els = {}, getEl = (id) => (els[id] = els[id] || mkEl(id));
+const copyBtn = getEl('gen-copy-btn');
+const psBtn = mkEl('ps-btn'); psBtn.setAttribute('data-gen-shell', 'ps');
+const bashBtn = mkEl('bash-btn'); bashBtn.setAttribute('data-gen-shell', 'bash');
+const scenJar = mkEl('jar-btn'); scenJar.setAttribute('data-gen-scenario', 'jar');
+const sandbox = {
+  window: { location: { pathname: '/' }, matchMedia: () => ({ matches: false }), addEventListener(){} },
+  localStorage: { getItem: () => null, setItem(){} }, navigator: {},
+  document: {
+    body: mkEl('body'), documentElement: mkEl('html'),
+    getElementById: getEl, createElement: (t) => mkEl(t),
+    createTextNode: (t) => ({ textContent: t }), createDocumentFragment: () => mkEl('frag'),
+    querySelectorAll(sel) {
+      if (sel === '[data-gen-shell]') return [bashBtn, psBtn];
+      if (sel === '[data-gen-scenario]') return [scenJar];
+      return [];
+    },
+    querySelector: () => null, addEventListener(){},
+  },
+  IntersectionObserver: function(){ return { observe(){}, unobserve(){}, disconnect(){} }; },
+  setTimeout, clearTimeout,
+};
+vm.createContext(sandbox);
+vm.runInContext(i18n, sandbox);
+vm.runInContext(code, sandbox);
+
+getEl('gen-opt-commits').checked = false;
+getEl('gen-git-repo').value = '"C:\\Users\\O\u2019Connor\\Nova pasta\\repo\\\\"';
+getEl('gen-git-repo').dispatch('input');
+if (!getEl('gen-opt-commits').checked) throw new Error('auto-check failed');
+
+psBtn.dispatch('click');
+getEl('gen-base').value = '"C:\\Nova pasta\\app v1.jar"';
+getEl('gen-alvo').value = 'C:\\Nova pasta\\src\\';
+getEl('gen-filter').value = '-x;$(calc)';
+getEl('gen-base').dispatch('input');
+const psCmd = copyBtn.getAttribute('data-copy');
+if (!psCmd.includes("'C:\\Nova pasta\\app v1.jar'") || !psCmd.includes("'C:\\Nova pasta\\src'")) throw new Error('PS quote fail: ' + psCmd);
+if (!psCmd.includes("O\u2019\u2019Connor")) throw new Error('PS curly quote escape fail: ' + psCmd);
+if (!psCmd.includes("'--filtro=-x;$(calc)'")) throw new Error('PS flag-dash injection guard fail: ' + psCmd);
+
+bashBtn.dispatch('click');
+getEl('gen-base').value = '~/Nova pasta/a.jar';
+getEl('gen-alvo').value = '-b.jar';
+getEl('gen-base').dispatch('input');
+const bashCmd = copyBtn.getAttribute('data-copy');
+if (!bashCmd.includes(" -- '~/Nova pasta/a.jar' '-b.jar'")) throw new Error('Bash guard fail: ' + bashCmd);
+if (!bashCmd.includes("--filtro='-x;$(calc)'")) throw new Error('Bash flag-dash guard fail: ' + bashCmd);
+"""
+            proc = subprocess.run([node_bin, "-e", script], cwd=str(root), capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+
+    def test_servidor_rejeita_ssh_em_repo_git_e_chave_e_sessao_repassa_caminho_origem(self):
+        import urllib.error
+        import urllib.request
+
+        def _post(url, data, token):
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(data).encode("utf-8"),
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "X-SafePatch-Token": token,
+                },
+            )
+            return urllib.request.urlopen(req, timeout=5)
+
+        with tempfile.TemporaryDirectory() as tmp_raiz, tempfile.TemporaryDirectory() as tmp_fora:
+            raiz_p = Path(tmp_raiz)
+            fora_p = Path(tmp_fora)
+            (raiz_p / "a.jar").write_bytes(b"PK\x03\x04")
+            (raiz_p / "b.jar").write_bytes(b"PK\x03\x04")
+            repo_fora = fora_p / "repo_fora"
+            repo_fora.mkdir()
+
+            srv = criar_servidor_ui(porta=0, raiz_local=raiz_p)
+            srv.iniciar_em_thread()
+            try:
+                base_url = srv.url.rstrip("/")
+                # URI SSH rejeitada em campo local-only (caminho_repo_git, chave_ssh, origem_local)
+                for rota, body in [
+                    ("/api/comparar", {"caminho_base": "a.jar", "caminho_alvo": "b.jar", "caminho_repo_git": "deploy@srv:/opt/repo"}),
+                    ("/api/comparar", {"caminho_base": "a.jar", "caminho_alvo": "b.jar", "caminho_repo_git": str(repo_fora)}),
+                    ("/api/remoto/listar", {"destino_uri": "deploy@srv:/opt", "chave_ssh": "deploy@srv:/home/id_rsa"}),
+                    ("/api/publicar/preview", {"caminho_origem_local": "deploy@srv:/opt/app.jar", "destino_remoto": "deploy@srv:/opt/a.jar"}),
+                ]:
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        _post(base_url + rota, body, srv.token)
+                    self.assertEqual(ctx.exception.code, 400)
+            finally:
+                srv.encerrar()
+
+        # GerenciadorSessoesUI repassa caminho_origem_alvo e caminho_interno_alvo para o MotorDiff
+        with tempfile.TemporaryDirectory() as tmp:
+            p1 = Path(tmp) / "v1.jar"
+            p2 = Path(tmp) / "ws"
+            p1.write_bytes(b"PK")
+            p2.mkdir()
+            custom = p2 / "custom_src" / "Demo.java"
+            custom.parent.mkdir()
+            custom.write_text("class Demo { int x = 2; }\n", encoding="utf-8")
+
+            ger = GerenciadorSessoesUI()
+            chamadas = []
+
+            class _FakeMotor:
+                def diff_modificado(
+                    self,
+                    cb,
+                    ca,
+                    caminho_interno,
+                    caminho_interno_base=None,
+                    caminho_interno_alvo=None,
+                    caminho_origem_base=None,
+                    caminho_origem_alvo=None,
+                ):
+                    chamadas.append(
+                        (
+                            caminho_interno,
+                            caminho_interno_base,
+                            caminho_interno_alvo,
+                            caminho_origem_base,
+                            caminho_origem_alvo,
+                        )
+                    )
+                    return ["-int x = 1;\n", "+int x = 2;\n"]
+
+            ger._motor_diff = _FakeMotor()
+            rel = RelatorioComparacao(
+                pacote_base=str(p1),
+                pacote_alvo=str(p2),
+                modificados=[
+                    ArquivoModificadoInfo(
+                        "com/acme/Demo.class",
+                        ArquivoInfo("BOOT-INF/classes/com/acme/Demo.class", "h1", 10),
+                        ArquivoInfo("com/acme/Demo.class", "h2", 20, caminho_origem="custom_src/Demo.java"),
+                    )
+                ],
+            )
+            ger.registrar(
+                SessaoComparacao(
+                    session_id="s_orig",
+                    relatorio=rel,
+                    caminho_base_resolvido=p1,
+                    caminho_alvo_resolvido=p2,
+                    rotulo_base="v1.jar",
+                    rotulo_alvo="ws",
+                )
+            )
+            res_diff = ger.obter_diff("s_orig", "com/acme/Demo.class")
+            self.assertIn("+int x = 2;", res_diff["diff"])
+            self.assertEqual(
+                chamadas[0],
+                ("com/acme/Demo.class", "BOOT-INF/classes/com/acme/Demo.class", None, None, "custom_src/Demo.java"),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

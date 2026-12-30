@@ -1,5 +1,6 @@
 """Motor de descompilação de bytecode Java via CFR Decompiler com cache em memória, lote e fallback javap."""
 
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import shutil
@@ -16,6 +17,7 @@ from safepatch.domain.protocolos import ProtocoloDescompilador
 from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import (
     caminho_dentro_da_raiz,
     ler_entrada_zip_segura,
+    validar_caminho_interno_zip,
 )
 from safepatch.shared.normalizador_java import (
     candidatos_caminho_interno,
@@ -23,6 +25,9 @@ from safepatch.shared.normalizador_java import (
 )
 
 CaminhoPath = Union[str, Path]
+_MAX_BYTES_SAIDA_CFR = 2 * 1024 * 1024
+_MAX_CACHE_DESCOMPILACAO = 256
+_MAX_ORCAMENTO_LOTE_CFR = 32 * 1024 * 1024
 
 
 class DescompiladorCFR(ProtocoloDescompilador):
@@ -39,8 +44,8 @@ class DescompiladorCFR(ProtocoloDescompilador):
         self.java_cmd = java_cmd or shutil.which("java")
         self.javap_cmd = javap_cmd or shutil.which("javap")
         self._caminho_cfr = self._resolver_caminho_cfr(caminho_cfr_jar)
-        # Cache apenas em memória para a execução atual (indexado por SHA-256 dos bytes)
-        self._cache_memoria: Dict[str, List[str]] = {}
+        # Cache apenas em memória para a execução atual (indexado por SHA-256 dos bytes, LRU limitado)
+        self._cache_memoria: "OrderedDict[str, List[str]]" = OrderedDict()
         self._lock = threading.Lock()
 
     def _resolver_caminho_cfr(self, caminho_fornecido: Optional[CaminhoPath]) -> Optional[Path]:
@@ -65,17 +70,28 @@ class DescompiladorCFR(ProtocoloDescompilador):
     def _obter_do_cache(self, sha256_bytes: str) -> Optional[List[str]]:
         with self._lock:
             linhas = self._cache_memoria.get(sha256_bytes)
-            return list(linhas) if linhas is not None else None
+            if linhas is not None:
+                self._cache_memoria.move_to_end(sha256_bytes)
+                return list(linhas)
+            return None
 
     def _salvar_no_cache(self, sha256_bytes: str, linhas: List[str]) -> None:
         with self._lock:
+            if sha256_bytes in self._cache_memoria:
+                self._cache_memoria.move_to_end(sha256_bytes)
             self._cache_memoria[sha256_bytes] = list(linhas)
+            while len(self._cache_memoria) > _MAX_CACHE_DESCOMPILACAO:
+                self._cache_memoria.popitem(last=False)
 
     def _ler_bytecode_de_diretorio(self, caminho_dir: Path, caminho_interno: str) -> Optional[bytes]:
         if Path(caminho_interno).is_absolute():
             return None
         arquivo_alvo = caminho_dir / caminho_interno
-        if not caminho_dentro_da_raiz(caminho_dir, arquivo_alvo) or not arquivo_alvo.is_file():
+        if (
+            arquivo_alvo.is_symlink()
+            or not caminho_dentro_da_raiz(caminho_dir, arquivo_alvo)
+            or not arquivo_alvo.is_file()
+        ):
             return None
         tamanho = arquivo_alvo.stat().st_size
         if tamanho > self.configuracoes.tamanho_maximo_descompactado:
@@ -102,8 +118,20 @@ class DescompiladorCFR(ProtocoloDescompilador):
         except Exception:
             return None
 
+    @staticmethod
+    def _converter_saida_cfr_em_linhas(texto: str) -> Optional[List[str]]:
+        if not texto or not texto.strip():
+            return None
+        bruto = texto.encode("utf-8", errors="replace")
+        if len(bruto) > _MAX_BYTES_SAIDA_CFR:
+            texto = bruto[:_MAX_BYTES_SAIDA_CFR].decode("utf-8", errors="ignore")
+        return [linha + "\n" for linha in texto.splitlines()]
+
     def _descompilar_bytes_unitario(
-        self, dados_bytecode: bytes, sha256_bytes: Optional[str] = None
+        self,
+        dados_bytecode: bytes,
+        sha256_bytes: Optional[str] = None,
+        tentar_cfr: bool = True,
     ) -> Optional[List[str]]:
         """Descompila bytes de um .class usando cache em memória, CFR e fallback javap."""
         chave_sha = sha256_bytes or hashlib.sha256(dados_bytecode).hexdigest()
@@ -118,11 +146,12 @@ class DescompiladorCFR(ProtocoloDescompilador):
             temp_name = str(temp_class)
 
             # 1. Tentar descompilação CFR para código Java limpo
-            if self._caminho_cfr and self.java_cmd:
+            if tentar_cfr and self._caminho_cfr and self.java_cmd:
                 try:
                     res = subprocess.run(
                         [
                             self.java_cmd,
+                            "-Xmx512m",
                             "-jar",
                             str(self._caminho_cfr),
                             temp_name,
@@ -138,8 +167,8 @@ class DescompiladorCFR(ProtocoloDescompilador):
                         check=False,
                         timeout=self.configuracoes.tempo_limite_subprocesso,
                     )
-                    if res.returncode == 0 and res.stdout.strip():
-                        linhas_resultado = [linha + "\n" for linha in res.stdout.splitlines()]
+                    if res.returncode == 0:
+                        linhas_resultado = self._converter_saida_cfr_em_linhas(res.stdout)
                 except (subprocess.TimeoutExpired, OSError):
                     pass
 
@@ -153,8 +182,8 @@ class DescompiladorCFR(ProtocoloDescompilador):
                         check=False,
                         timeout=self.configuracoes.tempo_limite_subprocesso,
                     )
-                    if res.returncode == 0 and res.stdout.strip():
-                        linhas_resultado = [linha + "\n" for linha in res.stdout.splitlines()]
+                    if res.returncode == 0:
+                        linhas_resultado = self._converter_saida_cfr_em_linhas(res.stdout)
                 except (subprocess.TimeoutExpired, OSError):
                     pass
 
@@ -176,6 +205,7 @@ class DescompiladorCFR(ProtocoloDescompilador):
         """Descompila um lote de classes em uma única chamada CFR --outputdir, com fallback unitário."""
         resultados_sha: Dict[str, Optional[List[str]]] = {}
 
+        lote_expirou = False
         if self._caminho_cfr and self.java_cmd and chunk:
             with tempfile.TemporaryDirectory() as tmp_dir:
                 tmp_path = Path(tmp_dir)
@@ -187,7 +217,7 @@ class DescompiladorCFR(ProtocoloDescompilador):
                 entradas: List[Tuple[str, str, bytes, Path, str]] = []
                 for caminho_interno, sha, dados in chunk:
                     rel_canonico = remover_prefixo_container_java(caminho_interno)
-                    if Path(rel_canonico).is_absolute() or ".." in Path(rel_canonico).parts:
+                    if not validar_caminho_interno_zip(rel_canonico):
                         continue
                     dest = in_dir / rel_canonico
                     if not caminho_dentro_da_raiz(in_dir, dest):
@@ -202,6 +232,7 @@ class DescompiladorCFR(ProtocoloDescompilador):
                         res = subprocess.run(
                             [
                                 self.java_cmd,
+                                "-Xmx512m",
                                 "-jar",
                                 str(self._caminho_cfr),
                                 *[str(item[3]) for item in entradas],
@@ -227,19 +258,28 @@ class DescompiladorCFR(ProtocoloDescompilador):
                                 arquivo_java = out_dir / rel_java
                                 if (
                                     caminho_dentro_da_raiz(out_dir, arquivo_java)
+                                    and not arquivo_java.is_symlink()
                                     and arquivo_java.is_file()
+                                    and arquivo_java.stat().st_size <= _MAX_BYTES_SAIDA_CFR * 2
                                 ):
-                                    texto = arquivo_java.read_text(encoding="utf-8", errors="replace")
-                                    if texto.strip():
-                                        linhas = [l + "\n" for l in texto.splitlines()]
+                                    with arquivo_java.open("r", encoding="utf-8", errors="replace") as fh:
+                                        texto = fh.read(_MAX_BYTES_SAIDA_CFR)
+                                    linhas = self._converter_saida_cfr_em_linhas(texto)
+                                    if linhas is not None:
                                         self._salvar_no_cache(sha, linhas)
                                         resultados_sha[sha] = list(linhas)
-                    except (subprocess.TimeoutExpired, OSError):
+                    except subprocess.TimeoutExpired:
+                        lote_expirou = True
+                    except OSError:
                         pass
 
         for _cam, sha, dados in chunk:
             if sha not in resultados_sha:
-                resultados_sha[sha] = self._descompilar_bytes_unitario(dados, sha256_bytes=sha)
+                resultados_sha[sha] = self._descompilar_bytes_unitario(
+                    dados,
+                    sha256_bytes=sha,
+                    tentar_cfr=not lote_expirou,
+                )
 
         return resultados_sha
 
@@ -259,6 +299,24 @@ class DescompiladorCFR(ProtocoloDescompilador):
         resultado: Dict[str, Optional[List[str]]] = {}
         mapa_caminho_sha: Dict[str, str] = {}
         pendentes_por_sha: Dict[str, Tuple[str, str, bytes]] = {}
+        bytes_pendentes = 0
+
+        def _descarregar_pendentes() -> None:
+            nonlocal bytes_pendentes
+            pendentes = list(pendentes_por_sha.values())
+            pendentes_por_sha.clear()
+            bytes_pendentes = 0
+            if not pendentes:
+                return
+            step = max(1, int(tamanho_lote))
+            chunks = [pendentes[i : i + step] for i in range(0, len(pendentes), step)]
+            workers = max_workers if max_workers is not None else min(4, len(chunks))
+            if workers <= 1 or len(chunks) == 1:
+                for chunk in chunks:
+                    self._executar_lote_cfr(chunk)
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    list(pool.map(self._executar_lote_cfr, chunks))
 
         if caminho_pacote_path.is_dir():
             for cam in unicos:
@@ -276,6 +334,9 @@ class DescompiladorCFR(ProtocoloDescompilador):
                     resultado[cam] = em_cache
                 elif sha not in pendentes_por_sha:
                     pendentes_por_sha[sha] = (cam, sha, dados)
+                    bytes_pendentes += len(dados)
+                    if bytes_pendentes >= _MAX_ORCAMENTO_LOTE_CFR:
+                        _descarregar_pendentes()
         else:
             try:
                 with zipfile.ZipFile(caminho_pacote_path, "r") as zf:
@@ -300,20 +361,13 @@ class DescompiladorCFR(ProtocoloDescompilador):
                             resultado[cam] = em_cache
                         elif sha not in pendentes_por_sha:
                             pendentes_por_sha[sha] = (cam, sha, dados)
+                            bytes_pendentes += len(dados)
+                            if bytes_pendentes >= _MAX_ORCAMENTO_LOTE_CFR:
+                                _descarregar_pendentes()
             except Exception:
                 return {cam: None for cam in unicos}
 
-        pendentes = list(pendentes_por_sha.values())
-        if pendentes:
-            step = max(1, int(tamanho_lote))
-            chunks = [pendentes[i : i + step] for i in range(0, len(pendentes), step)]
-            workers = max_workers if max_workers is not None else min(4, len(chunks))
-            if workers <= 1 or len(chunks) == 1:
-                for chunk in chunks:
-                    self._executar_lote_cfr(chunk)
-            else:
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    list(pool.map(self._executar_lote_cfr, chunks))
+        _descarregar_pendentes()
 
         for cam, sha in mapa_caminho_sha.items():
             if cam not in resultado:

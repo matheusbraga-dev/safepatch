@@ -6,7 +6,12 @@ from typing import List, Optional, Union
 
 from safepatch.domain.modelos import CommitGitInfo, RastreabilidadeArquivo, RelatorioComparacao
 from safepatch.domain.protocolos import ProtocoloDiferenciador, ProtocoloExportador
-from safepatch.infrastructure.diff.motor_diff import MotorDiff
+from safepatch.infrastructure.diff.motor_diff import (
+    MotorDiff,
+    chamar_diferenciador_diff_adicionado,
+    chamar_diferenciador_diff_modificado,
+    chamar_diferenciador_diff_removido,
+)
 from safepatch.infrastructure.sistema_arquivos.escritor_atomico import escrever_arquivo_atomico
 from safepatch.shared.sanitizacao import escapar_html, sanitizar_url_http
 
@@ -189,7 +194,16 @@ class ExportadorMarkdown(ProtocoloExportador):
                     diff_linhas = "".join(
                         linhas_pre
                         if linhas_pre is not None
-                        else diff_motor.diff_modificado(caminho_base, caminho_alvo, m.caminho)
+                        else chamar_diferenciador_diff_modificado(
+                            diff_motor,
+                            caminho_base,
+                            caminho_alvo,
+                            m.caminho,
+                            caminho_interno_base=m.base.caminho,
+                            caminho_interno_alvo=m.alvo.caminho,
+                            caminho_origem_base=m.base.caminho_origem,
+                            caminho_origem_alvo=m.alvo.caminho_origem,
+                        )
                     )
                     linhas.append(
                         f"<details><summary><b>Diff:</b> <code>{escapar_html(m.caminho)}</code></summary>\n"
@@ -227,7 +241,12 @@ class ExportadorMarkdown(ProtocoloExportador):
                     diff_linhas = "".join(
                         linhas_pre
                         if linhas_pre is not None
-                        else diff_motor.diff_adicionado(caminho_alvo, a.caminho)
+                        else chamar_diferenciador_diff_adicionado(
+                            diff_motor,
+                            caminho_alvo,
+                            a.caminho,
+                            caminho_origem=a.caminho_origem,
+                        )
                     )
                     linhas.append(
                         f"<details><summary><b>Novo:</b> <code>{escapar_html(a.caminho)}</code></summary>\n"
@@ -265,7 +284,12 @@ class ExportadorMarkdown(ProtocoloExportador):
                     diff_linhas = "".join(
                         linhas_pre
                         if linhas_pre is not None
-                        else diff_motor.diff_removido(caminho_base, r.caminho)
+                        else chamar_diferenciador_diff_removido(
+                            diff_motor,
+                            caminho_base,
+                            r.caminho,
+                            caminho_origem=r.caminho_origem,
+                        )
                     )
                     linhas.append(
                         f"<details><summary><b>Removido:</b> <code>{escapar_html(r.caminho)}</code></summary>\n"

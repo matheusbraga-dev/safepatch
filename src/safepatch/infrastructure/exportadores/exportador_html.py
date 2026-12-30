@@ -12,7 +12,12 @@ from safepatch.domain.modelos import (
     ResumoRiscoPacote,
 )
 from safepatch.domain.protocolos import ProtocoloDiferenciador, ProtocoloExportador
-from safepatch.infrastructure.diff.motor_diff import MotorDiff
+from safepatch.infrastructure.diff.motor_diff import (
+    MotorDiff,
+    chamar_diferenciador_diff_adicionado,
+    chamar_diferenciador_diff_modificado,
+    chamar_diferenciador_diff_removido,
+)
 from safepatch.infrastructure.sistema_arquivos.escritor_atomico import escrever_arquivo_atomico
 from safepatch.shared.sanitizacao import (
     escapar_html,
@@ -403,7 +408,16 @@ class ExportadorHTML(ProtocoloExportador):
             if incluir_diff and diff_motor and caminho_base and caminho_alvo:
                 diff_linhas = relatorio.diffs_precomputados.get(m.caminho)
                 if diff_linhas is None:
-                    diff_linhas = diff_motor.diff_modificado(caminho_base, caminho_alvo, m.caminho)
+                    diff_linhas = chamar_diferenciador_diff_modificado(
+                        diff_motor,
+                        caminho_base,
+                        caminho_alvo,
+                        m.caminho,
+                        caminho_interno_base=m.base.caminho,
+                        caminho_interno_alvo=m.alvo.caminho,
+                        caminho_origem_base=m.base.caminho_origem,
+                        caminho_origem_alvo=m.alvo.caminho_origem,
+                    )
                 diff_formatado = _render_bloco_diff(m.caminho, diff_linhas)
                 diff_row = f"""
                 <tr class="diff-row" data-tipo="modificados" data-caminho="{caminho_escapado}">
@@ -442,7 +456,12 @@ class ExportadorHTML(ProtocoloExportador):
             if incluir_diff and diff_motor and caminho_alvo:
                 diff_linhas = relatorio.diffs_precomputados.get(a.caminho)
                 if diff_linhas is None:
-                    diff_linhas = diff_motor.diff_adicionado(caminho_alvo, a.caminho)
+                    diff_linhas = chamar_diferenciador_diff_adicionado(
+                        diff_motor,
+                        caminho_alvo,
+                        a.caminho,
+                        caminho_origem=a.caminho_origem,
+                    )
                 diff_formatado = _render_bloco_diff(a.caminho, diff_linhas)
                 diff_row = f"""
                 <tr class="diff-row" data-tipo="adicionados" data-caminho="{caminho_escapado}">
@@ -478,7 +497,12 @@ class ExportadorHTML(ProtocoloExportador):
             if incluir_diff and diff_motor and caminho_base:
                 diff_linhas = relatorio.diffs_precomputados.get(r.caminho)
                 if diff_linhas is None:
-                    diff_linhas = diff_motor.diff_removido(caminho_base, r.caminho)
+                    diff_linhas = chamar_diferenciador_diff_removido(
+                        diff_motor,
+                        caminho_base,
+                        r.caminho,
+                        caminho_origem=r.caminho_origem,
+                    )
                 diff_formatado = _render_bloco_diff(r.caminho, diff_linhas)
                 diff_row = f"""
                 <tr class="diff-row" data-tipo="removidos" data-caminho="{caminho_escapado}">

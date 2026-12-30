@@ -86,7 +86,7 @@
         <div>
           <div class="hero-eyebrow mono-label">
             <span class="dot" aria-hidden="true"></span>
-            <span data-i18n="hero.eyebrow">v1.9.2 · zero dependências · MIT · Python &gt;=3.10</span>
+            <span data-i18n="hero.eyebrow">v1.9.3 · zero dependências · MIT · Python &gt;=3.10</span>
           </div>
 
           <h1>
@@ -235,7 +235,7 @@
             <span class="mono-label" data-i18n="s02.c4.kicker">04 / Impacto &amp; Contratos</span>
             <h3 data-i18n="s02.c4.title">Análise de risco Java O(n) e key-only</h3>
             <p data-i18n="s02.c4.desc">
-              Detecta remoção ou alteração de assinaturas public/protected e heranças, identifica bumps de dependências em BOOT-INF/lib/*.jar e audita chaves em .properties/.yml/.xml sem expor segredos.
+              Ativa por padrão salvo --sem-risco: classifica novos imports fora de java.* como CRÍTICO, detecta anotações DI, adições úteis e remoção/alteração de assinaturas public/protected, identifica bumps em BOOT-INF/lib/*.jar e audita chaves em .properties/.yml/.xml sem expor segredos.
             </p>
           </article>
         </div>
@@ -445,6 +445,11 @@
               <input id="gen-filter" class="gen-input" type="text" data-i18n-placeholder="gen.filter.ph" placeholder="Ex: *Service* ou com/empresa/*" />
             </div>
 
+            <div id="gen-git-repo-wrap" class="gen-group gen-field">
+              <label class="mono-label gen-label" for="gen-git-repo" data-i18n="gen.gitRepo">Repositório Git local opcional (--repo-git)</label>
+              <input id="gen-git-repo" class="gen-input" type="text" data-i18n-placeholder="gen.gitRepo.ph" placeholder="Ex: C:\Projetos\meu repo ou /home/dev/meu-repo" />
+            </div>
+
             <div id="gen-extras-wrap" class="gen-group" hidden>
               <span id="gen-extras-label" class="mono-label gen-label">Modo</span>
               <div id="gen-extras-pills" class="gen-pills" role="group" aria-label="Opções do subcomando"></div>
@@ -455,7 +460,7 @@
               <div class="gen-checks">
                 <label class="gen-check"><input id="gen-opt-diff" type="checkbox" checked /> <span data-i18n="gen.opt.diff">Diff descompilado (--diff)</span></label>
                 <label class="gen-check"><input id="gen-opt-commits" type="checkbox" /> <span data-i18n="gen.opt.commits">Git Blame (--com-commits)</span></label>
-                <label class="gen-check"><input id="gen-opt-risk" type="checkbox" checked /> <span data-i18n="gen.opt.risk">Análise de Risco (--analisar-risco)</span></label>
+                <label class="gen-check"><input id="gen-opt-risk" type="checkbox" checked /> <span data-i18n="gen.opt.risk">Análise de Risco (padrão)</span></label>
                 <label class="gen-check"><input id="gen-opt-ignore" type="checkbox" checked /> <span data-i18n="gen.opt.ignore">Ignorar META-INF/* (-i)</span></label>
                 <label class="gen-check"><input id="gen-opt-html" type="checkbox" checked /> <span data-i18n="gen.opt.html">Exportar HTML (--html)</span></label>
                 <label class="gen-check"><input id="gen-opt-md" type="checkbox" /> <span data-i18n="gen.opt.md">Exportar Markdown (--md)</span></label>
@@ -741,7 +746,7 @@
           <div>
             <h3 data-i18n="s07.cta.title">Explore a referência completa da CLI, ferramentas MCP e releases.</h3>
             <p data-i18n="s07.cta.desc">
-              Acesse os 11 capítulos da documentação técnica com busca instantânea ou confira o histórico completo da v1.0.0 à v1.9.2.
+              Acesse os 11 capítulos da documentação técnica com busca instantânea ou confira o histórico completo da v1.0.0 à v1.9.3.
             </p>
           </div>
           <div class="final-cta-actions">
@@ -756,7 +761,7 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>SafePatch v1.9.2</strong> · <span data-i18n="footer.created">Criado por</span>
+        <strong>SafePatch v1.9.3</strong> · <span data-i18n="footer.created">Criado por</span>
         <a class="signal-text" href="https://matheusbraga.dev" target="_blank" rel="noopener noreferrer">Matheus Braga</a>
         · <span data-i18n="footer.license">Licença MIT</span>
       </div>
@@ -787,7 +792,7 @@
       <div id="cmdk-results" class="cmdk-results"></div>
       <div class="cmdk-foot">
         <span data-i18n="cmdk.hint">↑↓ navegar · Enter abrir · Esc fechar</span>
-        <span>SafePatch v1.9.2</span>
+        <span>SafePatch v1.9.3</span>
       </div>
     </div>
   </div>

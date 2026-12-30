@@ -7,6 +7,30 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.9.3] - 2026-12-29
+
+### Adicionado
+- **Nova Métrica de Análise de Risco (`src/safepatch/infrastructure/risco/`, `application/casos_de_uso.py`, `presentation/cli.py`)**:
+  - `analise_profunda` ativa por padrão sempre que `--sem-risco` não estiver ativo (`--analisar-risco` mantida apenas por compatibilidade).
+  - Novos `import`s fora de `java.*` (em arquivos modificados e adicionados, respeitando curingas `pkg.*` na base) classificados como **CRÍTICO** (`dependencia_codigo`); novos `import`s da biblioteca padrão `java.*` em arquivos modificados classificados como **MÉDIO**.
+  - Novas métricas para classes `.class`/`.java` adicionadas, anotações DI/runtime (**ALTO**), novos membros `public`/`protected` adicionados (**MÉDIO**; **ALTO** quando `>= 3` membros ou construtor), volume de linhas úteis adicionadas em Java modificado (`>= 15` **ALTO**, `5..14` **MÉDIO**, `0..4` **BAIXO**), JAR aninhado adicionado (**MÉDIO**) e alterações extensas em arquivos de texto geral (`>= 15` linhas como **MÉDIO**).
+  - Suporte a `@Anno({...})` e Text Blocks `"""` no scanner Java, blocos escalares multilinha YAML (`|`/`>`) mantendo política estrita *key-only*, e orçamento global (`250` classes, `2 MB`/arquivo e `32 MB` Java) priorizando arquivos modificados.
+
+### Melhorado
+- **Web UI (`safepatch ui`) & Motor de Diff (`src/safepatch/presentation/ui/`, `application/casos_de_uso.py`, `infrastructure/diff/motor_diff.py`, `shared/normalizador_java.py`, `infrastructure/descompilador/executor_cfr.py`, `infrastructure/git/rastreador_git.py`)**:
+  - Controles `--com-commits` e `--repo-git` (com botão **Procurar Pasta** restrito ao disco local e diretórios) movidos para a área principal visível do comparador e *toggle* de risco unificado.
+  - Inspetor da Web UI com paridade completa ao `ExportadorHTML`: grid `.diff-blame-grid` de 4 colunas com numeração Base/Alvo, agrupamento `.blame-cont`, legenda `+`/`~`/`-`, popover enriquecido, renderização via `DocumentFragment` até `5000` linhas e temas escuro/claro.
+  - Resolução de `caminho_origem` em subpastas customizadas `.java`, preservação de declarações `import` no diff `.jar` ↔ `.java`, preservação de strings como URLs ao remover comentários e reaproveitamento de `diffs_precomputados` (até `2 MB`/entrada e `32 MB` totais).
+  - `DescompiladorCFR` com `-Xmx512m`, cache LRU em memória de `256` entradas e orçamento de `32 MB` por lote sem cascata de tentativas CFR após *timeout* em lote.
+  - `RastreadorGit` com `-c core.fsmonitor=false` e validação `raiz_local_confinada` em `--show-toplevel`/`--git-common-dir`; validação de confinamento local sem SSH em campos locais (`chave_ssh`, `caminho_repo_git` e `caminho_origem_local`).
+- **Site / Gerador CLI (`docs/index.html`, `docs/assets/app.js`, `docs/assets/i18n.js`)**:
+  - Quoting seguro para caminhos com espaços, aspas coladas, barra invertida final no PowerShell 5.1, apóstrofos Unicode `\u2018-\u201b`, `--` antes de posicionais iniciados por `-` e proteção de flags iniciadas por `-` contra injeção no PowerShell (`'--filtro=...'` / `'--repo-git=...'`).
+  - Suporte a `--repo-git` / `--git-repo` marcando `--com-commits` automaticamente.
+- **Testes**:
+  - Suíte ampliada de 225 para **237 testes** aprovados (`python -m unittest discover tests -v`).
+
+---
+
 ## [1.9.2] - 2026-12-27
 
 ### Corrigido

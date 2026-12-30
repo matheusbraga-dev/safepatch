@@ -433,5 +433,60 @@ class TestRastreadorGit(unittest.TestCase):
             self.assertIsNone(rastreador._buscar_remocao_pickaxe(repo, "A.txt", "--exec=touch_evil"))
 
 
+    def test_fsmonitor_desabilitado_e_confinamento_raiz_git(self):
+        from unittest.mock import patch
+        from safepatch.domain.excecoes import PacoteInvalidoError
+
+        rastreador = RastreadorGit()
+        cmds = []
+
+        def _run_fake(cmd, **_kwargs):
+            cmds.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            with patch("safepatch.infrastructure.git.rastreador_git.shutil.which", return_value="git"), \
+                 patch("safepatch.infrastructure.git.rastreador_git.subprocess.run", side_effect=_run_fake):
+                rastreador._executar_git(repo, ["status"])
+
+            self.assertEqual(len(cmds), 1)
+            self.assertIn("-c", cmds[0])
+            self.assertIn("core.fsmonitor=false", cmds[0])
+
+            with tempfile.TemporaryDirectory() as fora:
+                fora_path = Path(fora)
+                # Explicit repo fora de raiz_confinada é rejeitado
+                with self.assertRaises(PacoteInvalidoError):
+                    rastreador.obter_commits_arquivos(
+                        caminhos=["A.java"],
+                        caminho_repo=fora_path,
+                        raiz_confinada=repo,
+                    )
+
+                # toplevel fora da raiz confinada: rejeitado se explícito; ignorado com segurança se inferido
+                sub = repo / "sub"
+                sub.mkdir()
+                with patch("safepatch.infrastructure.git.rastreador_git.shutil.which", return_value="git"), \
+                     patch.object(rastreador, "_executar_git", return_value=str(fora_path.resolve())):
+                    self.assertIsNone(rastreador._resolver_raiz_git(None, [sub], raiz_confinada=repo))
+                    with self.assertRaises(PacoteInvalidoError):
+                        rastreador._resolver_raiz_git(sub, [sub], raiz_confinada=repo)
+
+                # Se --git-common-dir (ex: arquivo .git gitdir:) escapar da raiz confinada, também bloqueia
+                def _git_dir_escape(_dir, args):
+                    if "--show-toplevel" in args:
+                        return str(sub.resolve())
+                    if "--git-common-dir" in args:
+                        return str(fora_path.resolve())
+                    return None
+
+                with patch("safepatch.infrastructure.git.rastreador_git.shutil.which", return_value="git"), \
+                     patch.object(rastreador, "_executar_git", side_effect=_git_dir_escape):
+                    with self.assertRaises(PacoteInvalidoError):
+                        rastreador._resolver_raiz_git(sub, [sub], raiz_confinada=repo)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,7 @@
     name="description"
     content="Manual técnico completo do SafePatch: instalação, subcomandos, comparação .jar vs .java, Git Blame por linha, análise de risco, SSH/deploy seguro, Web UI, MCP, saídas JSON/NDJSON, 44 flags CLI e FAQ."
   />
-  <meta property="og:title" content="Documentação — SafePatch v1.9.2" />
+  <meta property="og:title" content="Documentação — SafePatch v1.9.3" />
   <meta
     property="og:description"
     content="Referência completa da CLI (44 flags PT-BR/EN), 5 ferramentas MCP, saídas JSON/NDJSON, deploy SSH com rollback SHA-256 e Troubleshooting."
@@ -161,7 +161,7 @@
                     <span class="mono-label" data-i18n="docs.c1.code2.h">Código-fonte — Ambiente de desenvolvimento e testes</span>
                     <button class="copy-btn" type="button" data-copy-target="code-install-dev">copiar</button>
                   </div>
-                  <pre class="code-lines" id="code-install-dev"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">git clone https://github.com/matheusbraga-dev/safepatch.git</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">cd safepatch</span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">pip install -e .</span></span><span class="code-line"><span class="code-ln">4</span><span class="code-content">python -m unittest discover tests -v</span></span></code></pre>
+                  <pre class="code-lines" id="code-install-dev"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">git clone https://github.com/matheusbraga-dev/safepatch.git</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">cd safepatch</span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">pip install -e .</span></span><span class="code-line"><span class="code-ln">4</span><span class="code-content">python -m unittest discover tests -v  <span class="tok-com" data-i18n="docs.c1.code2.c1"># 237 testes</span></span></span></code></pre>
                 </div>
               </div>
             </article>
@@ -213,7 +213,7 @@
                     <span class="mono-label" data-i18n="docs.c2.code2.h">Windows (PowerShell) — Quebra de linha com acento grave (`)</span>
                     <button class="copy-btn" type="button" data-copy-target="code-quick-ps">copiar</button>
                   </div>
-                  <pre class="code-lines" id="code-quick-ps"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">safepatch comparar <span class="tok-str">"C:\builds\cliente\app.jar"</span> <span class="tok-str">"src\main\java"</span> `</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">  <span class="tok-kw">--diff</span> <span class="tok-kw">--com-commits</span> <span class="tok-kw">--analisar-risco</span> `</span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">  <span class="tok-kw">--html</span> <span class="tok-str">"relatorio.html"</span></span></span></code></pre>
+                  <pre class="code-lines" id="code-quick-ps"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">safepatch comparar <span class="tok-str">"C:\builds\cliente\app.jar"</span> <span class="tok-str">"src\main\java"</span> `</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">  <span class="tok-kw">--diff</span> <span class="tok-kw">--com-commits</span> `</span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">  <span class="tok-kw">--html</span> <span class="tok-str">"relatorio.html"</span></span></span></code></pre>
                 </div>
               </div>
             </article>
@@ -279,7 +279,7 @@
             </article>
 
             <!-- CAPÍTULO 5 -->
-            <article class="doc-chapter" id="doc-risco" data-keywords="risco analisar-risco sem-risco falhar-em-risco critico alto medio baixo breaking changes java contratos dependencias aninhadas key-only xxe zip bomb">
+            <article class="doc-chapter" id="doc-risco" data-keywords="risco analisar-risco sem-risco falhar-em-risco critico alto medio baixo imports dependencia_codigo java.* anotacoes di adicoes breaking changes java contratos dependencias aninhadas key-only yaml text blocks xxe zip bomb">
               <div class="doc-chapter-head">
                 <span class="doc-chapter-num">05</span>
                 <h3 data-i18n="docs.c5.h">Análise de Risco e Impacto</h3>
@@ -287,26 +287,28 @@
 
               <p data-i18n="docs.c5.p">
                 Classifica alterações em <code>CRÍTICO</code>, <code>ALTO</code>, <code>MÉDIO</code> e <code>BAIXO</code>.
-                Use <code>--analisar-risco</code> para análise profunda de bytecode mesmo sem <code>--diff</code>,
-                <code>--sem-risco</code> para desativar e <code>--falhar-em-risco &lt;nivel&gt;</code> em esteiras CI/CD.
+                A análise profunda é <strong>ativa por padrão</strong> sempre que <code>--sem-risco</code> não estiver ativo
+                (<code>--analisar-risco</code> é mantida apenas por compatibilidade), com orçamento global de
+                <code>250</code> classes, <code>2 MB</code>/arquivo e <code>32 MB</code> Java priorizando arquivos modificados.
+                Use <code>--falhar-em-risco &lt;nivel&gt;</code> em esteiras CI/CD.
               </p>
 
               <div class="doc-grid-2">
                 <div class="doc-card">
-                  <h4 data-i18n="docs.c5.card1.t">Breaking Changes Java (Scanner Léxico O(n))</h4>
-                  <p data-i18n="docs.c5.card1.d">Detecta redução de visibilidade, remoção de interfaces/superclasse e remoção ou alteração de assinaturas <code>public</code>/<code>protected</code>, descartando nomes sintéticos do CFR.</p>
+                  <h4 data-i18n="docs.c5.card1.t">Contratos, Imports &amp; Adições Java (O(n))</h4>
+                  <p data-i18n="docs.c5.card1.d">Detecta breaking changes (<code>public</code>/<code>protected</code>, visibilidade, heranças), novos <code>import</code>s fora de <code>java.*</code> como <code>CRÍTICO</code> (respeitando <code>pkg.*</code> na base), novos <code>java.*</code> como <code>MÉDIO</code>, anotações DI/runtime (<code>ALTO</code>), novos membros, volume de linhas úteis adicionadas (<code>&gt;=15</code> <code>ALTO</code>; <code>5..14</code> <code>MÉDIO</code>) e classes <code>.class</code>/<code>.java</code> adicionadas — com suporte a <code>@Anno({...})</code> e Text Blocks <code>"""</code>.</p>
                 </div>
                 <div class="doc-card">
                   <h4 data-i18n="docs.c5.card2.t">Dependências Aninhadas (<code>lib/*.jar</code>)</h4>
-                  <p data-i18n="docs.c5.card2.d">Pareia JARs em <code>BOOT-INF/lib/</code>, <code>WEB-INF/lib/</code> e <code>lib/</code> lendo <code>pom.properties</code> e <code>MANIFEST.MF</code> em streaming para classificar bumps semver.</p>
+                  <p data-i18n="docs.c5.card2.d">Pareia JARs em <code>BOOT-INF/lib/</code>, <code>WEB-INF/lib/</code> e <code>lib/</code> lendo <code>pom.properties</code> e <code>MANIFEST.MF</code> em streaming para classificar bumps semver, adições (<code>MÉDIO</code>) e remoções (<code>ALTO</code>).</p>
                 </div>
                 <div class="doc-card">
-                  <h4 data-i18n="docs.c5.card3.t">Política Estrita Key-Only em Configs</h4>
-                  <p data-i18n="docs.c5.card3.d">Audita <code>.properties</code>, <code>.yml</code>/<code>.yaml</code> e <code>*.xml</code> listando apenas chaves alteradas — valores e segredos nunca são lidos ou expostos.</p>
+                  <h4 data-i18n="docs.c5.card3.t">Política Estrita Key-Only &amp; Textos Gerais</h4>
+                  <p data-i18n="docs.c5.card3.d">Audita <code>.properties</code>, <code>.yml</code>/<code>.yaml</code> (incluindo blocos escalares multilinha <code>|</code>/<code>&gt;</code>) e <code>*.xml</code> listando apenas chaves alteradas sem expor segredos, além de sinalizar alterações extensas em textos gerais (<code>&gt;=15</code> linhas como <code>MÉDIO</code>).</p>
                 </div>
                 <div class="doc-card">
-                  <h4 data-i18n="docs.c5.card4.t">Proteção XXE e Double Zip Bomb</h4>
-                  <p data-i18n="docs.c5.card4.d">Parser XML <code>expat</code> rejeita <code>DOCTYPE</code>/<code>ENTITY</code>; leitura de JARs aninhados usa <code>SpooledTemporaryFile</code> em streaming com teto de 50 MB.</p>
+                  <h4 data-i18n="docs.c5.card4.t">Proteção XXE, Double Zip Bomb &amp; Orçamentos</h4>
+                  <p data-i18n="docs.c5.card4.d">Parser XML <code>expat</code> rejeita <code>DOCTYPE</code>/<code>ENTITY</code>; JARs aninhados usam <code>SpooledTemporaryFile</code> com teto de 50 MB; scanners respeitam limites anti-DoS (<code>250</code> classes, <code>2 MB</code>/arquivo e <code>32 MB</code> Java; <code>1 MB</code>/arquivo e <code>8 MB</code> em textos gerais).</p>
                 </div>
               </div>
             </article>
@@ -349,9 +351,12 @@
               <h4 data-i18n="docs.c7.sub1">Interface Web Local Zero-Dependências (<code>safepatch ui</code>)</h4>
               <p data-i18n="docs.c7.p1">
                 Servidor HTTP local em <code>127.0.0.1</code> com SPA Vanilla offline: comparador com progresso em tempo
-                real, Painel Executivo de Risco, navegador visual Local + SSH com cache, inspetor <em>lazy</em>, exportação
-                HTML/JSON/MD, aba Auditoria e publicação SSH com modal SHA-256. Protegida por token efêmero
-                <code>X-SafePatch-Token</code>, validação <code>Host</code>/<code>Origin</code> e CSP estrita.
+                real, controles visíveis para <code>--com-commits</code>, seletor local <strong>Procurar Pasta</strong>
+                para <code>--repo-git</code> e risco unificado, Painel Executivo de Risco, navegador visual Local + SSH
+                com cache, inspetor <em>lazy</em> em paridade com o HTML offline (grid <code>.diff-blame-grid</code>,
+                legenda <code>+</code>/<code>~</code>/<code>-</code> e temas claro/escuro), exportação HTML/JSON/MD, aba
+                Auditoria e publicação SSH com modal SHA-256. Protegida por token efêmero <code>X-SafePatch-Token</code>,
+                validação <code>Host</code>/<code>Origin</code> e CSP estrita.
               </p>
 
               <div class="code-frame">
@@ -512,7 +517,7 @@
                     <tr class="cli-row" data-cat="git-risco"><td><code>--commits-por-linha</code></td><td><code>--line-commits</code></td><td><code>flag</code></td><td data-i18n="docs.cli.d20">Ativa rastreabilidade linha a linha também em Markdown e Console (implica <code>--com-commits</code>).</td></tr>
                     <tr class="cli-row" data-cat="git-risco"><td><code>--sem-commits-por-linha</code></td><td><code>--no-line-commits</code></td><td><code>flag</code></td><td data-i18n="docs.cli.d21">Desativa rastreabilidade por linha inclusive nos relatórios HTML e JSON.</td></tr>
                     <tr class="cli-row" data-cat="git-risco"><td><code>--url-repo-git</code></td><td><code>--git-repo-url</code></td><td><code>string</code></td><td data-i18n="docs.cli.d22">URL web base do repositório Git para montar links de commits e MRs (sobrescreve <code>origin</code>).</td></tr>
-                    <tr class="cli-row" data-cat="git-risco"><td><code>--analisar-risco</code></td><td><code>--analyze-risk</code></td><td><code>flag</code></td><td data-i18n="docs.cli.d23">Ativa análise profunda de contratos/breaking changes Java mesmo sem <code>--diff</code>.</td></tr>
+                    <tr class="cli-row" data-cat="git-risco"><td><code>--analisar-risco</code></td><td><code>--analyze-risk</code></td><td><code>flag</code></td><td data-i18n="docs.cli.d23">Mantida por compatibilidade (análise profunda de risco já ativa por padrão; use <code>--sem-risco</code> para desativar).</td></tr>
                     <tr class="cli-row" data-cat="git-risco"><td><code>--sem-risco</code></td><td><code>--no-risk</code></td><td><code>flag</code></td><td data-i18n="docs.cli.d24">Desativa completamente a análise de risco e impacto.</td></tr>
                     <tr class="cli-row" data-cat="git-risco"><td><code>--falhar-em-risco</code></td><td><code>--fail-on-risk</code></td><td><code>string</code></td><td data-i18n="docs.cli.d25">Encerra com código <code>2</code> se o risco geral atingir o nível (<code>baixo</code>, <code>medio</code>, <code>alto</code>, <code>critico</code>).</td></tr>
 
@@ -559,7 +564,7 @@
                   <span class="mono-label" data-i18n="docs.c10.code1.h">src/safepatch/ — Estrutura real de camadas</span>
                   <button class="copy-btn" type="button" data-copy-target="code-tree">copiar</button>
                 </div>
-                <pre class="code-lines code-lines--tree" id="code-tree"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">src/safepatch/</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">├── __init__.py          <span class="tok-com" data-i18n="docs.c10.t01"># API pública e __version__ = "1.9.2"</span></span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">├── __main__.py          <span class="tok-com" data-i18n="docs.c10.t02"># Ponto de entrada (python -m safepatch)</span></span></span><span class="code-line"><span class="code-ln">4</span><span class="code-content">├── config/              <span class="tok-com" data-i18n="docs.c10.t03"># configuracoes.py (64 KB streaming, 50 MB teto, 15s)</span></span></span><span class="code-line"><span class="code-ln">5</span><span class="code-content">├── domain/              <span class="tok-com" data-i18n="docs.c10.t04"># modelos.py, protocolos.py, excecoes.py (zero I/O)</span></span></span><span class="code-line"><span class="code-ln">6</span><span class="code-content">├── application/         <span class="tok-com" data-i18n="docs.c10.t05"># dtos.py, casos_de_uso.py</span></span></span><span class="code-line"><span class="code-ln">7</span><span class="code-content">├── infrastructure/</span></span><span class="code-line"><span class="code-ln">8</span><span class="code-content">│   ├── auditoria/       <span class="tok-com" data-i18n="docs.c10.t06"># gravador_auditoria.py (.auditoria.jsonl)</span></span></span><span class="code-line"><span class="code-ln">9</span><span class="code-content">│   ├── comparacao/      <span class="tok-com" data-i18n="docs.c10.t07"># comparador_conjuntos.py</span></span></span><span class="code-line"><span class="code-ln">10</span><span class="code-content">│   ├── descompilador/   <span class="tok-com" data-i18n="docs.c10.t08"># executor_cfr.py (lote paralelo + javap)</span></span></span><span class="code-line"><span class="code-ln">11</span><span class="code-content">│   ├── diff/            <span class="tok-com" data-i18n="docs.c10.t09"># motor_diff.py (unified diff simétrico)</span></span></span><span class="code-line"><span class="code-ln">12</span><span class="code-content">│   ├── exportadores/    <span class="tok-com" data-i18n="docs.c10.t10"># exportador_json.py, markdown.py, html.py</span></span></span><span class="code-line"><span class="code-ln">13</span><span class="code-content">│   ├── git/             <span class="tok-com" data-i18n="docs.c10.t11"># rastreador_git.py (blame, log --follow, MRs)</span></span></span><span class="code-line"><span class="code-ln">14</span><span class="code-content">│   ├── leitores/        <span class="tok-com" data-i18n="docs.c10.t12"># leitor_zip, diretorio, fonte, universal</span></span></span><span class="code-line"><span class="code-ln">15</span><span class="code-content">│   ├── remoto/          <span class="tok-com" data-i18n="docs.c10.t13"># uri_ssh, transporte_nativo, paramiko, resolvedor</span></span></span><span class="code-line"><span class="code-ln">16</span><span class="code-content">│   ├── risco/           <span class="tok-com" data-i18n="docs.c10.t14"># analisador_risco.py (contratos, deps, key-only)</span></span></span><span class="code-line"><span class="code-ln">17</span><span class="code-content">│   └── sistema_arquivos/ <span class="tok-com" data-i18n="docs.c10.t15"># escritor_atomico.py, seguranca_caminhos.py</span></span></span><span class="code-line"><span class="code-ln">18</span><span class="code-content">├── presentation/        <span class="tok-com" data-i18n="docs.c10.t16"># cli.py, console.py, navegador_cli.py, mcp, ui/</span></span></span><span class="code-line"><span class="code-ln">19</span><span class="code-content">├── shared/              <span class="tok-com" data-i18n="docs.c10.t17"># formatacao.py, normalizador_java.py, sanitizacao.py</span></span></span><span class="code-line"><span class="code-ln">20</span><span class="code-content">└── bin/                 <span class="tok-com" data-i18n="docs.c10.t18"># cfr.jar embutido</span></span></span></code></pre>
+                <pre class="code-lines code-lines--tree" id="code-tree"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">src/safepatch/</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">├── __init__.py          <span class="tok-com" data-i18n="docs.c10.t01"># API pública e __version__ = "1.9.3"</span></span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">├── __main__.py          <span class="tok-com" data-i18n="docs.c10.t02"># Ponto de entrada (python -m safepatch)</span></span></span><span class="code-line"><span class="code-ln">4</span><span class="code-content">├── config/              <span class="tok-com" data-i18n="docs.c10.t03"># configuracoes.py (64 KB streaming, 50 MB teto, 15s)</span></span></span><span class="code-line"><span class="code-ln">5</span><span class="code-content">├── domain/              <span class="tok-com" data-i18n="docs.c10.t04"># modelos.py, protocolos.py, excecoes.py (zero I/O)</span></span></span><span class="code-line"><span class="code-ln">6</span><span class="code-content">├── application/         <span class="tok-com" data-i18n="docs.c10.t05"># dtos.py, casos_de_uso.py</span></span></span><span class="code-line"><span class="code-ln">7</span><span class="code-content">├── infrastructure/</span></span><span class="code-line"><span class="code-ln">8</span><span class="code-content">│   ├── auditoria/       <span class="tok-com" data-i18n="docs.c10.t06"># gravador_auditoria.py (.auditoria.jsonl)</span></span></span><span class="code-line"><span class="code-ln">9</span><span class="code-content">│   ├── comparacao/      <span class="tok-com" data-i18n="docs.c10.t07"># comparador_conjuntos.py</span></span></span><span class="code-line"><span class="code-ln">10</span><span class="code-content">│   ├── descompilador/   <span class="tok-com" data-i18n="docs.c10.t08"># executor_cfr.py (lote paralelo + javap)</span></span></span><span class="code-line"><span class="code-ln">11</span><span class="code-content">│   ├── diff/            <span class="tok-com" data-i18n="docs.c10.t09"># motor_diff.py (unified diff simétrico)</span></span></span><span class="code-line"><span class="code-ln">12</span><span class="code-content">│   ├── exportadores/    <span class="tok-com" data-i18n="docs.c10.t10"># exportador_json.py, markdown.py, html.py</span></span></span><span class="code-line"><span class="code-ln">13</span><span class="code-content">│   ├── git/             <span class="tok-com" data-i18n="docs.c10.t11"># rastreador_git.py (blame, log --follow, MRs)</span></span></span><span class="code-line"><span class="code-ln">14</span><span class="code-content">│   ├── leitores/        <span class="tok-com" data-i18n="docs.c10.t12"># leitor_zip, diretorio, fonte, universal</span></span></span><span class="code-line"><span class="code-ln">15</span><span class="code-content">│   ├── remoto/          <span class="tok-com" data-i18n="docs.c10.t13"># uri_ssh, transporte_nativo, paramiko, resolvedor</span></span></span><span class="code-line"><span class="code-ln">16</span><span class="code-content">│   ├── risco/           <span class="tok-com" data-i18n="docs.c10.t14"># analisador_risco.py (contratos, deps, key-only)</span></span></span><span class="code-line"><span class="code-ln">17</span><span class="code-content">│   └── sistema_arquivos/ <span class="tok-com" data-i18n="docs.c10.t15"># escritor_atomico.py, seguranca_caminhos.py</span></span></span><span class="code-line"><span class="code-ln">18</span><span class="code-content">├── presentation/        <span class="tok-com" data-i18n="docs.c10.t16"># cli.py, console.py, navegador_cli.py, mcp, ui/</span></span></span><span class="code-line"><span class="code-ln">19</span><span class="code-content">├── shared/              <span class="tok-com" data-i18n="docs.c10.t17"># formatacao.py, normalizador_java.py, sanitizacao.py</span></span></span><span class="code-line"><span class="code-ln">20</span><span class="code-content">└── bin/                 <span class="tok-com" data-i18n="docs.c10.t18"># cfr.jar embutido</span></span></span></code></pre>
               </div>
             </article>
 
@@ -636,7 +641,7 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>SafePatch v1.9.2</strong> · <span data-i18n="footer.created">Criado por</span>
+        <strong>SafePatch v1.9.3</strong> · <span data-i18n="footer.created">Criado por</span>
         <a class="signal-text" href="https://matheusbraga.dev" target="_blank" rel="noopener noreferrer">Matheus Braga</a>
         · <span data-i18n="footer.license">Licença MIT</span>
       </div>
@@ -667,7 +672,7 @@
       <div id="cmdk-results" class="cmdk-results"></div>
       <div class="cmdk-foot">
         <span data-i18n="cmdk.hint">↑↓ navegar · Enter abrir · Esc fechar</span>
-        <span>SafePatch v1.9.2</span>
+        <span>SafePatch v1.9.3</span>
       </div>
     </div>
   </div>

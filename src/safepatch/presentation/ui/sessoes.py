@@ -10,7 +10,12 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from safepatch.domain.excecoes import ArquivoNaoEncontradoError, PacoteInvalidoError
 from safepatch.domain.modelos import RelatorioComparacao
-from safepatch.infrastructure.diff.motor_diff import MotorDiff
+from safepatch.infrastructure.diff.motor_diff import (
+    MotorDiff,
+    chamar_diferenciador_diff_adicionado,
+    chamar_diferenciador_diff_modificado,
+    chamar_diferenciador_diff_removido,
+)
 from safepatch.infrastructure.exportadores.exportador_html import ExportadorHTML
 from safepatch.infrastructure.exportadores.exportador_json import ExportadorJSON
 from safepatch.infrastructure.exportadores.exportador_markdown import ExportadorMarkdown
@@ -30,7 +35,7 @@ class SessaoComparacao:
     rotulo_alvo: str
     incluir_rastreabilidade_linhas: bool = True
     resolvedor: Optional[ResolvedorCaminhoRemoto] = None
-    diffs_cache: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    diffs_cache: "OrderedDict[str, Dict[str, Any]]" = field(default_factory=OrderedDict)
     lock: threading.Lock = field(default_factory=threading.Lock)
     limpa: bool = False
 
@@ -216,18 +221,31 @@ class GerenciadorSessoesUI:
             if sessao.limpa:
                 raise ArquivoNaoEncontradoError(f"Sessão '{session_id}' encerrada.")
             if caminho_norm in sessao.diffs_cache:
+                sessao.diffs_cache.move_to_end(caminho_norm)
                 return dict(sessao.diffs_cache[caminho_norm])
 
             rel = sessao.relatorio
-            status = None
-            if any(m.caminho == caminho_norm for m in rel.modificados):
+            item_mod = next((m for m in rel.modificados if m.caminho == caminho_norm), None)
+            item_add = (
+                None
+                if item_mod is not None
+                else next((a for a in rel.adicionados if a.caminho == caminho_norm), None)
+            )
+            item_rem = (
+                None
+                if (item_mod is not None or item_add is not None)
+                else next((r for r in rel.removidos if r.caminho == caminho_norm), None)
+            )
+            if item_mod is not None:
                 status = "modificado"
-            elif any(a.caminho == caminho_norm for a in rel.adicionados):
+            elif item_add is not None:
                 status = "adicionado"
-            elif any(r.caminho == caminho_norm for r in rel.removidos):
+            elif item_rem is not None:
                 status = "removido"
             elif any(i.caminho == caminho_norm for i in rel.inalterados):
                 status = "inalterado"
+            else:
+                status = None
 
             if status is None:
                 raise ArquivoNaoEncontradoError(
@@ -240,22 +258,41 @@ class GerenciadorSessoesUI:
                 linhas_pre = rel.diffs_precomputados.get(caminho_norm)
                 if linhas_pre is not None:
                     linhas = list(linhas_pre)
-                elif status == "modificado":
-                    linhas = self._motor_diff.diff_modificado(
+                elif status == "modificado" and item_mod is not None:
+                    linhas = chamar_diferenciador_diff_modificado(
+                        self._motor_diff,
                         sessao.caminho_base_resolvido,
                         sessao.caminho_alvo_resolvido,
-                        caminho_norm,
+                        item_mod.caminho,
+                        caminho_interno_base=(
+                            item_mod.base.caminho
+                            if item_mod.base.caminho != item_mod.caminho
+                            else None
+                        ),
+                        caminho_interno_alvo=(
+                            item_mod.alvo.caminho
+                            if item_mod.alvo.caminho != item_mod.caminho
+                            else None
+                        ),
+                        caminho_origem_base=item_mod.base.caminho_origem,
+                        caminho_origem_alvo=item_mod.alvo.caminho_origem,
                     )
-                elif status == "adicionado":
-                    linhas = self._motor_diff.diff_adicionado(
+                elif status == "adicionado" and item_add is not None:
+                    linhas = chamar_diferenciador_diff_adicionado(
+                        self._motor_diff,
                         sessao.caminho_alvo_resolvido,
-                        caminho_norm,
+                        item_add.caminho,
+                        caminho_origem=item_add.caminho_origem,
+                    )
+                elif item_rem is not None:
+                    linhas = chamar_diferenciador_diff_removido(
+                        self._motor_diff,
+                        sessao.caminho_base_resolvido,
+                        item_rem.caminho,
+                        caminho_origem=item_rem.caminho_origem,
                     )
                 else:
-                    linhas = self._motor_diff.diff_removido(
-                        sessao.caminho_base_resolvido,
-                        caminho_norm,
-                    )
+                    linhas = []
 
             resultado: Dict[str, Any] = {
                 "caminho": caminho_norm,
@@ -276,7 +313,10 @@ class GerenciadorSessoesUI:
                         "achados": [a.to_dict() for a in achados_arq],
                     }
 
-            sessao.diffs_cache[caminho_norm] = dict(resultado)
+            if len(resultado["diff"].encode("utf-8", errors="replace")) <= 4 * 1024 * 1024:
+                sessao.diffs_cache[caminho_norm] = dict(resultado)
+                while len(sessao.diffs_cache) > 50:
+                    sessao.diffs_cache.popitem(last=False)
             return resultado
 
     def exportar(self, session_id: str, formato: str) -> Tuple[bytes, str, str]:

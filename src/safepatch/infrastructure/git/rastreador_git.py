@@ -8,12 +8,14 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 from urllib.parse import urlparse
 
+from safepatch.domain.excecoes import PacoteInvalidoError
 from safepatch.domain.modelos import (
     CommitGitInfo,
     LinhaDiffRastreada,
     RastreabilidadeArquivo,
 )
 from safepatch.domain.protocolos import ProtocoloRastreadorGit
+from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import caminho_dentro_da_raiz
 from safepatch.shared.normalizador_java import remover_prefixo_container_java
 from safepatch.shared.sanitizacao import (
     mascarar_uri_ssh,
@@ -183,9 +185,12 @@ class RastreadorGit(ProtocoloRastreadorGit):
         for arg in args:
             if "\x00" in arg:
                 return None
+        cmd_args = list(args)
+        if not (len(cmd_args) >= 2 and cmd_args[0] == "-c" and cmd_args[1] == "core.fsmonitor=false"):
+            cmd_args = ["-c", "core.fsmonitor=false", *cmd_args]
         try:
             res = subprocess.run(
-                [self.binario_git, "-C", str(diretorio), *args],
+                [self.binario_git, "-C", str(diretorio), *cmd_args],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -203,18 +208,33 @@ class RastreadorGit(ProtocoloRastreadorGit):
         self,
         caminho_repo: Optional[CaminhoPath],
         caminhos_referencia: Sequence[CaminhoPath],
+        raiz_confinada: Optional[CaminhoPath] = None,
     ) -> Optional[Path]:
-        """Localiza a raiz do repositório Git a partir dos candidatos fornecidos."""
-        candidatos: List[Path] = []
+        """Localiza a raiz do repositório Git respeitando eventual confinamento local."""
+        raiz_conf_path: Optional[Path] = None
+        if raiz_confinada is not None:
+            raiz_conf_path = Path(raiz_confinada).expanduser().resolve()
+
+        if caminho_repo is not None and raiz_conf_path is not None:
+            cand_explicit = Path(caminho_repo).expanduser()
+            if not cand_explicit.is_absolute():
+                cand_explicit = raiz_conf_path / cand_explicit
+            if not caminho_dentro_da_raiz(raiz_conf_path, cand_explicit):
+                raise PacoteInvalidoError("Repositório Git fora da raiz permitida.")
+
+        candidatos: List[Tuple[bool, Path]] = []
         if caminho_repo is not None:
-            candidatos.append(Path(caminho_repo))
+            p_repo = Path(caminho_repo).expanduser()
+            if raiz_conf_path is not None and not p_repo.is_absolute():
+                p_repo = raiz_conf_path / p_repo
+            candidatos.append((True, p_repo))
         for ref in caminhos_referencia:
             if ref is not None:
-                candidatos.append(Path(ref))
-        if caminho_repo is None:
-            candidatos.append(Path.cwd())
+                candidatos.append((False, Path(ref)))
+        if caminho_repo is None and raiz_conf_path is None:
+            candidatos.append((False, Path.cwd()))
 
-        for cand in candidatos:
+        for eh_explicito, cand in candidatos:
             try:
                 resolvido = cand.expanduser().resolve()
             except OSError:
@@ -222,10 +242,28 @@ class RastreadorGit(ProtocoloRastreadorGit):
             diretorio = resolvido.parent if resolvido.is_file() else resolvido
             if not diretorio.is_dir():
                 continue
+            if raiz_conf_path is not None and not caminho_dentro_da_raiz(raiz_conf_path, diretorio):
+                if eh_explicito:
+                    raise PacoteInvalidoError("Repositório Git fora da raiz permitida.")
+                continue
             saida = self._executar_git(diretorio, ["rev-parse", "--show-toplevel"])
             if saida:
                 raiz = Path(saida.strip())
                 if raiz.is_dir():
+                    if raiz_conf_path is not None and not caminho_dentro_da_raiz(raiz_conf_path, raiz):
+                        if eh_explicito:
+                            raise PacoteInvalidoError("A raiz do repositório Git escapa do diretório permitido.")
+                        continue
+                    if raiz_conf_path is not None:
+                        git_common = self._executar_git(raiz, ["rev-parse", "--git-common-dir"])
+                        if git_common and git_common.strip():
+                            p_git = Path(git_common.strip())
+                            if not p_git.is_absolute():
+                                p_git = raiz / p_git
+                            if p_git.exists() and not caminho_dentro_da_raiz(raiz_conf_path, p_git):
+                                if eh_explicito:
+                                    raise PacoteInvalidoError("Diretório interno Git escapa da raiz permitida.")
+                                continue
                     return raiz
         return None
 
@@ -1110,6 +1148,7 @@ class RastreadorGit(ProtocoloRastreadorGit):
         rastreabilidade_saida: Optional[Dict[str, RastreabilidadeArquivo]] = None,
         url_repo: Optional[str] = None,
         incluir_linhas: bool = False,
+        raiz_confinada: Optional[CaminhoPath] = None,
     ) -> Dict[str, List[CommitGitInfo]]:
         """Retorna commits por arquivo e opcionalmente preenche rastreabilidade linha a linha."""
         if not caminhos:
@@ -1119,7 +1158,7 @@ class RastreadorGit(ProtocoloRastreadorGit):
             self.notificador("[AVISO GIT] Binário 'git' não encontrado no PATH; correlação de commits ignorada.")
             return {}
 
-        raiz = self._resolver_raiz_git(caminho_repo, caminhos_referencia)
+        raiz = self._resolver_raiz_git(caminho_repo, caminhos_referencia, raiz_confinada=raiz_confinada)
         if not raiz:
             self.notificador("[AVISO GIT] Nenhum repositório Git válido encontrado; informe --repo-git para correlacionar commits.")
             return {}

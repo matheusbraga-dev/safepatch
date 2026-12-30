@@ -234,6 +234,33 @@ class TestNormalizadorJava(unittest.TestCase):
         self.assertTrue(sao_codigos_java_equivalentes(cfr, human))
 
 
+    def test_normalizar_linhas_para_diff_java_preserva_imports_e_urls_em_strings(self):
+        from safepatch.shared.normalizador_java import (
+            normalizar_codigo_java,
+            normalizar_linhas_para_diff_java,
+        )
+
+        linhas = [
+            "package com.acme;\n",
+            "import com.acme.NovoModulo;\n",
+            "// comentario real\n",
+            "public class UrlDemo {\n",
+            '    String endpoint = "https://api.exemplo.com//v1"; // pos-string\n',
+            "}\n",
+        ]
+
+        linhas_diff = normalizar_linhas_para_diff_java(linhas)
+        texto_diff = "".join(linhas_diff)
+        self.assertIn("import com.acme.NovoModulo;", texto_diff)
+        self.assertIn("https://api.exemplo.com//v1", texto_diff)
+        self.assertNotIn("comentario real", texto_diff)
+        self.assertNotIn("pos-string", texto_diff)
+
+        semantica = normalizar_codigo_java("".join(linhas))
+        self.assertNotIn("import com.acme.NovoModulo", semantica)
+        self.assertIn("https://api.exemplo.com//v1", semantica)
+
+
 if __name__ == "__main__":
     unittest.main()
 

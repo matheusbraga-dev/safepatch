@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Union
 from safepatch.domain.modelos import ArquivoInfo, ArquivoModificadoInfo, RelatorioComparacao
 from safepatch.domain.protocolos import ProtocoloComparador, ProtocoloDiferenciador
+from safepatch.infrastructure.diff.motor_diff import chamar_diferenciador_obter_linhas
 from safepatch.shared.normalizador_java import (
     PREFIXOS_CONTAINER_JAVA,
     remover_prefixo_container_java,
@@ -156,8 +157,12 @@ class ComparadorPacotesConjuntos(ProtocoloComparador):
             if arq_base.hash_sha256 == arq_alvo.hash_sha256:
                 relatorio.inalterados.append(arq_alvo)
             elif (arq_base.eh_fonte_java or arq_alvo.eh_fonte_java) and diff_engine and caminho_base and caminho_alvo:
-                linhas_base = diff_engine.obter_linhas(caminho_base, arq_base.caminho)
-                linhas_alvo = diff_engine.obter_linhas(caminho_alvo, arq_alvo.caminho)
+                linhas_base = chamar_diferenciador_obter_linhas(
+                    diff_engine, caminho_base, arq_base.caminho, caminho_origem=arq_base.caminho_origem
+                )
+                linhas_alvo = chamar_diferenciador_obter_linhas(
+                    diff_engine, caminho_alvo, arq_alvo.caminho, caminho_origem=arq_alvo.caminho_origem
+                )
                 if (
                     linhas_base is not None
                     and linhas_alvo is not None

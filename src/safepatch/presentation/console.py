@@ -6,7 +6,12 @@ from typing import Optional, TextIO, Union
 
 from safepatch.domain.modelos import RastreabilidadeArquivo, RelatorioComparacao
 from safepatch.domain.protocolos import ProtocoloDiferenciador
-from safepatch.infrastructure.diff.motor_diff import MotorDiff
+from safepatch.infrastructure.diff.motor_diff import (
+    MotorDiff,
+    chamar_diferenciador_diff_adicionado,
+    chamar_diferenciador_diff_modificado,
+    chamar_diferenciador_diff_removido,
+)
 from safepatch.shared.formatacao import formatar_diff_colorido
 from safepatch.shared.sanitizacao import sanitizar_texto_console
 
@@ -113,8 +118,15 @@ class RenderizadorConsole:
                     else:
                         linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
                         if linhas_diff is None and self.diferenciador and self.caminho_base and self.caminho_alvo:
-                            linhas_diff = self.diferenciador.diff_modificado(
-                                self.caminho_base, self.caminho_alvo, arq.caminho
+                            linhas_diff = chamar_diferenciador_diff_modificado(
+                                self.diferenciador,
+                                self.caminho_base,
+                                self.caminho_alvo,
+                                arq.caminho,
+                                caminho_interno_base=arq.base.caminho,
+                                caminho_interno_alvo=arq.alvo.caminho,
+                                caminho_origem_base=arq.base.caminho_origem,
+                                caminho_origem_alvo=arq.alvo.caminho_origem,
                             )
                         if linhas_diff is not None:
                             texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
@@ -148,7 +160,12 @@ class RenderizadorConsole:
                     else:
                         linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
                         if linhas_diff is None and self.diferenciador and self.caminho_alvo:
-                            linhas_diff = self.diferenciador.diff_adicionado(self.caminho_alvo, arq.caminho)
+                            linhas_diff = chamar_diferenciador_diff_adicionado(
+                                self.diferenciador,
+                                self.caminho_alvo,
+                                arq.caminho,
+                                caminho_origem=arq.caminho_origem,
+                            )
                         if linhas_diff is not None:
                             texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
                             self._imprimir(texto_diff.rstrip("\n"))
@@ -181,7 +198,12 @@ class RenderizadorConsole:
                     else:
                         linhas_diff = relatorio.diffs_precomputados.get(arq.caminho)
                         if linhas_diff is None and self.diferenciador and self.caminho_base:
-                            linhas_diff = self.diferenciador.diff_removido(self.caminho_base, arq.caminho)
+                            linhas_diff = chamar_diferenciador_diff_removido(
+                                self.diferenciador,
+                                self.caminho_base,
+                                arq.caminho,
+                                caminho_origem=arq.caminho_origem,
+                            )
                         if linhas_diff is not None:
                             texto_diff = formatar_diff_colorido(linhas_diff, self.usar_cores)
                             self._imprimir(texto_diff.rstrip("\n"))

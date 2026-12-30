@@ -283,6 +283,48 @@ def _normalizar_parametros_metodos(codigo: str) -> str:
     return resultado
 
 
+def _remover_comentarios_preservando_strings(
+    codigo: str, preservar_quebras_bloco: bool = False
+) -> str:
+    """Remove comentários /* */ e // em O(n) sem corromper literais de string/char."""
+    saida: List[str] = []
+    n = len(codigo)
+    i = 0
+    while i < n:
+        ch = codigo[i]
+        if ch in ('"', "'"):
+            delim = ch
+            saida.append(ch)
+            i += 1
+            while i < n:
+                c = codigo[i]
+                saida.append(c)
+                if c == "\\" and i + 1 < n:
+                    saida.append(codigo[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if c == delim:
+                    break
+            continue
+        if ch == "/" and i + 1 < n and codigo[i + 1] == "/":
+            i += 2
+            while i < n and codigo[i] not in ("\n", "\r"):
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and codigo[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (codigo[i] == "*" and codigo[i + 1] == "/"):
+                if preservar_quebras_bloco and codigo[i] == "\n":
+                    saida.append("\n")
+                i += 1
+            i += 2 if i + 1 < n else 1
+            continue
+        saida.append(ch)
+        i += 1
+    return "".join(saida)
+
+
 def normalizar_codigo_java(codigo: str) -> str:
     """Normaliza o código-fonte Java removendo comentários e padronizando semântica.
 
@@ -295,11 +337,8 @@ def normalizar_codigo_java(codigo: str) -> str:
     # 1. Remove UTF-8 BOM em qualquer posição
     codigo = codigo.replace("\ufeff", "")
 
-    # 2. Remove comentários de bloco /* ... */ (incluindo Javadoc e cabeçalhos de descompilador)
-    codigo = re.sub(r"/\*.*?\*/", "", codigo, flags=re.DOTALL)
-
-    # 3. Remove comentários de linha // ...
-    codigo = re.sub(r"//.*", "", codigo)
+    # 2 e 3. Remove comentários /* ... */ e // ... preservando strings (ex: URLs)
+    codigo = _remover_comentarios_preservando_strings(codigo, preservar_quebras_bloco=False)
 
     # 4. Remove anotações exclusivas de tempo de compilação sem efeito no bytecode
     codigo = re.sub(r"^\s*@Override\b\s*", "", codigo, flags=re.MULTILINE)
@@ -335,12 +374,10 @@ def normalizar_codigo_java(codigo: str) -> str:
 
 
 def normalizar_linhas_para_diff_java(linhas: List[str]) -> List[str]:
-    """Normaliza ruídos de descompilação CFR mantendo indentação e nomes originais para diff legível."""
+    """Normaliza ruídos de descompilação CFR preservando imports e indentação para diff legível."""
     codigo = "".join(linhas).replace("\ufeff", "")
-    codigo = re.sub(r"/\*.*?\*/", "", codigo, flags=re.DOTALL)
-    codigo = re.sub(r"//.*", "", codigo)
+    codigo = _remover_comentarios_preservando_strings(codigo, preservar_quebras_bloco=True)
     codigo = re.sub(r"^\s*@Override\b\s*", "", codigo, flags=re.MULTILINE)
-    codigo = re.sub(r"^\s*import\s+[\w\.\*]+;\s*$", "", codigo, flags=re.MULTILINE)
     codigo = _decodificar_escapes_unicode(codigo)
     codigo = _normalizar_anotacoes_valor_unico(codigo)
     codigo = _compactar_cabecalhos_multilinhas(codigo)

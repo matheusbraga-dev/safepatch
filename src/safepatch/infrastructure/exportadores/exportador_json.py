@@ -8,7 +8,12 @@ from typing import Any, Dict, Optional, Union
 
 from safepatch.domain.modelos import RelatorioComparacao
 from safepatch.domain.protocolos import ProtocoloDiferenciador, ProtocoloExportador
-from safepatch.infrastructure.diff.motor_diff import MotorDiff
+from safepatch.infrastructure.diff.motor_diff import (
+    MotorDiff,
+    chamar_diferenciador_diff_adicionado,
+    chamar_diferenciador_diff_modificado,
+    chamar_diferenciador_diff_removido,
+)
 from safepatch.infrastructure.sistema_arquivos.escritor_atomico import escrever_arquivo_atomico
 
 CaminhoPath = Union[str, Path]
@@ -61,7 +66,14 @@ class ExportadorJSON(ProtocoloExportador):
             if incluir_diff and diff_motor and caminho_alvo:
                 linhas_pre = relatorio.diffs_precomputados.get(a.caminho)
                 item["diff"] = "".join(
-                    linhas_pre if linhas_pre is not None else diff_motor.diff_adicionado(caminho_alvo, a.caminho)
+                    linhas_pre
+                    if linhas_pre is not None
+                    else chamar_diferenciador_diff_adicionado(
+                        diff_motor,
+                        caminho_alvo,
+                        a.caminho,
+                        caminho_origem=a.caminho_origem,
+                    )
                 )
             commits_arq = relatorio.commits_por_arquivo.get(a.caminho)
             if commits_arq:
@@ -87,7 +99,14 @@ class ExportadorJSON(ProtocoloExportador):
             if incluir_diff and diff_motor and caminho_base:
                 linhas_pre = relatorio.diffs_precomputados.get(r.caminho)
                 item["diff"] = "".join(
-                    linhas_pre if linhas_pre is not None else diff_motor.diff_removido(caminho_base, r.caminho)
+                    linhas_pre
+                    if linhas_pre is not None
+                    else chamar_diferenciador_diff_removido(
+                        diff_motor,
+                        caminho_base,
+                        r.caminho,
+                        caminho_origem=r.caminho_origem,
+                    )
                 )
             commits_arq = relatorio.commits_por_arquivo.get(r.caminho)
             if commits_arq:
@@ -122,7 +141,16 @@ class ExportadorJSON(ProtocoloExportador):
             if incluir_diff and diff_motor and caminho_base and caminho_alvo:
                 linhas_diff = relatorio.diffs_precomputados.get(m.caminho)
                 if linhas_diff is None:
-                    linhas_diff = diff_motor.diff_modificado(caminho_base, caminho_alvo, m.caminho)
+                    linhas_diff = chamar_diferenciador_diff_modificado(
+                        diff_motor,
+                        caminho_base,
+                        caminho_alvo,
+                        m.caminho,
+                        caminho_interno_base=m.base.caminho,
+                        caminho_interno_alvo=m.alvo.caminho,
+                        caminho_origem_base=m.base.caminho_origem,
+                        caminho_origem_alvo=m.alvo.caminho_origem,
+                    )
                 item["diff"] = "".join(linhas_diff)
             commits_arq = relatorio.commits_por_arquivo.get(m.caminho)
             if commits_arq:

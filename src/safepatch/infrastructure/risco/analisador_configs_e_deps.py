@@ -17,6 +17,7 @@ from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import (
     ler_entrada_zip_segura,
     validar_caminho_interno_zip,
 )
+from safepatch.shared.sanitizacao import mascarar_uri_ssh
 
 CaminhoPath = Union[str, Path]
 
@@ -30,6 +31,9 @@ _MAX_ORCAMENTO_TOTAL_JARS = 256 * 1024 * 1024
 _MAX_POM_PROPS_POR_JAR = 64
 
 _REGEX_JAR_VERSAO = re.compile(r"^(.+?)-(\d+(?:\.\d+)*(?:[-._][A-Za-z0-9._-]+)?)$")
+_REGEX_BLOCO_ESCALAR_YAML = re.compile(r"^[|>][+-]?\d*(?:\s+#.*)?$")
+_MAX_NOME_ARTEFATO_JAR = 512
+_MAX_DETALHE_CONFIG = 240
 
 
 class _ConfigInvalidaError(Exception):
@@ -93,13 +97,12 @@ def extrair_chaves_properties(texto: str) -> Dict[str, str]:
                 break
             j += 1
 
-        if pos_sep != -1:
-            chave = completa[:pos_sep].strip()
-            valor = completa[pos_sep + 1 :].strip()
-        else:
-            partes = completa.split(None, 1)
-            chave = partes[0].strip() if partes else ""
-            valor = partes[1].strip() if len(partes) > 1 else ""
+        if pos_sep == -1:
+            i += 1
+            continue
+
+        chave = completa[:pos_sep].strip()
+        valor = completa[pos_sep + 1 :].strip()
 
         if chave:
             chaves[chave] = _digest_efemero(valor)
@@ -115,17 +118,42 @@ def extrair_chaves_yaml(texto: str) -> Dict[str, str]:
 
     chaves: Dict[str, str] = {}
     pilha: List[Tuple[int, str]] = []
+    bloco_chave: Optional[str] = None
+    bloco_indent: int = -1
+    bloco_cabecalho: str = ""
+    bloco_linhas: List[str] = []
+
+    def _fechar_bloco_escalar() -> None:
+        nonlocal bloco_chave, bloco_indent, bloco_cabecalho, bloco_linhas
+        if bloco_chave is not None:
+            chaves[bloco_chave] = _digest_efemero(
+                bloco_cabecalho + "\n" + "\n".join(bloco_linhas)
+            )
+            bloco_chave = None
+            bloco_indent = -1
+            bloco_cabecalho = ""
+            bloco_linhas = []
 
     for num_linha, linha_raw in enumerate(texto.splitlines(), start=1):
         if len(linha_raw) > _MAX_CHARS_LINHA:
             raise _ConfigInvalidaError("linha_muito_longa", linha=num_linha)
+
+        indent = len(linha_raw) - len(linha_raw.lstrip(" "))
+        if bloco_chave is not None:
+            if not linha_raw.strip():
+                bloco_linhas.append("")
+                continue
+            if indent > bloco_indent:
+                bloco_linhas.append(linha_raw)
+                continue
+            _fechar_bloco_escalar()
+
         if not linha_raw.strip() or linha_raw.lstrip().startswith("#"):
             continue
         if linha_raw.strip() in ("---", "..."):
             pilha.clear()
             continue
 
-        indent = len(linha_raw) - len(linha_raw.lstrip(" "))
         if "\t" in linha_raw[:indent]:
             raise _ConfigInvalidaError("tabulacao_invalida_yaml", linha=num_linha)
 
@@ -133,24 +161,30 @@ def extrair_chaves_yaml(texto: str) -> Dict[str, str]:
         if conteudo.startswith("- "):
             conteudo = conteudo[2:].lstrip()
 
-        # Encontra ':' fora de aspas
+        # Encontra ':' fora de aspas tratando escapes \" corretamente
         em_aspas: Optional[str] = None
         pos_dois_pontos = -1
-        for idx, ch in enumerate(conteudo):
+        idx = 0
+        tam_conteudo = len(conteudo)
+        while idx < tam_conteudo:
+            ch = conteudo[idx]
             if em_aspas:
                 if ch == "\\" and em_aspas == '"':
+                    idx += 2
                     continue
                 if ch == em_aspas:
                     em_aspas = None
+                idx += 1
                 continue
             if ch in ('"', "'"):
                 em_aspas = ch
             elif ch == "#" and (idx == 0 or conteudo[idx - 1].isspace()):
                 conteudo = conteudo[:idx].rstrip()
                 break
-            elif ch == ":" and (idx + 1 == len(conteudo) or conteudo[idx + 1].isspace()):
+            elif ch == ":" and (idx + 1 == tam_conteudo or conteudo[idx + 1].isspace()):
                 pos_dois_pontos = idx
                 break
+            idx += 1
 
         if pos_dois_pontos <= 0:
             continue
@@ -171,7 +205,13 @@ def extrair_chaves_yaml(texto: str) -> Dict[str, str]:
         caminho_chave = ".".join(item[1] for item in pilha if item[1])
         if caminho_chave:
             chaves[caminho_chave] = _digest_efemero(valor_bruto)
+            if _REGEX_BLOCO_ESCALAR_YAML.match(valor_bruto):
+                bloco_chave = caminho_chave
+                bloco_indent = indent
+                bloco_cabecalho = valor_bruto
+                bloco_linhas = []
 
+    _fechar_bloco_escalar()
     return chaves
 
 
@@ -262,38 +302,42 @@ def comparar_configs_sem_segredos(
         k for k in (set(mapa_base.keys()) & set(mapa_alvo.keys())) if mapa_base[k] != mapa_alvo[k]
     )
 
+    def _formatar_resumo_chaves(lista_chaves: Sequence[str]) -> str:
+        resumo = ", ".join(lista_chaves[:8]) + (" ..." if len(lista_chaves) > 8 else "")
+        mascarado = mascarar_uri_ssh(f"Chaves: {resumo}")
+        if len(mascarado) > _MAX_DETALHE_CONFIG:
+            return mascarado[: _MAX_DETALHE_CONFIG - 3] + "..."
+        return mascarado
+
     achados: List[AchadoRisco] = []
     if chaves_removidas:
-        resumo = ", ".join(chaves_removidas[:8]) + (" ..." if len(chaves_removidas) > 8 else "")
         achados.append(
             AchadoRisco(
                 caminho=caminho,
                 nivel="alto",
                 categoria="config",
                 titulo=f"{len(chaves_removidas)} chave(s) de configuração removida(s)",
-                detalhe=f"Chaves: {resumo}",
+                detalhe=_formatar_resumo_chaves(chaves_removidas),
             )
         )
     if chaves_modificadas:
-        resumo = ", ".join(chaves_modificadas[:8]) + (" ..." if len(chaves_modificadas) > 8 else "")
         achados.append(
             AchadoRisco(
                 caminho=caminho,
                 nivel="medio",
                 categoria="config",
                 titulo=f"{len(chaves_modificadas)} chave(s) de configuração alterada(s)",
-                detalhe=f"Chaves: {resumo}",
+                detalhe=_formatar_resumo_chaves(chaves_modificadas),
             )
         )
     if chaves_adicionadas:
-        resumo = ", ".join(chaves_adicionadas[:8]) + (" ..." if len(chaves_adicionadas) > 8 else "")
         achados.append(
             AchadoRisco(
                 caminho=caminho,
                 nivel="baixo",
                 categoria="config",
                 titulo=f"{len(chaves_adicionadas)} chave(s) de configuração adicionada(s)",
-                detalhe=f"Chaves: {resumo}",
+                detalhe=_formatar_resumo_chaves(chaves_adicionadas),
             )
         )
 
@@ -317,6 +361,8 @@ def _parsear_nome_artefato_jar(caminho: str) -> Tuple[str, Optional[str]]:
     """Extrai (nome_artefato, versao) a partir do nome do arquivo JAR."""
     nome_arquivo = caminho.replace("\\", "/").rsplit("/", 1)[-1]
     base = nome_arquivo[:-4] if nome_arquivo.lower().endswith(".jar") else nome_arquivo
+    if len(base) > _MAX_NOME_ARTEFATO_JAR:
+        return base[:_MAX_NOME_ARTEFATO_JAR], None
     m = _REGEX_JAR_VERSAO.match(base)
     if m:
         return m.group(1), m.group(2)
@@ -640,7 +686,7 @@ def analisar_dependencias_aninhadas(
         dep = DependenciaAlteradaInfo(
             nome_artefato=aid_a,
             status="adicionada",
-            nivel_risco="baixo",
+            nivel_risco="medio",
             caminho_alvo=cam_a,
             versao_alvo=ver_a,
             group_id=gid_a,
@@ -649,7 +695,7 @@ def analisar_dependencias_aninhadas(
         achados.append(
             AchadoRisco(
                 caminho=cam_a,
-                nivel="baixo",
+                nivel="medio",
                 categoria="dependencia",
                 titulo=f"Dependência adicionada: {aid_a}",
                 detalhe=f"Versão: {ver_a or 'desconhecida'}",

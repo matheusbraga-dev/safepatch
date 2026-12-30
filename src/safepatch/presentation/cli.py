@@ -205,7 +205,7 @@ def _adicionar_opcoes_comparacao(alvo: argparse._ActionsContainer, incluir_base_
         "--analyze-risk",
         action="store_true",
         dest="analisar_risco",
-        help="Ativa análise profunda de contratos/breaking changes Java mesmo sem --diff",
+        help="Mantida por compatibilidade (análise profunda de risco já ativa por padrão; use --sem-risco para desativar)",
     )
     alvo.add_argument(
         "--sem-risco",

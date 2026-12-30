@@ -9,7 +9,7 @@ Uma ferramenta de linha de comando (CLI) em Python de alta performance para insp
 
 Zero dependências externas: construída exclusivamente com a **biblioteca padrão do Python**.
 
-> 🌐 **Site Oficial & Documentação (`v1.9.2`):** [safepatch.matheusbraga.dev](https://safepatch.matheusbraga.dev/) · [Documentação Completa](https://safepatch.matheusbraga.dev/docs/) · [Changelog](https://safepatch.matheusbraga.dev/changelog/) · [PyPI](https://pypi.org/project/safepatch/)
+> 🌐 **Site Oficial & Documentação (`v1.9.3`):** [safepatch.matheusbraga.dev](https://safepatch.matheusbraga.dev/) · [Documentação Completa](https://safepatch.matheusbraga.dev/docs/) · [Changelog](https://safepatch.matheusbraga.dev/changelog/) · [PyPI](https://pypi.org/project/safepatch/)
 
 ---
 
@@ -36,7 +36,7 @@ Zero dependências externas: construída exclusivamente com a **biblioteca padr�
   * No Windows, define automaticamente o atributo de sistema de arquivo oculto. Consulta rápida via `--listar-auditoria`.
 * 💡 **Comparação Direta com Código-Fonte (`.java` vs `.class`) e Fat JARs (`BOOT-INF` / `WEB-INF`)**: Audite alterações feitas na sua IDE diretamente contra o `.jar`/`.war` de produção **sem precisar compilar ou rodar build** (`mvn package`, `gradle build`). O SafePatch pareia automaticamente pacotes Spring Boot/WAR (`BOOT-INF/classes/`, `WEB-INF/classes/`), suprime ruídos do descompilador e gera o diff limpo do que mudou em qualquer direção (`.jar` ↔ `.java`).
 * 🔀 **Correlação Exata e Rastreabilidade por Linha no Git (`--com-commits`, `--commits-por-linha`)**: Cruza arquivos modificados, adicionados e **removidos** com o histórico Git (`git blame`, `git log -p --follow` e `-S`), identificando **quem introduziu, modificou ou removeu cada trecho** — inclusive o commit que originalmente introduziu linhas removidas — além de links para o **Commit** e **Merge/Pull Request** (GitLab, GitHub, Bitbucket e Azure DevOps) no HTML, JSON, Markdown, Console e servidor MCP.
-* 🚦 **Análise de Risco e Impacto de Patch (`--analisar-risco`, `--falhar-em-risco`)**: Classifica mudanças em `CRÍTICO`, `ALTO`, `MÉDIO` e `BAIXO` detectando **breaking changes de contratos Java** (métodos/construtores/campos públicos removidos ou alterados, redução de visibilidade, interfaces removidas), **dependências aninhadas** (`BOOT-INF/lib/*.jar`, `WEB-INF/lib/*.jar` com *major/minor/patch bump*) e arquivos sensíveis (migrations SQL, certificados, scripts e alterações de chaves em `.properties`/`.yml`/`*.xml` sem expor segredos).
+* 🚦 **Análise de Risco e Impacto de Patch (ativa por padrão salvo `--sem-risco`; `--falhar-em-risco`)**: Executa análise profunda automaticamente por padrão e classifica mudanças em `CRÍTICO`, `ALTO`, `MÉDIO` e `BAIXO`, detectando **novos `import`s fora de `java.*` como `CRÍTICO`**, **anotações DI/runtime (`ALTO`)**, **classes `.class`/`.java` adicionadas**, **volume de adições úteis**, **breaking changes de contratos Java** (métodos/construtores/campos `public`/`protected` removidos ou alterados, redução de visibilidade, interfaces removidas), **dependências aninhadas** (`BOOT-INF/lib/*.jar`, `WEB-INF/lib/*.jar` com *major/minor/patch bump* e adições) e arquivos sensíveis (migrations SQL, certificados, scripts e alterações de chaves em `.properties`/`.yml`/`*.xml` *key-only* sem expor segredos).
 * 🧩 **Servidor MCP Integrado para IDEs e Agentes (`safepatch[mcp]`)**: Expõe ferramentas nativas para Antigravity, Cursor, VS Code e Claude Desktop compararem artefatos com fontes locais, gerarem relatórios e rastrearem commits via `git blame`.
 * 🌐 **Interface Web Local Zero-Dependências (`safepatch ui`)**: Workspace interativo no navegador em `127.0.0.1` (100% biblioteca padrão do Python) reunindo comparador com progresso em tempo real, navegador de arquivos Local + SSH, inspetor *lazy* de diffs/risco/Git Blame, trilha de auditoria e publicação SSH com modal de confirmação SHA-256.
 * 📁 **Suporte Híbrido a Pacotes, Pastas e Fontes**: Aceita arquivos `.jar`, `.war`, `.zip`, **pastas compiladas** (`target/classes`), **pastas de código-fonte** (`src/main/java`, `.`) ou arquivos `.java` individuais.
@@ -101,7 +101,7 @@ python -m unittest discover tests
 ### Atalhos por Subcomandos (Recomendado)
 
 ```bash
-safepatch --version                                  # exibe safepatch 1.9.2
+safepatch --version                                  # exibe safepatch 1.9.3
 safepatch ui                                         # inicia a Web UI local em 127.0.0.1
 safepatch comparar app-v1.jar app-v2.jar -d          # ou: safepatch compare ...
 safepatch remoto listar deploy@servidor:/opt/app     # ou: safepatch remote list ...
@@ -497,7 +497,7 @@ safepatch ui --sem-navegador
 ```
 
 **Recursos disponíveis na Web UI:**
-* **Comparador e Risco em Tempo Real**: acompanha progresso via streaming, exibe Painel Executivo de Risco, dependências aninhadas, commits/MRs e gera o diff + *Git Blame* sob demanda ao clicar em cada arquivo, com botões para download em **HTML**, **JSON** e **Markdown**.
+* **Comparador, Git e Risco em Tempo Real**: acompanha progresso via streaming, traz controles visíveis na área principal para `--com-commits`, navegador local de pasta **Procurar Pasta** para `--repo-git` (restrito ao disco local e diretórios) e *toggle* unificado de Análise de Risco; exibe Painel Executivo de Risco, dependências aninhadas, commits/MRs e inspetor *lazy* em paridade com o `ExportadorHTML` (grid `.diff-blame-grid` de 4 colunas com numeração Base/Alvo, agrupamento `.blame-cont`, legenda `+`/`~`/`-`, popover enriquecido e temas escuro/claro), com botões para download em **HTML**, **JSON** e **Markdown**.
 * **Navegador Visual Local + SSH**: navegue pastas do disco local ou servidores SSH visualmente para selecionar pacotes e diretórios sem digitar caminhos longos.
 * **Publicação Segura (`--publicar`)**: etapa prévia de revisão (*preview* com SHA-256 local e risco da sessão) antes do envio via SSH com backup `.bak` e verificação pós-deploy.
 * **Auditoria**: tabela filtrável do histórico `~/.safepatch/.auditoria.jsonl`.
@@ -532,7 +532,7 @@ safepatch ui --sem-navegador
 | `--commits-por-linha` | `--line-commits` | `flag` | Ativa rastreabilidade linha a linha também em Markdown e Console (implica `--com-commits`). |
 | `--sem-commits-por-linha` | `--no-line-commits` | `flag` | Desativa rastreabilidade por linha inclusive nos relatórios HTML e JSON. |
 | `--url-repo-git` | `--git-repo-url` | `string` | URL web base do repositório Git para montar links de commits e MRs (sobrescreve `origin`). |
-| `--analisar-risco` | `--analyze-risk` | `flag` | Ativa análise profunda de contratos/breaking changes Java mesmo sem `--diff`. |
+| `--analisar-risco` | `--analyze-risk` | `flag` | Mantida por compatibilidade (análise profunda de risco já ativa por padrão; use `--sem-risco` para desativar). |
 | `--sem-risco` | `--no-risk` | `flag` | Desativa completamente a análise de risco e impacto. |
 | `--falhar-em-risco` | `--fail-on-risk` | `string` | Encerra com código `2` se o risco geral atingir o nível (`baixo`, `medio`, `alto`, `critico`). |
 | `--chave-ssh` | `--ssh-key` | `string` | Caminho para a chave privada SSH (`~/.ssh/id_rsa`, `.pem`). |
@@ -561,7 +561,7 @@ safepatch ui --sem-navegador
 
 ```text
 cli/
-├── pyproject.toml                     # Metadados e configuração de build (setuptools, v1.9.2)
+├── pyproject.toml                     # Metadados e configuração de build (setuptools, v1.9.3)
 ├── README.md                          # Documentação da ferramenta
 ├── CHANGELOG.md                       # Histórico de lançamentos e versões
 ├── LICENSE                            # Termos da licença de código aberto MIT
@@ -623,7 +623,7 @@ cli/
 │       └── bin/                       # Binários embutidos
 │           └── cfr.jar                # Descompilador CFR
 │
-└── tests/                             # Suíte de testes automatizados (225 testes)
+└── tests/                             # Suíte de testes automatizados (237 testes)
     ├── __init__.py
     ├── helpers.py                     # Fixtures e geradores temporários
     ├── unit/                          # Testes unitários (auditoria, remoto, navegador, etc.)

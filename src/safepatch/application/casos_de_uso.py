@@ -5,7 +5,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from safepatch.application.dtos import ParametrosComparacao
 from safepatch.config.configuracoes import CONFIGURACOES_PADRAO
@@ -29,7 +29,13 @@ from safepatch.domain.protocolos import (
 )
 from safepatch.infrastructure.auditoria.gravador_auditoria import GravadorAuditoriaJSONL
 from safepatch.infrastructure.comparacao.comparador_conjuntos import ComparadorPacotesConjuntos
-from safepatch.infrastructure.diff.motor_diff import MotorDiff
+from safepatch.infrastructure.diff.motor_diff import (
+    MotorDiff,
+    chamar_diferenciador_diff_adicionado,
+    chamar_diferenciador_diff_modificado,
+    chamar_diferenciador_diff_removido,
+    chamar_diferenciador_obter_linhas,
+)
 from safepatch.infrastructure.exportadores.exportador_html import ExportadorHTML
 from safepatch.infrastructure.exportadores.exportador_json import ExportadorJSON
 from safepatch.infrastructure.exportadores.exportador_markdown import ExportadorMarkdown
@@ -47,6 +53,9 @@ from safepatch.shared.normalizador_java import (
 from safepatch.shared.sanitizacao import mascarar_uri_ssh
 
 CaminhoPath = Union[str, Path]
+_MAX_DIFF_PRECOMP_ENTRADA_BYTES = 2 * 1024 * 1024
+_MAX_DIFF_PRECOMP_TOTAL_BYTES = 32 * 1024 * 1024
+_MAX_CLASSES_PRE_AQUECIMENTO = 250
 
 
 class CompararPacotesCasoDeUso:
@@ -225,35 +234,65 @@ class CompararPacotesCasoDeUso:
                             pre_aquecer(base_path, [r.caminho for r in relatorio.removidos if not r.eh_fonte_java])
 
                     diffs_git: Dict[str, Sequence[str]] = {}
+                    bytes_precomp = 0
+
+                    def _armazenar_diff_precomputado(chave: str, linhas_d: Sequence[str]) -> None:
+                        nonlocal bytes_precomp
+                        lista = list(linhas_d)
+                        if parametros.incluir_diff:
+                            relatorio.diffs_precomputados[chave] = lista
+                            return
+                        tam_est = sum(len(ln.encode("utf-8", errors="replace")) for ln in lista)
+                        if (
+                            tam_est <= _MAX_DIFF_PRECOMP_ENTRADA_BYTES
+                            and bytes_precomp + tam_est <= _MAX_DIFF_PRECOMP_TOTAL_BYTES
+                        ):
+                            relatorio.diffs_precomputados[chave] = lista
+                            bytes_precomp += tam_est
+
                     for m in relatorio.modificados:
                         if m.caminho in relatorio.diffs_precomputados:
                             diffs_git[m.caminho] = relatorio.diffs_precomputados[m.caminho]
                         else:
-                            diff_linhas = self.motor_diff.diff_modificado(
-                                base_path, alvo_path, m.caminho
+                            diff_linhas = chamar_diferenciador_diff_modificado(
+                                self.motor_diff,
+                                base_path,
+                                alvo_path,
+                                m.caminho,
+                                caminho_interno_base=m.base.caminho,
+                                caminho_interno_alvo=m.alvo.caminho,
+                                caminho_origem_base=m.base.caminho_origem,
+                                caminho_origem_alvo=m.alvo.caminho_origem,
                             )
                             diffs_git[m.caminho] = diff_linhas
-                            if parametros.incluir_diff:
-                                relatorio.diffs_precomputados[m.caminho] = diff_linhas
+                            _armazenar_diff_precomputado(m.caminho, diff_linhas)
 
                     if precisa_linhas:
                         for a in relatorio.adicionados:
                             if a.caminho in relatorio.diffs_precomputados:
                                 diffs_git[a.caminho] = relatorio.diffs_precomputados[a.caminho]
                             else:
-                                diff_linhas = self.motor_diff.diff_adicionado(alvo_path, a.caminho)
+                                diff_linhas = chamar_diferenciador_diff_adicionado(
+                                    self.motor_diff,
+                                    alvo_path,
+                                    a.caminho,
+                                    caminho_origem=a.caminho_origem,
+                                )
                                 diffs_git[a.caminho] = diff_linhas
-                                if parametros.incluir_diff:
-                                    relatorio.diffs_precomputados[a.caminho] = diff_linhas
+                                _armazenar_diff_precomputado(a.caminho, diff_linhas)
 
                         for r in relatorio.removidos:
                             if r.caminho in relatorio.diffs_precomputados:
                                 diffs_git[r.caminho] = relatorio.diffs_precomputados[r.caminho]
                             else:
-                                diff_linhas = self.motor_diff.diff_removido(base_path, r.caminho)
+                                diff_linhas = chamar_diferenciador_diff_removido(
+                                    self.motor_diff,
+                                    base_path,
+                                    r.caminho,
+                                    caminho_origem=r.caminho_origem,
+                                )
                                 diffs_git[r.caminho] = diff_linhas
-                                if parametros.incluir_diff:
-                                    relatorio.diffs_precomputados[r.caminho] = diff_linhas
+                                _armazenar_diff_precomputado(r.caminho, diff_linhas)
 
                     kwargs_git: Dict[str, Any] = {
                         "caminhos": caminhos_git,
@@ -277,45 +316,63 @@ class CompararPacotesCasoDeUso:
                         kwargs_git["url_repo"] = parametros.url_repo_git
                     if aceita_kwargs_git or "incluir_linhas" in sig_git:
                         kwargs_git["incluir_linhas"] = precisa_linhas
+                    if (
+                        (aceita_kwargs_git or "raiz_confinada" in sig_git)
+                        and parametros.raiz_local_confinada is not None
+                    ):
+                        kwargs_git["raiz_confinada"] = parametros.raiz_local_confinada
 
                     relatorio.commits_por_arquivo.update(
                         self.rastreador_git.obter_commits_arquivos(**kwargs_git)
                     )
 
-                # 3c. Análise de Risco e Impacto (estrutural nativa; profunda quando habilitada)
+                # 3c. Análise de Risco e Impacto (análise profunda ativa sempre que risco não estiver desativado)
                 if not parametros.desativar_risco:
-                    analise_profunda = bool(
-                        parametros.analisar_risco
-                        or parametros.nivel_falha_risco
-                        or parametros.incluir_diff
-                        or any(
-                            m.base.eh_fonte_java or m.alvo.eh_fonte_java
-                            for m in relatorio.modificados
+                    analise_profunda = True
+                    pre_aquecer = getattr(self.motor_diff, "pre_aquecer_descompilacao", None)
+                    if callable(pre_aquecer) and (relatorio.modificados or relatorio.adicionados):
+                        limite_arq_pre = 2 * 1024 * 1024
+                        orcamento_pre = 32 * 1024 * 1024
+
+                        def _selecionar_pre(infos: Sequence[Any], max_qtd: int, orc_rest: int) -> Tuple[List[str], int]:
+                            caminhos_sel: List[str] = []
+                            usado = 0
+                            for info in infos:
+                                if len(caminhos_sel) >= max_qtd:
+                                    break
+                                if (
+                                    info.eh_fonte_java
+                                    or not info.caminho.endswith(".class")
+                                    or "/lib/" in f"/{info.caminho.lower()}"
+                                    or info.tamanho_bytes > limite_arq_pre
+                                ):
+                                    continue
+                                if usado + info.tamanho_bytes > orc_rest:
+                                    continue
+                                caminhos_sel.append(info.caminho)
+                                usado += info.tamanho_bytes
+                            return caminhos_sel, orc_rest - usado
+
+                        classes_mod_base, _ = _selecionar_pre(
+                            [m.base for m in relatorio.modificados],
+                            _MAX_CLASSES_PRE_AQUECIMENTO,
+                            orcamento_pre,
                         )
-                    )
-                    if analise_profunda and relatorio.modificados:
-                        pre_aquecer = getattr(self.motor_diff, "pre_aquecer_descompilacao", None)
-                        if callable(pre_aquecer):
-                            pre_aquecer(
-                                base_path,
-                                [
-                                    m.base.caminho
-                                    for m in relatorio.modificados
-                                    if not m.base.eh_fonte_java
-                                    and m.base.caminho.endswith(".class")
-                                    and "/lib/" not in f"/{m.base.caminho.lower()}"
-                                ],
-                            )
-                            pre_aquecer(
-                                alvo_path,
-                                [
-                                    m.alvo.caminho
-                                    for m in relatorio.modificados
-                                    if not m.alvo.eh_fonte_java
-                                    and m.alvo.caminho.endswith(".class")
-                                    and "/lib/" not in f"/{m.alvo.caminho.lower()}"
-                                ],
-                            )
+                        classes_mod_alvo, orc_rest_alvo = _selecionar_pre(
+                            [m.alvo for m in relatorio.modificados],
+                            _MAX_CLASSES_PRE_AQUECIMENTO,
+                            orcamento_pre,
+                        )
+                        restante_pre = max(0, _MAX_CLASSES_PRE_AQUECIMENTO - len(classes_mod_alvo))
+                        classes_add_alvo, _ = _selecionar_pre(
+                            relatorio.adicionados,
+                            restante_pre,
+                            orc_rest_alvo,
+                        )
+                        if classes_mod_base:
+                            pre_aquecer(base_path, classes_mod_base)
+                        if classes_mod_alvo or classes_add_alvo:
+                            pre_aquecer(alvo_path, classes_mod_alvo + classes_add_alvo)
                     self._notificar_etapa("risco", 86.0, "Avaliando risco e impacto do patch...")
                     relatorio.risco = self.analisador_risco.analisar(
                         relatorio,
@@ -387,18 +444,31 @@ class CompararPacotesCasoDeUso:
                 ):
                     for m in relatorio.modificados:
                         if m.caminho not in relatorio.diffs_precomputados:
-                            relatorio.diffs_precomputados[m.caminho] = self.motor_diff.diff_modificado(
-                                base_path, alvo_path, m.caminho
+                            relatorio.diffs_precomputados[m.caminho] = chamar_diferenciador_diff_modificado(
+                                self.motor_diff,
+                                base_path,
+                                alvo_path,
+                                m.caminho,
+                                caminho_interno_base=m.base.caminho,
+                                caminho_interno_alvo=m.alvo.caminho,
+                                caminho_origem_base=m.base.caminho_origem,
+                                caminho_origem_alvo=m.alvo.caminho_origem,
                             )
                     for a in relatorio.adicionados:
                         if a.caminho not in relatorio.diffs_precomputados:
-                            relatorio.diffs_precomputados[a.caminho] = self.motor_diff.diff_adicionado(
-                                alvo_path, a.caminho
+                            relatorio.diffs_precomputados[a.caminho] = chamar_diferenciador_diff_adicionado(
+                                self.motor_diff,
+                                alvo_path,
+                                a.caminho,
+                                caminho_origem=a.caminho_origem,
                             )
                     for r in relatorio.removidos:
                         if r.caminho not in relatorio.diffs_precomputados:
-                            relatorio.diffs_precomputados[r.caminho] = self.motor_diff.diff_removido(
-                                base_path, r.caminho
+                            relatorio.diffs_precomputados[r.caminho] = chamar_diferenciador_diff_removido(
+                                self.motor_diff,
+                                base_path,
+                                r.caminho,
+                                caminho_origem=r.caminho_origem,
                             )
 
                 self._notificar_etapa("concluido", 100.0, "Comparação concluída com sucesso.")
@@ -502,8 +572,18 @@ class CompararPacotesCasoDeUso:
                     arq_alvo = inventario_alvo[candidato_alvo]
                     eh_igual = arq_base.hash_sha256 == arq_alvo.hash_sha256
                     if not eh_igual and (arq_base.eh_fonte_java or arq_alvo.eh_fonte_java):
-                        linhas_b = self.motor_diff.obter_linhas(base_path, candidato_base)
-                        linhas_a = self.motor_diff.obter_linhas(alvo_path, candidato_alvo)
+                        linhas_b = chamar_diferenciador_obter_linhas(
+                            self.motor_diff,
+                            base_path,
+                            candidato_base,
+                            caminho_origem=arq_base.caminho_origem,
+                        )
+                        linhas_a = chamar_diferenciador_obter_linhas(
+                            self.motor_diff,
+                            alvo_path,
+                            candidato_alvo,
+                            caminho_origem=arq_alvo.caminho_origem,
+                        )
                         if linhas_b is not None and linhas_a is not None:
                             eh_igual = sao_codigos_java_equivalentes("".join(linhas_b), "".join(linhas_a))
                     if eh_igual:
@@ -514,7 +594,16 @@ class CompararPacotesCasoDeUso:
                             "linhas": [],
                         }
                     else:
-                        linhas = self.motor_diff.diff_modificado(base_path, alvo_path, caminho_resolvido)
+                        linhas = chamar_diferenciador_diff_modificado(
+                            self.motor_diff,
+                            base_path,
+                            alvo_path,
+                            caminho_resolvido,
+                            caminho_interno_base=arq_base.caminho,
+                            caminho_interno_alvo=arq_alvo.caminho,
+                            caminho_origem_base=arq_base.caminho_origem,
+                            caminho_origem_alvo=arq_alvo.caminho_origem,
+                        )
                         resultado = {
                             "caminho": caminho_resolvido,
                             "status": "modificado",
@@ -522,7 +611,13 @@ class CompararPacotesCasoDeUso:
                             "linhas": linhas,
                         }
                 elif candidato_alvo:
-                    linhas = self.motor_diff.diff_adicionado(alvo_path, candidato_alvo)
+                    arq_alvo = inventario_alvo[candidato_alvo]
+                    linhas = chamar_diferenciador_diff_adicionado(
+                        self.motor_diff,
+                        alvo_path,
+                        candidato_alvo,
+                        caminho_origem=arq_alvo.caminho_origem,
+                    )
                     resultado = {
                         "caminho": candidato_alvo,
                         "status": "adicionado",
@@ -531,7 +626,13 @@ class CompararPacotesCasoDeUso:
                     }
                 else:
                     assert candidato_base is not None
-                    linhas = self.motor_diff.diff_removido(base_path, candidato_base)
+                    arq_base = inventario_base[candidato_base]
+                    linhas = chamar_diferenciador_diff_removido(
+                        self.motor_diff,
+                        base_path,
+                        candidato_base,
+                        caminho_origem=arq_base.caminho_origem,
+                    )
                     resultado = {
                         "caminho": candidato_base,
                         "status": "removido",
@@ -604,7 +705,11 @@ class ListarLocalCasoDeUso:
         if caminho_dir is None or not str(caminho_dir).strip():
             alvo = self.raiz_confinada or Path.cwd().resolve()
         else:
-            alvo = Path(caminho_dir).expanduser().resolve()
+            cand_dir = Path(caminho_dir).expanduser()
+            if self.raiz_confinada is not None and not cand_dir.is_absolute():
+                alvo = (self.raiz_confinada / cand_dir).resolve()
+            else:
+                alvo = cand_dir.resolve()
 
         if self.raiz_confinada is not None and not caminho_dentro_da_raiz(self.raiz_confinada, alvo):
             raise PacoteInvalidoError(f"Caminho fora da raiz permitida: '{alvo}'.")

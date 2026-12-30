@@ -13,6 +13,8 @@
     arquivoSelecionado: null,
     navTargetId: null,
     navModo: "local",
+    navLocalOnly: false,
+    navOnlyDirs: false,
     navLocalAtual: "",
     navLocalPai: null,
     navSshBaseUri: "",
@@ -56,12 +58,27 @@
 
   function urlSegura(url) {
     if (!url || typeof url !== "string") return "";
+    const txt = url.trim();
+    if (!txt || /[\x00-\x1f\x7f]/.test(txt)) return "";
     try {
-      const u = new URL(url);
-      return u.protocol === "http:" || u.protocol === "https:" ? u.href : "";
+      const u = new URL(txt);
+      if ((u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password) {
+        return u.href;
+      }
+      return "";
     } catch (_) {
       return "";
     }
+  }
+
+  function nivelRiscoSeguro(nivel) {
+    const k = String(nivel || "").toLowerCase();
+    return ["critico", "alto", "medio", "baixo", "nenhum"].includes(k) ? k : "baixo";
+  }
+
+  function obterCommitSeguro(commitsMapa, chave) {
+    if (!commitsMapa || !chave || typeof chave !== "string") return null;
+    return Object.prototype.hasOwnProperty.call(commitsMapa, chave) ? commitsMapa[chave] : null;
   }
 
   function criarLinkSeguro(texto, url) {
@@ -265,13 +282,15 @@
     progBar.style.width = "4%";
 
     try {
-      const semRisco = document.getElementById("cmp-sem-risco").checked;
+      const analisarRiscoEl = document.getElementById("cmp-analise-risco");
+      const semRiscoEl = document.getElementById("cmp-sem-risco");
+      const semRisco = (semRiscoEl ? semRiscoEl.checked : false) || (analisarRiscoEl ? !analisarRiscoEl.checked : false);
       const resp = await apiPost("/api/comparar", {
         caminho_base: caminhoBase,
         caminho_alvo: caminhoAlvo,
         filtros: listaPorVirgula(document.getElementById("cmp-filtros").value),
         ignorar: listaPorVirgula(document.getElementById("cmp-ignorar").value),
-        analisar_risco: !semRisco && document.getElementById("cmp-analise-risco").checked,
+        analisar_risco: !semRisco,
         desativar_risco: semRisco,
         incluir_commits: document.getElementById("cmp-com-commits").checked,
         desativar_commits_por_linha: document.getElementById("cmp-sem-linhas").checked,
@@ -330,7 +349,7 @@
 
     if (rel.risco) {
       riscoPainel.hidden = false;
-      const nivel = rel.risco.nivel_geral || "nenhum";
+      const nivel = nivelRiscoSeguro(rel.risco.nivel_geral || "nenhum");
       stRisco.textContent = nivel.toUpperCase();
       stRiscoBox.classList.add("risco-" + nivel);
       document.getElementById("risco-subtitulo").textContent =
@@ -355,7 +374,7 @@
             el("td", null, el("code", { textContent: d.versao_base || "-" })),
             el("td", null, el("code", { textContent: d.versao_alvo || "-" })),
             el("td", { textContent: d.tipo_bump || "-" }),
-            el("td", null, el("span", { className: "tag risco-" + (d.nivel_risco || "baixo"), textContent: (d.nivel_risco || "").toUpperCase() })),
+            el("td", null, el("span", { className: "tag risco-" + nivelRiscoSeguro(d.nivel_risco), textContent: (d.nivel_risco || "").toUpperCase() })),
             el("td", null, el("code", { textContent: d.caminho_alvo || d.caminho_base || "" })),
           ]);
           depsBody.appendChild(tr);
@@ -424,7 +443,7 @@
       if (item.delta_formatado) subParts.push(el("span", { textContent: item.delta_formatado }));
       else if (item.tamanho_formatado) subParts.push(el("span", { textContent: item.tamanho_formatado }));
       if (item.risco && item.risco.nivel) {
-        subParts.push(el("span", { className: "tag risco-" + item.risco.nivel, textContent: "Risco: " + item.risco.nivel.toUpperCase() }));
+        subParts.push(el("span", { className: "tag risco-" + nivelRiscoSeguro(item.risco.nivel), textContent: "Risco: " + item.risco.nivel.toUpperCase() }));
       }
       if (item.commits && item.commits.length) {
         subParts.push(el("span", { textContent: item.commits.length + " commit(s)" }));
@@ -506,7 +525,7 @@
     metaEl.appendChild(el("span", { className: "tag", textContent: (dados.status || "").toUpperCase() }));
     if (itemResumo.delta_formatado) metaEl.appendChild(el("span", { textContent: "Variação: " + itemResumo.delta_formatado }));
     if (itemResumo.risco && itemResumo.risco.nivel) {
-      metaEl.appendChild(el("span", { className: "tag risco-" + itemResumo.risco.nivel, textContent: "RISCO " + itemResumo.risco.nivel.toUpperCase() }));
+      metaEl.appendChild(el("span", { className: "tag risco-" + nivelRiscoSeguro(itemResumo.risco.nivel), textContent: "RISCO " + itemResumo.risco.nivel.toUpperCase() }));
     }
 
     const achBox = document.getElementById("insp-achados");
@@ -517,7 +536,7 @@
       const ul = el("ul", { className: "finding-list" });
       for (const a of dados.risco.achados) {
         const li = el("li", null, [
-          el("span", { className: "tag risco-" + (a.nivel || "baixo"), textContent: (a.nivel || "").toUpperCase() }),
+          el("span", { className: "tag risco-" + nivelRiscoSeguro(a.nivel), textContent: (a.nivel || "").toUpperCase() }),
           " ",
           el("strong", { textContent: a.titulo || "" }),
           a.detalhe ? " — " + a.detalhe : "",
@@ -554,7 +573,9 @@
 
     const diffBox = document.getElementById("insp-diff-box");
     limpar(diffBox);
-    const linhas = dados.linhas || [];
+    const linhasBrutas = dados.linhas || [];
+    const linhasRast = (dados.rastreabilidade && Array.isArray(dados.rastreabilidade.linhas)) ? dados.rastreabilidade.linhas : [];
+    const linhas = linhasBrutas.length ? linhasBrutas : linhasRast.map((rl) => rl.conteudo || "");
     if (!linhas.length) {
       diffBox.appendChild(el("div", { className: "empty-state", textContent: "Sem diferenças textuais neste arquivo." }));
       return;
@@ -562,72 +583,225 @@
 
     const commitsMapa = (dados.rastreabilidade && dados.rastreabilidade.commits) || {};
     const mapaRast = new Map();
-    if (dados.rastreabilidade && dados.rastreabilidade.linhas) {
-      for (const rl of dados.rastreabilidade.linhas) {
+    for (const rl of linhasRast) {
+      if (rl.indice_linha !== undefined && rl.indice_linha !== null) {
         mapaRast.set(rl.indice_linha, rl);
       }
     }
 
-    linhas.forEach((linhaRaw, idx) => {
-      const linha = linhaRaw.replace(/\r?\n$/, "");
-      let cls = "diff-code";
-      if (linha.startsWith("+++") || linha.startsWith("---") || linha.startsWith("diff ")) cls += " diff-meta";
-      else if (linha.startsWith("@@")) cls += " diff-hunk";
-      else if (linha.startsWith("+")) cls += " diff-add";
-      else if (linha.startsWith("-")) cls += " diff-del";
+    const MAX_DIFF_LINHAS = 5000;
+    const limiteRender = Math.min(linhas.length, MAX_DIFF_LINHAS);
+    const REGEX_HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+    let fallbackBase = 0;
+    let fallbackAlvo = 0;
+    let ultimoGrupoSig = "";
 
-      const row = el("div", { className: "diff-row" });
-      const blameCell = el("div", { className: "blame-cell" });
-      const infoBlame = mapaRast.get(idx);
-      const commitPrincipal = infoBlame && infoBlame.commit_hash ? commitsMapa[infoBlame.commit_hash] : null;
-      if (infoBlame && commitPrincipal) {
-        const btnBlame = el("button", {
-          type: "button",
-          className: "blame-pill",
-          textContent: (commitPrincipal.hash || "") + " " + (commitPrincipal.autor || "").split(" ")[0],
-        });
-        btnBlame.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          abrirBlamePopover(btnBlame, infoBlame, commitsMapa);
-        });
-        blameCell.appendChild(btnBlame);
+    const grid = el("div", { className: "diff-blame-grid" });
+    const frag = document.createDocumentFragment();
+
+    for (let idx = 0; idx < limiteRender; idx++) {
+      const linha = String(linhas[idx] || "").replace(/\r?\n$/, "");
+      let cls = "diff-code";
+      let numBaseTxt = "";
+      let numAlvoTxt = "";
+
+      if (linha.startsWith("+++") || linha.startsWith("---") || linha.startsWith("diff ")) {
+        cls += " diff-meta";
+      } else if (linha.startsWith("@@")) {
+        cls += " diff-hunk";
+        const mh = REGEX_HUNK.exec(linha);
+        if (mh) {
+          fallbackBase = Number(mh[1]) - 1;
+          fallbackAlvo = Number(mh[2]) - 1;
+        }
+      } else if (linha.startsWith("+")) {
+        cls += " diff-add";
+        fallbackAlvo += 1;
+        numAlvoTxt = String(fallbackAlvo);
+      } else if (linha.startsWith("-")) {
+        cls += " diff-del";
+        fallbackBase += 1;
+        numBaseTxt = String(fallbackBase);
+      } else {
+        cls += " diff-ctx";
+        if (!linha.startsWith("\\")) {
+          fallbackBase += 1;
+          fallbackAlvo += 1;
+          numBaseTxt = String(fallbackBase);
+          numAlvoTxt = String(fallbackAlvo);
+        }
       }
-      row.appendChild(blameCell);
-      row.appendChild(el("div", { className: cls, textContent: linha }));
-      diffBox.appendChild(row);
-    });
+
+      const infoBlame = mapaRast.get(idx);
+      if (infoBlame) {
+        if (infoBlame.linha_base !== null && infoBlame.linha_base !== undefined) numBaseTxt = String(infoBlame.linha_base);
+        if (infoBlame.linha_alvo !== null && infoBlame.linha_alvo !== undefined) numAlvoTxt = String(infoBlame.linha_alvo);
+      }
+
+      const blameCell = el("div", { className: "diff-blame-cell" });
+      const commitPrincipal = infoBlame && infoBlame.commit_hash ? obterCommitSeguro(commitsMapa, infoBlame.commit_hash) : null;
+      const commitOrigem = infoBlame && infoBlame.commit_origem_hash ? obterCommitSeguro(commitsMapa, infoBlame.commit_origem_hash) : null;
+
+      if (infoBlame && (commitPrincipal || commitOrigem)) {
+        const op = infoBlame.operacao || "";
+        const opCls = op === "adicionado" ? "op-add" : op === "modificado" ? "op-mod" : op === "removido" ? "op-del" : "";
+        const hashP = commitPrincipal ? String(commitPrincipal.hash || commitPrincipal.hash_completo || "") : "";
+        const hashO = commitOrigem ? String(commitOrigem.hash || commitOrigem.hash_completo || "") : "";
+        const sig = hashP + "|" + hashO + "|" + op;
+
+        if (sig === ultimoGrupoSig) {
+          const contSpan = el("span", {
+            className: "blame-cont" + (opCls ? " " + opCls : ""),
+            title: "Continuação do bloco de alteração",
+          });
+          blameCell.appendChild(contSpan);
+        } else {
+          ultimoGrupoSig = sig;
+          const primeiroAutor = commitPrincipal && commitPrincipal.autor ? String(commitPrincipal.autor).split(" ")[0] : "";
+          const primeiroOrig = commitOrigem && commitOrigem.autor ? String(commitOrigem.autor).split(" ")[0] : "";
+          let pillTxt = "";
+          if (commitPrincipal && commitOrigem && hashO && hashP !== hashO) {
+            pillTxt = hashP + " \u2190 " + hashO + (primeiroAutor ? " \u00b7 " + primeiroAutor : "");
+          } else if (commitPrincipal) {
+            pillTxt = hashP + (primeiroAutor ? " \u00b7 " + primeiroAutor : "");
+          } else if (commitOrigem) {
+            pillTxt = "\u2190 " + hashO + (primeiroOrig ? " \u00b7 " + primeiroOrig : "");
+          }
+
+          const childrenPill = [el("span", { className: "pill-txt", textContent: pillTxt })];
+          const mrBadge = (commitPrincipal && commitPrincipal.mr_id) || (commitOrigem && commitOrigem.mr_id) || "";
+          if (mrBadge) {
+            childrenPill.push(el("span", { className: "pill-mr", textContent: String(mrBadge) }));
+          }
+          const btnBlame = el("button", {
+            type: "button",
+            className: "blame-pill" + (opCls ? " " + opCls : ""),
+          }, childrenPill);
+          btnBlame.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            abrirBlamePopover(btnBlame, infoBlame, commitsMapa);
+          });
+          blameCell.appendChild(btnBlame);
+        }
+      } else {
+        ultimoGrupoSig = "";
+      }
+
+      const row = el("div", { className: "diff-grid-row" }, [
+        blameCell,
+        el("span", { className: "diff-lnum", textContent: numBaseTxt }),
+        el("span", { className: "diff-lnum", textContent: numAlvoTxt }),
+        el("div", { className: cls, textContent: linha }),
+      ]);
+      frag.appendChild(row);
+    }
+
+    grid.appendChild(frag);
+    diffBox.appendChild(grid);
+
+    if (linhas.length > MAX_DIFF_LINHAS) {
+      diffBox.appendChild(el("div", {
+        className: "diff-truncated-banner",
+        textContent: "Exibindo " + MAX_DIFF_LINHAS + " de " + linhas.length + " linhas. Exporte o relatório HTML para visualizar o arquivo completo.",
+      }));
+    }
   }
 
   document.getElementById("btn-toggle-blame").addEventListener("click", () => {
     const diffBox = document.getElementById("insp-diff-box");
+    const btn = document.getElementById("btn-toggle-blame");
     const oculto = diffBox.classList.toggle("hide-blame");
-    document.getElementById("btn-toggle-blame").textContent = oculto ? "Exibir autoria" : "Ocultar autoria";
+    btn.textContent = oculto ? "Exibir autoria" : "Ocultar autoria";
+    btn.setAttribute("aria-pressed", oculto ? "false" : "true");
   });
+
+  function construirSecaoCommitPopover(tituloSecao, dadosCommit) {
+    const sec = el("div", { className: "blame-pop-sec" });
+    sec.appendChild(el("div", { className: "blame-pop-title", textContent: tituloSecao }));
+    const shaExibir = dadosCommit.hash || (dadosCommit.hash_completo || "").slice(0, 7) || "WORKTREE";
+    sec.appendChild(el("div", {
+      className: "blame-pop-meta",
+      textContent: shaExibir + " \u2022 " + (dadosCommit.autor || "Desconhecido") + " \u2022 " + (dadosCommit.data || ""),
+    }));
+    if (dadosCommit.mensagem) {
+      sec.appendChild(el("div", { className: "blame-pop-msg", textContent: dadosCommit.mensagem }));
+    }
+    const linksEl = el("div", { className: "blame-pop-links" });
+    const safeCommit = urlSegura(dadosCommit.url_commit);
+    if (safeCommit) {
+      linksEl.appendChild(el("a", {
+        className: "blame-pop-btn",
+        href: safeCommit,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        textContent: "Abrir Commit \u2197",
+      }));
+    }
+    const safeMr = urlSegura(dadosCommit.url_mr);
+    if (safeMr && dadosCommit.mr_id) {
+      linksEl.appendChild(el("a", {
+        className: "blame-pop-btn",
+        href: safeMr,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        textContent: "Abrir MR " + dadosCommit.mr_id + " \u2197",
+      }));
+    } else if (dadosCommit.mr_id) {
+      linksEl.appendChild(el("span", { className: "mr-chip", textContent: "MR " + dadosCommit.mr_id }));
+    }
+    if (linksEl.childNodes.length > 0) sec.appendChild(linksEl);
+    return sec;
+  }
 
   function abrirBlamePopover(ancora, info, commitsMapa) {
     const pop = document.getElementById("blame-popover");
+    const c = info.commit_hash ? obterCommitSeguro(commitsMapa, info.commit_hash) : null;
+    const o = info.commit_origem_hash ? obterCommitSeguro(commitsMapa, info.commit_origem_hash) : null;
+    if (!c && !o) return;
     limpar(pop);
-    const c = (info.commit_hash && commitsMapa[info.commit_hash]) || {};
-    pop.appendChild(el("h4", { textContent: "Operação: " + (info.operacao || "").toUpperCase() }));
-    pop.appendChild(el("p", null, [criarLinkSeguro(c.hash || "", c.url_commit), " — ", el("strong", { textContent: c.autor || "" })]));
-    pop.appendChild(el("p", { className: "muted", textContent: (c.data || "") + " · " + (c.mensagem || "") }));
-    if (c.mr_id) {
-      pop.appendChild(el("p", null, ["MR/PR: ", criarLinkSeguro(c.mr_id + (c.mr_titulo ? " — " + c.mr_titulo : ""), c.url_mr)]));
+
+    const header = el("div", { className: "blame-popover-header" });
+    const op = info.operacao || "";
+    const badge = el("span", {
+      className: "legend-item " + (op === "adicionado" ? "legend-add" : op === "modificado" ? "legend-mod" : "legend-del"),
+      textContent: op === "adicionado" ? "+ Código Adicionado" : op === "modificado" ? "~ Código Modificado" : "- Código Removido",
+    });
+    const closeBtn = el("button", {
+      type: "button",
+      className: "blame-popover-close",
+      textContent: "\u00d7",
+      "aria-label": "Fechar detalhes",
+    });
+    closeBtn.addEventListener("click", () => { pop.hidden = true; });
+    header.appendChild(badge);
+    header.appendChild(closeBtn);
+    pop.appendChild(header);
+
+    if (c) {
+      const rotuloP = op === "removido"
+        ? "Commit que removeu"
+        : (op === "modificado" ? "Commit da alteração" : "Commit que introduziu");
+      pop.appendChild(construirSecaoCommitPopover(rotuloP, c));
     }
-    const o = info.commit_origem_hash ? commitsMapa[info.commit_origem_hash] : null;
     if (o) {
-      pop.appendChild(el("h4", { textContent: "Introduzido originalmente por" }));
-      pop.appendChild(el("p", null, [criarLinkSeguro(o.hash || "", o.url_commit), " — ", (o.autor || ""), " (", (o.data || "").slice(0, 10), ")"]));
+      pop.appendChild(construirSecaoCommitPopover("Origem histórica (introduzido originalmente por)", o));
     }
+
     pop.hidden = false;
     const rect = ancora.getBoundingClientRect();
-    pop.style.top = Math.min(window.innerHeight - 200, Math.max(12, rect.bottom + 6)) + "px";
-    pop.style.left = Math.min(window.innerWidth - 350, Math.max(12, rect.left)) + "px";
+    const popRect = pop.getBoundingClientRect();
+    pop.style.top = Math.min(window.innerHeight - popRect.height - 12, Math.max(12, rect.bottom + 6)) + "px";
+    pop.style.left = Math.min(window.innerWidth - popRect.width - 12, Math.max(12, rect.left)) + "px";
   }
 
   document.addEventListener("click", (ev) => {
     const pop = document.getElementById("blame-popover");
     if (!pop.hidden && !pop.contains(ev.target)) pop.hidden = true;
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    const pop = document.getElementById("blame-popover");
+    if (ev.key === "Escape" && pop && !pop.hidden) pop.hidden = true;
   });
 
   // --- Exportação / Download ---
@@ -757,12 +931,18 @@
   }
 
   function alternarModoNavegador(modo) {
-    estado.navModo = modo;
-    document.getElementById("nav-tab-local").classList.toggle("active", modo === "local");
-    document.getElementById("nav-tab-ssh").classList.toggle("active", modo === "ssh");
-    document.getElementById("nav-local-controls").hidden = modo !== "local";
-    document.getElementById("nav-ssh-controls").hidden = modo !== "ssh";
-    if (modo === "local") {
+    const modoEfetivo = estado.navLocalOnly ? "local" : modo;
+    estado.navModo = modoEfetivo;
+    const tabLocal = document.getElementById("nav-tab-local");
+    const tabSsh = document.getElementById("nav-tab-ssh");
+    if (tabLocal) tabLocal.classList.toggle("active", modoEfetivo === "local");
+    if (tabSsh) {
+      tabSsh.hidden = Boolean(estado.navLocalOnly);
+      tabSsh.classList.toggle("active", modoEfetivo === "ssh");
+    }
+    document.getElementById("nav-local-controls").hidden = modoEfetivo !== "local";
+    document.getElementById("nav-ssh-controls").hidden = modoEfetivo !== "ssh";
+    if (modoEfetivo === "local") {
       carregarPastaLocal(estado.navLocalAtual || "");
     } else {
       carregarCredenciaisSshParaModal();
@@ -785,7 +965,10 @@
 
     const tbody = document.getElementById("nav-tbody");
     limpar(tbody);
+    let renderizados = 0;
     for (const item of dados.itens || []) {
+      if (estado.navOnlyDirs && !item.eh_diretorio) continue;
+      renderizados += 1;
       const btnAcao = el("button", {
         type: "button",
         className: "btn " + (item.eh_diretorio ? "btn-secondary" : "btn-primary"),
@@ -808,6 +991,13 @@
         else confirmarSelecaoNavegador(item.caminho);
       });
       tbody.appendChild(tr);
+    }
+    if (estado.navOnlyDirs && renderizados === 0) {
+      tbody.appendChild(el("tr", null, el("td", {
+        colspan: "4",
+        className: "muted",
+        textContent: "Nenhuma subpasta neste diretório. Clique em \"Usar Pasta Atual\" para selecionar este diretório.",
+      })));
     }
   }
 
@@ -962,14 +1152,30 @@
     if (estado.navTargetId) {
       const campo = document.getElementById(estado.navTargetId);
       if (campo) campo.value = valor;
+      if (estado.navTargetId === "cmp-repo-git" && valor) {
+        const cbCommits = document.getElementById("cmp-com-commits");
+        if (cbCommits) cbCommits.checked = true;
+      }
     }
     document.getElementById("modal-navegador").hidden = true;
+  }
+
+  const cmpRepoGitEl = document.getElementById("cmp-repo-git");
+  if (cmpRepoGitEl) {
+    cmpRepoGitEl.addEventListener("input", () => {
+      if (cmpRepoGitEl.value.trim()) {
+        const cbCommits = document.getElementById("cmp-com-commits");
+        if (cbCommits) cbCommits.checked = true;
+      }
+    });
   }
 
   document.querySelectorAll(".btn-browse").forEach((btn) => {
     btn.addEventListener("click", () => {
       estado.navTargetId = btn.getAttribute("data-target");
-      const modo = btn.getAttribute("data-mode") || "local";
+      estado.navLocalOnly = btn.getAttribute("data-local-only") === "true";
+      estado.navOnlyDirs = btn.getAttribute("data-only-dirs") === "true";
+      const modo = estado.navLocalOnly ? "local" : (btn.getAttribute("data-mode") || "local");
       document.getElementById("nav-alvo-label").textContent = estado.navTargetId;
       document.getElementById("modal-navegador").hidden = false;
       alternarModoNavegador(modo);
@@ -1061,7 +1267,8 @@
       body.appendChild(el("div", null, [el("strong", { textContent: "Backup (.bak): " }), prev.criar_backup ? "Ativado" : "Desativado"]));
       body.appendChild(el("div", null, [el("strong", { textContent: "Validação SHA-256 pós-envio: " }), prev.verificar_integridade ? "Ativada" : "Desativada"]));
       if (prev.risco_sessao) {
-        body.appendChild(el("div", { className: "tag risco-" + prev.risco_sessao.nivel_geral, textContent: "Sessão atual — Risco Geral: " + prev.risco_sessao.nivel_geral.toUpperCase() }));
+        const nivelPrev = nivelRiscoSeguro(prev.risco_sessao.nivel_geral);
+        body.appendChild(el("div", { className: "tag risco-" + nivelPrev, textContent: "Sessão atual — Risco Geral: " + nivelPrev.toUpperCase() }));
       }
       document.getElementById("modal-deploy").hidden = false;
     } catch (err) {

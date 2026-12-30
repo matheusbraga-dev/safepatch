@@ -312,5 +312,43 @@ class TestMotorDiff(unittest.TestCase):
                 engine_lim.obter_linhas(Path(tmp), "Grande.java")
 
 
+    def test_diff_modificado_usa_caminho_origem_customizado_e_bloqueia_traversal(self):
+        from pathlib import Path
+        import tempfile
+        import zipfile
+        from safepatch.infrastructure.diff.motor_diff import MotorDiff
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jar_base = root / "base.jar"
+            with zipfile.ZipFile(jar_base, "w") as zf:
+                zf.writestr("BOOT-INF/classes/com/acme/Custom.txt", "linha=1\n")
+
+            dir_alvo = root / "ws"
+            arq_custom = dir_alvo / "pasta_incomum" / "sub" / "Custom.txt"
+            arq_custom.parent.mkdir(parents=True)
+            arq_custom.write_text("linha=2\n", encoding="utf-8")
+
+            motor = MotorDiff()
+            linhas = motor.diff_modificado(
+                jar_base,
+                dir_alvo,
+                "BOOT-INF/classes/com/acme/Custom.txt",
+                caminho_interno_alvo="com/acme/Custom.txt",
+                caminho_origem_alvo="pasta_incomum/sub/Custom.txt",
+            )
+            txt = "".join(linhas)
+            self.assertIn("-linha=1", txt)
+            self.assertIn("+linha=2", txt)
+
+            # caminho_origem malicioso com traversal é ignorado com segurança
+            linhas_trav = motor.obter_linhas(
+                dir_alvo,
+                "com/acme/Custom.txt",
+                caminho_origem="../../fora.txt",
+            )
+            self.assertIsNone(linhas_trav)
+
+
 if __name__ == "__main__":
     unittest.main()

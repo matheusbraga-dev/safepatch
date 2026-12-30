@@ -36,3 +36,4 @@ class ParametrosComparacao:
     nivel_falha_risco: Optional[str] = None
     nome_exibicao_base: Optional[str] = None
     nome_exibicao_alvo: Optional[str] = None
+    raiz_local_confinada: Optional[CaminhoPath] = None

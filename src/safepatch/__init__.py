@@ -1,6 +1,6 @@
 """SafePatch: Ferramenta de auditoria e comparação de pacotes compactados (.jar, .war, .zip)."""
 
-__version__ = "1.9.2"
+__version__ = "1.9.3"
 
 from safepatch.application.casos_de_uso import (
     CompararPacotesCasoDeUso,

@@ -6,9 +6,9 @@
   <title>Changelog — SafePatch</title>
   <meta
     name="description"
-    content="Histórico completo de versões e lançamentos do SafePatch (v1.0.0 até v1.9.2): Web UI local, Análise de Risco O(n), Git Blame linha a linha, MCP Server e conexões SSH/SFTP."
+    content="Histórico completo de versões e lançamentos do SafePatch (v1.0.0 até v1.9.3): Web UI local, Análise de Risco O(n), Git Blame linha a linha, MCP Server e conexões SSH/SFTP."
   />
-  <meta property="og:title" content="Changelog — SafePatch (v1.0.0 – v1.9.2)" />
+  <meta property="og:title" content="Changelog — SafePatch (v1.0.0 – v1.9.3)" />
   <meta
     property="og:description"
     content="Acompanhe todas as releases do SafePatch no formato Keep a Changelog + SemVer."
@@ -80,13 +80,13 @@
       <div class="container" style="position: relative;">
         <div class="hero-eyebrow mono-label">
           <span class="dot" aria-hidden="true"></span>
-          <span data-i18n="cl.hero.eyebrow">Changelog · Keep a Changelog · SemVer · v1.0.0 – v1.9.2</span>
+          <span data-i18n="cl.hero.eyebrow">Changelog · Keep a Changelog · SemVer · v1.0.0 – v1.9.3</span>
         </div>
         <h1 style="font-size: clamp(1.9rem, 3.4vw, 2.7rem);" data-i18n="cl.hero.title">
           Histórico de Releases.
         </h1>
         <p class="hero-desc" style="margin-bottom: 0;" data-i18n="cl.hero.desc">
-          Cada evolução desde o comparador inicial em streaming (v1.0.0) até o servidor MCP, Git Blame linha a linha, Análise de Risco O(n), a Interface Web local (v1.9.0), o hardening da v1.9.1 e o domínio oficial na v1.9.2.
+          Cada evolução desde o comparador inicial em streaming (v1.0.0) até o servidor MCP, Git Blame linha a linha, Análise de Risco O(n), a Interface Web local (v1.9.0), o hardening da v1.9.1–v1.9.2 e a análise profunda padrão + paridade do inspetor Web UI na v1.9.3.
         </p>
       </div>
     </section>
@@ -95,17 +95,33 @@
       <div class="container">
         <div class="cli-filter-bar" style="margin-top: 0; margin-bottom: 1.5rem;">
           <div class="cli-cat-btns" role="group" aria-label="Filtrar histórico por área">
-            <button class="cli-cat-btn active" type="button" data-cl-filter="todos" data-i18n="cl.f.all">Todas (17)</button>
+            <button class="cli-cat-btn active" type="button" data-cl-filter="todos" data-i18n="cl.f.all">Todas (18)</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="ui">Web UI</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="risco" data-i18n="cl.f.risk">Risco &amp; Segurança</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="git">Git Blame &amp; Diff</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="ssh">SSH &amp; Deploy</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="mcp">MCP &amp; CLI</button>
           </div>
-          <span id="cl-count" class="cli-count" data-i18n="cl.count">Exibindo 17 de 17 releases</span>
+          <span id="cl-count" class="cli-count" data-i18n="cl.count">Exibindo 18 de 18 releases</span>
         </div>
 
         <div class="changelog-list">
+          <article class="changelog-entry" data-tags="ui risco git mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.9.3</span>
+              <span class="release-date">2026-12-29</span>
+            </div>
+            <h3 data-i18n="cl.193.t">Análise de Risco Profunda por Padrão, Inspetor Web UI com Paridade HTML e Quoting Seguro no Gerador CLI</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.193.l1"><strong>Site / Gerador CLI</strong> (<code>docs/index.html</code>, <code>docs/assets/app.js</code>, <code>docs/assets/i18n.js</code>): quoting seguro para caminhos com espaços, aspas coladas, barra invertida final no PowerShell 5.1, apóstrofos Unicode <code>\u2018-\u201b</code>, <code>--</code> antes de posicionais com <code>-</code> e proteção de flags iniciadas por <code>-</code> no PowerShell (<code>'--filtro=...'</code> / <code>'--repo-git=...'</code>); suporte a <code>--repo-git</code> / <code>--git-repo</code> marcando <code>--com-commits</code> automaticamente.</li>
+              <li data-i18n="cl.193.l2"><strong>Web UI (<code>safepatch ui</code>)</strong>: controles <code>--com-commits</code> e <code>--repo-git</code> (com botão <strong>Procurar Pasta</strong> restrito ao disco local e diretórios) movidos para a área principal visível do comparador e <em>toggle</em> de risco unificado; inspetor com paridade completa ao <code>ExportadorHTML</code> (grid <code>.diff-blame-grid</code> de 4 colunas com numeração Base/Alvo, agrupamento <code>.blame-cont</code>, legenda <code>+</code>/<code>~</code>/<code>-</code>, popover enriquecido, <code>DocumentFragment</code> até <code>5000</code> linhas e temas escuro/claro).</li>
+              <li data-i18n="cl.193.l3"><strong>Motor de Diff, CFR &amp; Git</strong>: resolução de <code>caminho_origem</code> em subpastas customizadas <code>.java</code>, preservação de <code>import</code>s no diff <code>.jar</code> ↔ <code>.java</code>, preservação de strings como URLs ao remover comentários, reaproveitamento de <code>diffs_precomputados</code> (até <code>2 MB</code>/entrada e <code>32 MB</code> totais), CFR com <code>-Xmx512m</code> + LRU de <code>256</code> entradas + orçamento de <code>32 MB</code> sem cascata após <em>timeout</em> em lote, <code>-c core.fsmonitor=false</code> e validação <code>raiz_local_confinada</code> em <code>--show-toplevel</code>/<code>--git-common-dir</code> e campos locais SSH.</li>
+              <li data-i18n="cl.193.l4"><strong>Nova Métrica de Análise de Risco</strong> (<code>infrastructure/risco/</code>): <code>analise_profunda</code> ativa por padrão sempre que <code>--sem-risco</code> não estiver ativo; novos <code>import</code>s fora de <code>java.*</code> (modificados e adicionados, respeitando <code>pkg.*</code> na base) classificados como <strong>CRÍTICO</strong> (<code>dependencia_codigo</code>) e novos <code>java.*</code> como <strong>MÉDIO</strong>; métricas para classes <code>.class</code>/<code>.java</code> adicionadas, anotações DI/runtime (<strong>ALTO</strong>), novos membros <code>public</code>/<code>protected</code>, volume de linhas úteis adicionadas (<code>&gt;=15</code> <strong>ALTO</strong>, <code>5..14</code> <strong>MÉDIO</strong>, <code>0..4</code> <strong>BAIXO</strong>), JAR aninhado adicionado (<strong>MÉDIO</strong>), textos gerais extensos (<strong>MÉDIO</strong>), suporte a <code>@Anno({...})</code> e Text Blocks <code>"""</code> no scanner Java, blocos escalares multilinha YAML (<code>|</code>/<code>&gt;</code>) <em>key-only</em> e orçamento global (<code>250</code> classes, <code>2 MB</code>/arquivo, <code>32 MB</code> Java) priorizando modificados.</li>
+              <li data-i18n="cl.193.l5"><strong>Testes</strong>: suíte ampliada de 225 para <strong>237 testes</strong> aprovados (<code>python -m unittest discover tests -v</code>).</li>
+            </ul>
+            <div class="changelog-tags"><span class="changelog-tag">ui</span><span class="changelog-tag" data-i18n="cl.tag.risk">risco</span><span class="changelog-tag">git</span><span class="changelog-tag">mcp</span></div>
+          </article>
+
           <article class="changelog-entry" data-tags="mcp">
             <div class="release-meta">
               <span class="release-ver">v1.9.2</span>
@@ -316,7 +332,7 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>SafePatch v1.9.2</strong> · <span data-i18n="footer.created">Criado por</span>
+        <strong>SafePatch v1.9.3</strong> · <span data-i18n="footer.created">Criado por</span>
         <a class="signal-text" href="https://matheusbraga.dev" target="_blank" rel="noopener noreferrer">Matheus Braga</a>
         · <span data-i18n="footer.license">Licença MIT</span>
       </div>
@@ -347,7 +363,7 @@
       <div id="cmdk-results" class="cmdk-results"></div>
       <div class="cmdk-foot">
         <span data-i18n="cmdk.hint">↑↓ navegar · Enter abrir · Esc fechar</span>
-        <span>SafePatch v1.9.2</span>
+        <span>SafePatch v1.9.3</span>
       </div>
     </div>
   </div>

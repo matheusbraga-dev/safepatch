@@ -300,10 +300,10 @@
     },
     risco: {
       copyText: isEn
-        ? 'safepatch compare "release-v1.jar" "target/app.jar" --analyze-risk --fail-on-risk alto'
-        : 'safepatch comparar "release-v1.jar" "target/app.jar" --analisar-risco --falhar-em-risco alto',
+        ? 'safepatch compare "release-v1.jar" "target/app.jar" --fail-on-risk alto'
+        : 'safepatch comparar "release-v1.jar" "target/app.jar" --falhar-em-risco alto',
       lines: [
-        [{ cls: "tok-com", text: isEn ? "# CI/CD Gate: Java O(n) breaking changes, nested deps & key-only configs" : "# Gate CI/CD: breaking changes Java O(n), deps aninhadas e configs key-only" }],
+        [{ cls: "tok-com", text: isEn ? "# CI/CD Gate: deep risk active by default (Java, imports, deps, key-only)" : "# Gate CI/CD: risco profundo ativo por padrão (Java, imports, deps, key-only)" }],
         [
           { cls: "tok-fn", text: isEn ? "safepatch compare " : "safepatch comparar " },
           { cls: "tok-str", text: '"release-v1.jar"' },
@@ -313,7 +313,7 @@
         ],
         [
           { cls: "", text: "  " },
-          { cls: "tok-kw", text: isEn ? "--analyze-risk --fail-on-risk" : "--analisar-risco --falhar-em-risco" },
+          { cls: "tok-kw", text: isEn ? "--fail-on-risk" : "--falhar-em-risco" },
           { cls: "", text: " " },
           { cls: "tok-str", text: "alto" }
         ],
@@ -559,10 +559,12 @@
   const genBase = document.getElementById("gen-base");
   const genAlvo = document.getElementById("gen-alvo");
   const genFilter = document.getElementById("gen-filter");
+  const genGitRepo = document.getElementById("gen-git-repo");
   const genBaseLabel = document.getElementById("gen-base-label");
   const genAlvoLabel = document.getElementById("gen-alvo-label");
   const genAlvoWrap = document.getElementById("gen-alvo-wrap");
   const genFilterWrap = document.getElementById("gen-filter-wrap");
+  const genGitRepoWrap = document.getElementById("gen-git-repo-wrap");
   const genExtrasWrap = document.getElementById("gen-extras-wrap");
   const genExtrasLabel = document.getElementById("gen-extras-label");
   const genExtrasPills = document.getElementById("gen-extras-pills");
@@ -721,7 +723,7 @@
         showAlvo: true,
         showFilter: true,
         enabledOpts: optIds,
-        defaults: cmpDefaults({ json: true, progress: true }),
+        defaults: cmpDefaults({ json: true, progress: true, risk: true }),
         extrasLabel: { pt: "Inspeção GUI", en: "GUI Inspection" },
         extras: [
           { key: "lazyDiff", pt: "Diff sob demanda (--diff-arquivo)", en: "Lazy diff (--diff-file)" }
@@ -783,6 +785,68 @@
       fail: "gen-opt-fail"
     };
 
+    const limparEntradaCli = (rawVal) => {
+      let s = String(rawVal == null ? "" : rawVal)
+        .replace(/[\x00-\x1f\x7f\u0085\u2028\u2029]+/g, "")
+        .trim();
+      if (
+        s.length >= 2 &&
+        ((s.startsWith('"') && s.endsWith('"') && !s.slice(1, -1).includes('"')) ||
+          (s.startsWith("'") && s.endsWith("'") && !s.slice(1, -1).includes("'")))
+      ) {
+        s = s.slice(1, -1).trim();
+      }
+      return s;
+    };
+
+    const quoteCliArg = (rawVal, shell, opts) => {
+      const { permitirTil = false, normalizarPastaFinal = true } = opts || {};
+      let s = limparEntradaCli(rawVal);
+      if (!s) return "''";
+
+      if (shell === "ps") {
+        if (normalizarPastaFinal) {
+          if (/^[A-Za-z]:\\$/.test(s)) {
+            s = `${s.slice(0, 2)}/`;
+          } else if (s.length > 1 && s.endsWith("\\") && !/^\\\\[^\\]+\\[^\\]+\\?$/.test(s)) {
+            s = s.replace(/\\+$/, "") || s;
+          }
+        }
+        return `'${s.replace(/['\u2018\u2019\u201a\u201b]/g, (q) => q + q)}'`;
+      }
+
+      if (permitirTil && (s === "~" || s.startsWith("~/"))) {
+        if (s === "~") return "~";
+        const rest = s.slice(2);
+        if (/^[A-Za-z0-9._/@:+-]+$/.test(rest)) {
+          return `~/${rest}`;
+        }
+        return `~/'${rest.replace(/'/g, "'\\''")}'`;
+      }
+
+      if (/^[A-Za-z0-9._/:@+-]+$/.test(s) && !s.startsWith("-")) {
+        return s;
+      }
+      return `'${s.replace(/'/g, "'\\''")}'`;
+    };
+
+    const formatFlagArg = (flag, rawVal, shell, opts) => {
+      const limpo = limparEntradaCli(rawVal);
+      if (limpo.startsWith("-")) {
+        const flagLonga =
+          flag === "-f"
+            ? (genFlagLang === "pt" ? "--filtro" : "--filter")
+            : (flag === "-i" ? (genFlagLang === "pt" ? "--ignorar" : "--ignore") : flag);
+        if (shell === "ps") {
+          return quoteCliArg(`${flagLonga}=${limpo}`, "ps", opts);
+        }
+        const quoted = quoteCliArg(limpo, shell, opts);
+        return `${flagLonga}=${quoted}`;
+      }
+      const quoted = quoteCliArg(limpo, shell, opts);
+      return `${flag} ${quoted}`;
+    };
+
     const syncScenarioUI = () => {
       const meta = scenarioMeta[genScenario] || scenarioMeta.jar;
       const lang = currentLang === "en" ? "en" : "pt";
@@ -791,6 +855,7 @@
       if (genAlvoLabel) genAlvoLabel.textContent = meta.alvoLabel[lang];
       if (genAlvoWrap) genAlvoWrap.classList.toggle("is-hidden", !meta.showAlvo);
       if (genFilterWrap) genFilterWrap.classList.toggle("is-hidden", !meta.showFilter);
+      if (genGitRepoWrap) genGitRepoWrap.classList.toggle("is-hidden", meta.kind !== "compare");
 
       optIds.forEach((id) => {
         const input = document.getElementById(id);
@@ -840,6 +905,7 @@
       if (genBase) genBase.value = meta.base;
       if (genAlvo) genAlvo.value = meta.alvo;
       if (genFilter) genFilter.value = "";
+      if (genGitRepo) genGitRepo.value = "";
       Object.entries(optKeyMap).forEach(([k, id]) => {
         const el = document.getElementById(id);
         if (el) el.checked = Boolean(meta.defaults[k]);
@@ -851,23 +917,30 @@
       const meta = scenarioMeta[genScenario] || scenarioMeta.jar;
       const pt = genFlagLang === "pt";
       const enUi = currentLang === "en";
-      const baseVal = (genBase && genBase.value.trim()) || meta.base;
-      const alvoVal = (genAlvo && genAlvo.value.trim()) || meta.alvo;
-      const filterVal = genFilter ? genFilter.value.trim() : "";
+      const rawBase = genBase ? limparEntradaCli(genBase.value) : "";
+      const rawAlvo = genAlvo ? limparEntradaCli(genAlvo.value) : "";
+      const baseVal = rawBase || meta.base;
+      const alvoVal = rawAlvo || meta.alvo;
+      const filterVal = genFilter ? limparEntradaCli(genFilter.value) : "";
+      const gitRepoVal = genGitRepo ? limparEntradaCli(genGitRepo.value) : "";
 
       const isChecked = (id) => {
         const el = document.getElementById(id);
         return Boolean(el && !el.disabled && el.checked);
       };
 
+      const q = (v, opts) => quoteCliArg(v, genShell, opts);
+      const qFlag = (flag, v, opts) => formatFlagArg(flag, v, genShell, opts);
+
       const parts = [];
       let expectedExit = enUi ? "Exit 0 (success)" : "Exit 0 (sucesso)";
 
       if (meta.kind === "deploy") {
-        parts.push(`safepatch ${pt ? "publicar" : "deploy"} "${baseVal}" "${alvoVal}"`);
+        const sep = baseVal.startsWith("-") || alvoVal.startsWith("-") ? " --" : "";
+        parts.push(`safepatch ${pt ? "publicar" : "deploy"}${sep} ${q(baseVal)} ${q(alvoVal)}`);
         if (extraState.noBackup) parts.push(pt ? "--sem-backup" : "--no-backup");
         if (extraState.noVerify) parts.push(pt ? "--sem-verificacao" : "--no-verify");
-        if (extraState.sshKey) parts.push(`${pt ? "--chave-ssh" : "--ssh-key"} ~/.ssh/id_rsa`);
+        if (extraState.sshKey) parts.push(qFlag(pt ? "--chave-ssh" : "--ssh-key", "~/.ssh/id_rsa", { permitirTil: true }));
         expectedExit = enUi
           ? "Exit 0 (SHA-256 verified) | Exit 1 (auto rollback)"
           : "Exit 0 (SHA-256 ok) | Exit 1 (rollback automático)";
@@ -880,8 +953,9 @@
             : pt
               ? "listar"
               : "list";
-        parts.push(`safepatch ${pt ? "remoto" : "remote"} ${action} "${baseVal}"`);
-        if (extraState.sshKey) parts.push(`${pt ? "--chave-ssh" : "--ssh-key"} ~/.ssh/id_rsa`);
+        const sep = baseVal.startsWith("-") ? " --" : "";
+        parts.push(`safepatch ${pt ? "remoto" : "remote"} ${action}${sep} ${q(baseVal)}`);
+        if (extraState.sshKey) parts.push(qFlag(pt ? "--chave-ssh" : "--ssh-key", "~/.ssh/id_rsa", { permitirTil: true }));
         if (isChecked("gen-opt-json") && extraState.remotoMode === "listar") {
           parts.push("--json -");
           expectedExit = enUi ? "Exit 0 (pure JSON array on stdout)" : "Exit 0 (JSON puro no stdout)";
@@ -893,15 +967,15 @@
       } else if (meta.kind === "ui") {
         parts.push(`safepatch ui ${pt ? "--porta" : "--port"} 8765`);
         if (extraState.noBrowser) parts.push(pt ? "--sem-navegador" : "--no-browser");
-        if (baseVal) parts.push(`--base "${baseVal}"`);
-        if (alvoVal) parts.push(`--alvo "${alvoVal}"`);
+        if (rawBase) parts.push(qFlag("--base", rawBase));
+        if (rawAlvo) parts.push(qFlag("--alvo", rawAlvo));
         expectedExit = enUi
           ? "Local Web UI server on http://127.0.0.1:8765"
           : "Servidor HTTP local em http://127.0.0.1:8765";
       } else if (meta.kind === "mcp") {
         const binCmd = extraState.mcpEntrypoint === "bin" ? "safepatch-mcp" : "safepatch mcp";
         parts.push(binCmd);
-        if (baseVal) parts.push(`${pt ? "--mcp-raiz" : "--mcp-root"} "${baseVal}"`);
+        if (baseVal) parts.push(qFlag(pt ? "--mcp-raiz" : "--mcp-root", baseVal));
         expectedExit = enUi
           ? "MCP server running on stdio (requires safepatch[mcp])"
           : "Servidor MCP ativo sobre stdio (requer safepatch[mcp])";
@@ -909,7 +983,7 @@
         const limNum = parseInt(baseVal, 10);
         const lim = Number.isFinite(limNum) && limNum > 0 ? limNum : 20;
         parts.push(`safepatch ${pt ? "auditoria" : "audit"} --limite ${lim}`);
-        if (alvoVal) parts.push(`${pt ? "--arquivo-auditoria" : "--audit-file"} "${alvoVal}"`);
+        if (rawAlvo) parts.push(qFlag(pt ? "--arquivo-auditoria" : "--audit-file", rawAlvo));
         if (isChecked("gen-opt-json")) {
           parts.push("--json -");
           expectedExit = enUi ? "Exit 0 (JSON audit records on stdout)" : "Exit 0 (registros JSON no stdout)";
@@ -917,27 +991,29 @@
           expectedExit = enUi ? "Exit 0 (reads ~/.safepatch/.auditoria.jsonl)" : "Exit 0 (lê ~/.safepatch/.auditoria.jsonl)";
         }
       } else {
-        parts.push(`safepatch ${pt ? "comparar" : "compare"} "${baseVal}" "${alvoVal}"`);
-        if (filterVal) parts.push(`-f "${filterVal}"`);
-        if (isChecked("gen-opt-ignore")) parts.push('-i "META-INF/*"');
+        const sep = baseVal.startsWith("-") || alvoVal.startsWith("-") ? " --" : "";
+        parts.push(`safepatch ${pt ? "comparar" : "compare"}${sep} ${q(baseVal)} ${q(alvoVal)}`);
+        if (filterVal) parts.push(qFlag("-f", filterVal, { normalizarPastaFinal: false }));
+        if (isChecked("gen-opt-ignore")) parts.push(qFlag("-i", "META-INF/*", { normalizarPastaFinal: false }));
         if (genScenario === "headless" && extraState.lazyDiff) {
-          parts.push(`${pt ? "--diff-arquivo" : "--diff-file"} "com/empresa/UserDTO.class"`);
+          parts.push(qFlag(pt ? "--diff-arquivo" : "--diff-file", "com/empresa/UserDTO.class", { normalizarPastaFinal: false }));
         } else if (isChecked("gen-opt-diff")) {
           parts.push("--diff");
         }
-        if (isChecked("gen-opt-commits")) parts.push(pt ? "--com-commits" : "--with-commits");
-        if (isChecked("gen-opt-risk")) {
-          parts.push(pt ? "--analisar-risco" : "--analyze-risk");
-          if (genScenario === "cicd" || isChecked("gen-opt-fail")) {
-            parts.push(`${pt ? "--falhar-em-risco" : "--fail-on-risk"} alto`);
-          }
+        const temCommits = isChecked("gen-opt-commits") || Boolean(gitRepoVal);
+        if (temCommits) parts.push(pt ? "--com-commits" : "--with-commits");
+        if (gitRepoVal) parts.push(qFlag(pt ? "--repo-git" : "--git-repo", gitRepoVal));
+        if (!isChecked("gen-opt-risk")) {
+          parts.push(pt ? "--sem-risco" : "--no-risk");
+        } else if (genScenario === "cicd" || isChecked("gen-opt-fail")) {
+          parts.push(`${pt ? "--falhar-em-risco" : "--fail-on-risk"} alto`);
         }
         if (genScenario === "ssh") {
-          if (extraState.sshKey) parts.push(`${pt ? "--chave-ssh" : "--ssh-key"} ~/.ssh/id_rsa`);
-          if (extraState.sshBackup) parts.push(`${pt ? "--salvar-copia-local" : "--dir-backup"} ./backups`);
+          if (extraState.sshKey) parts.push(qFlag(pt ? "--chave-ssh" : "--ssh-key", "~/.ssh/id_rsa", { permitirTil: true }));
+          if (extraState.sshBackup) parts.push(qFlag(pt ? "--salvar-copia-local" : "--dir-backup", "./backups"));
         }
-        if (isChecked("gen-opt-html")) parts.push("--html relatorio.html");
-        if (isChecked("gen-opt-md")) parts.push("--md relatorio.md");
+        if (isChecked("gen-opt-html")) parts.push(qFlag("--html", "relatorio.html"));
+        if (isChecked("gen-opt-md")) parts.push(qFlag("--md", "relatorio.md"));
         if (isChecked("gen-opt-progress")) parts.push(pt ? "--eventos-progresso" : "--progress-events");
         if (isChecked("gen-opt-json")) parts.push("--json -");
         if (isChecked("gen-opt-fail")) parts.push("--fail-on-conflict");
@@ -1006,6 +1082,15 @@
     [genBase, genAlvo, genFilter].forEach((input) => {
       if (input) input.addEventListener("input", buildCliCommand);
     });
+    if (genGitRepo) {
+      genGitRepo.addEventListener("input", () => {
+        if (limparEntradaCli(genGitRepo.value)) {
+          const commitsOpt = document.getElementById("gen-opt-commits");
+          if (commitsOpt && !commitsOpt.disabled) commitsOpt.checked = true;
+        }
+        buildCliCommand();
+      });
+    }
     optIds.forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.addEventListener("change", buildCliCommand);

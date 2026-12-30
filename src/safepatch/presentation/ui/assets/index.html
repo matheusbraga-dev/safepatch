@@ -14,7 +14,7 @@
     <div class="topbar-brand">
       <span class="brand-badge">SP</span>
       <div>
-        <h1 class="brand-title">SafePatch <span id="app-version" class="version-pill">v1.9.0</span></h1>
+        <h1 class="brand-title">SafePatch <span id="app-version" class="version-pill">v1.9.3</span></h1>
         <p class="brand-sub">Auditoria, Risco, Git Blame &amp; Deploy SSH em 127.0.0.1</p>
       </div>
     </div>
@@ -57,8 +57,22 @@
           </div>
         </div>
 
+        <div class="git-quick-row">
+          <div class="field-group">
+            <label for="cmp-repo-git">Repositório Git local (--repo-git, opcional)</label>
+            <div class="input-with-btn">
+              <input id="cmp-repo-git" type="text" placeholder="Padrão: detectado automaticamente pelo alvo">
+              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-repo-git" data-mode="local" data-local-only="true" data-only-dirs="true">Procurar Pasta</button>
+            </div>
+          </div>
+          <div class="checks-row compact-checks">
+            <label class="check-item"><input id="cmp-com-commits" type="checkbox" checked> Correlacionar Commits Git &amp; Blame por linha</label>
+            <label class="check-item"><input id="cmp-analise-risco" type="checkbox" checked> Análise de Risco e Contratos Java</label>
+          </div>
+        </div>
+
         <details class="advanced-box">
-          <summary>Opções de Filtros, Análise de Risco, Git Blame e SSH</summary>
+          <summary>Opções Avançadas (Filtros, Limites Git e Credenciais SSH)</summary>
           <div class="advanced-grid">
             <div class="field-group">
               <label for="cmp-filtros">Filtros de inclusão (-f, separados por vírgula)</label>
@@ -67,10 +81,6 @@
             <div class="field-group">
               <label for="cmp-ignorar">Padrões ignorados (--ignorar, separados por vírgula)</label>
               <input id="cmp-ignorar" type="text" placeholder="Ex: *.log, META-INF/*.SF">
-            </div>
-            <div class="field-group">
-              <label for="cmp-repo-git">Repositório Git local (opcional)</label>
-              <input id="cmp-repo-git" type="text" placeholder="Padrão: detectado automaticamente pelo alvo">
             </div>
             <div class="field-group">
               <label for="cmp-url-git">URL web base do Git (opcional, override MR/commit)</label>
@@ -93,10 +103,7 @@
           </div>
 
           <div class="checks-row">
-            <label class="check-item"><input id="cmp-analise-risco" type="checkbox" checked> Análise de Risco e Contratos Java</label>
-            <label class="check-item"><input id="cmp-com-commits" type="checkbox" checked> Correlacionar Commits Git &amp; Blame por linha</label>
             <label class="check-item"><input id="cmp-sem-linhas" type="checkbox"> Desativar Git Blame linha a linha</label>
-            <label class="check-item"><input id="cmp-sem-risco" type="checkbox"> Desativar análise de risco</label>
             <div class="inline-num">
               <label for="cmp-limite-commits">Máx. commits:</label>
               <input id="cmp-limite-commits" type="number" min="1" max="50" value="5">
@@ -218,7 +225,12 @@
                   <h3 id="insp-caminho"></h3>
                   <div id="insp-meta" class="insp-meta"></div>
                 </div>
-                <button type="button" id="btn-toggle-blame" class="btn btn-ghost">Ocultar autoria</button>
+                <div class="diff-legend-toolbar">
+                  <span class="legend-item legend-add">+ Adicionado</span>
+                  <span class="legend-item legend-mod">~ Modificado</span>
+                  <span class="legend-item legend-del">- Removido</span>
+                  <button type="button" id="btn-toggle-blame" class="btn btn-ghost" aria-pressed="true">Ocultar autoria</button>
+                </div>
               </div>
               <div id="insp-achados" class="insp-section" hidden></div>
               <div id="insp-commits" class="insp-section" hidden></div>
@@ -240,7 +252,7 @@
             <label for="pub-local">Pacote Local Aprovado</label>
             <div class="input-with-btn">
               <input id="pub-local" type="text" placeholder="Ex: ./target/app.jar" required>
-              <button type="button" class="btn btn-secondary btn-browse" data-target="pub-local" data-mode="local">Procurar Local</button>
+              <button type="button" class="btn btn-secondary btn-browse" data-target="pub-local" data-mode="local" data-local-only="true">Procurar Local</button>
             </div>
           </div>
 

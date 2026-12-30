@@ -526,5 +526,102 @@ class TestCompararPacotesCasoDeUso(unittest.TestCase):
                 Path(jar_fat).unlink(missing_ok=True)
 
 
+    def test_fluxo_jar_vs_java_diffs_precomputados_risco_profundo_padrao_e_novo_import_critico(self):
+        from unittest.mock import MagicMock
+        from tests.helpers import criar_jar_temporario
+
+        jar_base = criar_jar_temporario({
+            "BOOT-INF/classes/com/ex/MeuServico.class": b"\xca\xfe\xba\xbe\x00\x00\x00\x3d",
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "ws_custom"
+            arq_java = ws / "modulo_fora_maven" / "MeuServico.java"
+            arq_java.parent.mkdir(parents=True)
+            arq_java.write_text(
+                "package com.ex;\n"
+                "import com.externo.NovaDependencia;\n"
+                "public class MeuServico {\n"
+                "    public int calcular() { return 42; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            motor_mock = MagicMock()
+            motor_mock.obter_linhas.side_effect = [
+                [
+                    "package com.ex;\n",
+                    "public class MeuServico {\n",
+                    "    public int calcular() { return 1; }\n",
+                    "}\n",
+                ],
+                [
+                    "package com.ex;\n",
+                    "import com.externo.NovaDependencia;\n",
+                    "public class MeuServico {\n",
+                    "    public int calcular() { return 42; }\n",
+                    "}\n",
+                ],
+                # Leituras usadas durante análise de risco profunda
+                [
+                    "package com.ex;\n",
+                    "public class MeuServico {\n",
+                    "    public int calcular() { return 1; }\n",
+                    "}\n",
+                ],
+                [
+                    "package com.ex;\n",
+                    "import com.externo.NovaDependencia;\n",
+                    "public class MeuServico {\n",
+                    "    public int calcular() { return 42; }\n",
+                    "}\n",
+                ],
+            ]
+            motor_mock.diff_modificado.return_value = [
+                "--- base\n",
+                "+++ alvo\n",
+                "@@ -1,4 +1,5 @@\n",
+                " package com.ex;\n",
+                "+import com.externo.NovaDependencia;\n",
+                " public class MeuServico {\n",
+                "-    public int calcular() { return 1; }\n",
+                "+    public int calcular() { return 42; }\n",
+                " }\n",
+            ]
+
+            rastreador_mock = MagicMock()
+            rastreador_mock.obter_commits_arquivos.return_value = {}
+
+            try:
+                caso = CompararPacotesCasoDeUso(
+                    motor_diff=motor_mock,
+                    rastreador_git=rastreador_mock,
+                    desativar_auditoria=True,
+                )
+                rel = caso.executar(
+                    ParametrosComparacao(
+                        caminho_base=jar_base,
+                        caminho_alvo=ws,
+                        incluir_diff=False,
+                        incluir_commits=True,
+                        desativar_risco=False,
+                    )
+                )
+                # diffs_git é preservado em diffs_precomputados mesmo quando incluir_diff=False
+                self.assertIn("com/ex/MeuServico.class", rel.diffs_precomputados)
+                # analise_profunda executa por padrão quando risco não está desativado
+                self.assertIsNotNone(rel.risco)
+                self.assertTrue(rel.risco.analise_profunda_executada)
+                # Novo import fora de java.* classifica como CRÍTICO
+                self.assertEqual(rel.risco.nivel_geral, "critico")
+                self.assertTrue(
+                    any(
+                        a.categoria == "dependencia_codigo" and "com.externo.NovaDependencia" in (a.detalhe or "")
+                        for a in rel.risco.achados
+                    )
+                )
+            finally:
+                Path(jar_base).unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     unittest.main()

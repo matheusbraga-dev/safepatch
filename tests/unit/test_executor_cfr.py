@@ -167,5 +167,55 @@ class TestDescompiladorCFR(unittest.TestCase):
                 self.assertEqual(mapa2["com/app/A.class"], ["class Fallback {}\n"])
 
 
+    def test_cfr_usa_xmx_lru_e_evita_cascata_em_timeout_de_lote(self):
+        from collections import OrderedDict
+        from pathlib import Path
+        import subprocess
+        import tempfile
+        import zipfile
+        from unittest.mock import patch
+        from safepatch.infrastructure.descompilador.executor_cfr import (
+            DescompiladorCFR,
+            _MAX_CACHE_DESCOMPILACAO,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_cfr = Path(tmp) / "cfr.jar"
+            fake_cfr.write_bytes(b"PK")
+            jar = Path(tmp) / "app.jar"
+            with zipfile.ZipFile(jar, "w") as zf:
+                zf.writestr("com/ex/A.class", b"\xca\xfe\xba\xbe\x00\x00\x00\x3d")
+                zf.writestr("com/ex/B.class", b"\xca\xfe\xba\xbe\x00\x00\x00\x3e")
+
+            desc = DescompiladorCFR(
+                caminho_cfr_jar=fake_cfr,
+                java_cmd="java",
+                javap_cmd="javap",
+            )
+            self.assertIsInstance(desc._cache_memoria, OrderedDict)
+            for i in range(_MAX_CACHE_DESCOMPILACAO + 10):
+                desc._salvar_no_cache(f"sha_{i}", [f"line {i}"])
+            self.assertLessEqual(len(desc._cache_memoria), _MAX_CACHE_DESCOMPILACAO)
+
+            cmds = []
+
+            def _run_side(cmd, **_kwargs):
+                cmds.append(list(cmd))
+                if "--outputdir" in cmd:
+                    raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
+                return subprocess.CompletedProcess(cmd, 0, stdout='public class "com.ex.A" {}', stderr="")
+
+            with patch("safepatch.infrastructure.descompilador.executor_cfr.subprocess.run", side_effect=_run_side):
+                saida = desc.descompilar_lote(jar, ["com/ex/A.class", "com/ex/B.class"])
+
+            self.assertTrue(any("-Xmx512m" in c for c in cmds))
+            # Timeout em lote vai direto ao javap sem repetir CFR por arquivo
+            cfr_cmds = [c for c in cmds if str(fake_cfr) in c]
+            javap_cmds = [c for c in cmds if c[0] == "javap"]
+            self.assertEqual(len(cfr_cmds), 1)
+            self.assertEqual(len(javap_cmds), 2)
+            self.assertIn("com/ex/A.class", saida)
+
+
 if __name__ == "__main__":
     unittest.main()

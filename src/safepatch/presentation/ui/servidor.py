@@ -87,9 +87,21 @@ def _parsear_porta_opcional(valor: Any) -> Optional[int]:
     return porta
 
 
-def _validar_caminho_local_confinado(raiz_local: Optional[Path], caminho: str) -> str:
-    """Se raiz_local estiver configurada, valida e resolve caminhos locais dentro da raiz."""
-    if raiz_local is None or not caminho or eh_destino_ssh(caminho):
+def _validar_caminho_local_confinado(
+    raiz_local: Optional[Path],
+    caminho: str,
+    permitir_ssh: bool = True,
+) -> str:
+    """Valida caminho local (com confinamento opcional a raiz_local) e bloqueia URIs SSH quando local-only."""
+    if not caminho:
+        return caminho
+    if "\x00" in caminho:
+        raise PacoteInvalidoError("Caminho inválido (caractere nulo).")
+    if eh_destino_ssh(caminho):
+        if not permitir_ssh:
+            raise PacoteInvalidoError(f"Destino SSH não permitido para este campo local: '{mascarar_uri_ssh(caminho)}'.")
+        return caminho
+    if raiz_local is None:
         return caminho
     p = Path(caminho).expanduser()
     candidato = p if p.is_absolute() else (raiz_local / p)
@@ -386,7 +398,9 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
                 raise PacoteInvalidoError("Informe a URI SSH de destino.")
             chave_ssh = payload.get("chave_ssh") or None
             if chave_ssh:
-                chave_ssh = _validar_caminho_local_confinado(contexto.config.raiz_local, str(chave_ssh))
+                chave_ssh = _validar_caminho_local_confinado(
+                    contexto.config.raiz_local, str(chave_ssh), permitir_ssh=False
+                )
             porta_ssh = _parsear_porta_opcional(payload.get("porta_ssh"))
             senha_ssh = payload.get("senha_ssh") or os.environ.get("SAFEPATCH_SSH_PASSWORD") or None
 
@@ -422,16 +436,22 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
 
             chave_ssh = payload.get("chave_ssh") or None
             if chave_ssh:
-                chave_ssh = _validar_caminho_local_confinado(contexto.config.raiz_local, str(chave_ssh))
+                chave_ssh = _validar_caminho_local_confinado(
+                    contexto.config.raiz_local, str(chave_ssh), permitir_ssh=False
+                )
             porta_ssh = _parsear_porta_opcional(payload.get("porta_ssh"))
             senha_ssh = payload.get("senha_ssh") or os.environ.get("SAFEPATCH_SSH_PASSWORD") or None
             filtros = [str(f).strip() for f in (payload.get("filtros") or []) if str(f).strip()]
             ignorar = [str(g).strip() for g in (payload.get("ignorar") or []) if str(g).strip()]
             incluir_commits = bool(payload.get("incluir_commits", False))
-            limite_commits = max(1, int(payload.get("limite_commits") or 5))
+            limite_commits = max(1, min(100, int(payload.get("limite_commits") or 5)))
             caminho_repo_git = str(payload.get("caminho_repo_git") or "").strip() or None
             if caminho_repo_git:
-                caminho_repo_git = _validar_caminho_local_confinado(contexto.config.raiz_local, caminho_repo_git)
+                caminho_repo_git = _validar_caminho_local_confinado(
+                    contexto.config.raiz_local,
+                    caminho_repo_git,
+                    permitir_ssh=False,
+                )
             desativar_commits_linha = bool(payload.get("desativar_commits_por_linha", False))
             analisar_risco = bool(payload.get("analisar_risco", True))
             desativar_risco = bool(payload.get("desativar_risco", False))
@@ -478,6 +498,7 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
                         incluir_commits=incluir_commits,
                         limite_commits=limite_commits,
                         caminho_repo_git=caminho_repo_git,
+                        raiz_local_confinada=contexto.config.raiz_local,
                         desativar_commits_por_linha=desativar_commits_linha,
                         commits_por_linha=(incluir_commits and not desativar_commits_linha),
                         url_repo_git=url_repo_validada,
@@ -582,14 +603,18 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
             if not origem_local or not destino_uri:
                 raise PacoteInvalidoError("Informe 'caminho_origem_local' e 'destino_remoto'.")
 
-            origem_local = _validar_caminho_local_confinado(contexto.config.raiz_local, origem_local)
+            origem_local = _validar_caminho_local_confinado(
+                contexto.config.raiz_local, origem_local, permitir_ssh=False
+            )
             caminho_origem = Path(origem_local).expanduser().resolve()
             if not caminho_origem.is_file():
                 raise ArquivoNaoEncontradoError(str(caminho_origem))
 
             chave_ssh_prev = payload.get("chave_ssh") or None
             if chave_ssh_prev:
-                chave_ssh_prev = _validar_caminho_local_confinado(contexto.config.raiz_local, str(chave_ssh_prev))
+                chave_ssh_prev = _validar_caminho_local_confinado(
+                    contexto.config.raiz_local, str(chave_ssh_prev), permitir_ssh=False
+                )
             destino = parsear_destino_ssh(
                 destino_uri,
                 chave_privada=chave_ssh_prev,
@@ -637,7 +662,9 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
             if not origem_local or not destino_uri:
                 raise PacoteInvalidoError("Informe 'caminho_origem_local' e 'destino_remoto'.")
 
-            origem_local = _validar_caminho_local_confinado(contexto.config.raiz_local, origem_local)
+            origem_local = _validar_caminho_local_confinado(
+                contexto.config.raiz_local, origem_local, permitir_ssh=False
+            )
             caminho_origem = Path(origem_local).expanduser().resolve()
             if not caminho_origem.is_file():
                 raise ArquivoNaoEncontradoError(str(caminho_origem))
@@ -656,7 +683,9 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
 
             chave_ssh = payload.get("chave_ssh") or None
             if chave_ssh:
-                chave_ssh = _validar_caminho_local_confinado(contexto.config.raiz_local, str(chave_ssh))
+                chave_ssh = _validar_caminho_local_confinado(
+                    contexto.config.raiz_local, str(chave_ssh), permitir_ssh=False
+                )
             porta_ssh = _parsear_porta_opcional(payload.get("porta_ssh"))
             senha_ssh = payload.get("senha_ssh") or os.environ.get("SAFEPATCH_SSH_PASSWORD") or None
             criar_backup = bool(payload.get("criar_backup", True))
