@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
@@ -15,6 +16,7 @@ from safepatch.shared.sanitizacao import mascarar_credenciais_em_objeto, mascara
 
 CaminhoPath = Union[str, Path]
 CAMINHO_PADRAO_AUDITORIA = Path.home() / ".safepatch" / ".auditoria.jsonl"
+_LOCK_AUDITORIA = threading.Lock()
 
 
 def _ocultar_arquivo_se_windows(caminho: Path) -> None:
@@ -85,16 +87,20 @@ class GravadorAuditoriaJSONL(ProtocoloAuditoria):
             if erro:
                 registro["erro"] = mascarar_uri_ssh(str(erro))
 
-            self.caminho_arquivo.parent.mkdir(parents=True, exist_ok=True)
-            _proteger_permissoes_posix(self.caminho_arquivo.parent, 0o700)
-            _ocultar_arquivo_se_windows(self.caminho_arquivo.parent)
+            with _LOCK_AUDITORIA:
+                if self.caminho_arquivo.is_symlink():
+                    raise OSError("Arquivo de auditoria não pode ser um link simbólico.")
 
-            linha_json = json.dumps(registro, ensure_ascii=False) + "\n"
-            with open(self.caminho_arquivo, "a", encoding="utf-8") as f:
-                f.write(linha_json)
+                self.caminho_arquivo.parent.mkdir(parents=True, exist_ok=True)
+                _proteger_permissoes_posix(self.caminho_arquivo.parent, 0o700)
+                _ocultar_arquivo_se_windows(self.caminho_arquivo.parent)
 
-            _proteger_permissoes_posix(self.caminho_arquivo, 0o600)
-            _ocultar_arquivo_se_windows(self.caminho_arquivo)
+                linha_json = json.dumps(registro, ensure_ascii=False) + "\n"
+                with open(self.caminho_arquivo, "a", encoding="utf-8") as f:
+                    f.write(linha_json)
+
+                _proteger_permissoes_posix(self.caminho_arquivo, 0o600)
+                _ocultar_arquivo_se_windows(self.caminho_arquivo)
         except Exception as err:
             # A auditoria nunca deve quebrar o fluxo de execução principal do usuário
             sys.stderr.write(f"[AVISO AUDITORIA] Não foi possível gravar o log de auditoria: {err}\n")

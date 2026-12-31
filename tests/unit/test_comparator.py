@@ -1,7 +1,6 @@
 """Testes unitários para o comparador de pacotes (ComparadorPacotesConjuntos)."""
 
 import unittest
-from tests.helpers import SRC_PATH
 
 from safepatch.domain.modelos import ArquivoInfo
 from safepatch.infrastructure.comparacao.comparador_conjuntos import (

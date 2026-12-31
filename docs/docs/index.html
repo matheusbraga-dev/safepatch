@@ -6,12 +6,12 @@
   <title>Documentação — SafePatch</title>
   <meta
     name="description"
-    content="Manual técnico completo do SafePatch: instalação, subcomandos, comparação .jar vs .java, Git Blame por linha, análise de risco, SSH/deploy seguro, Web UI, MCP, saídas JSON/NDJSON, 44 flags CLI e FAQ."
+    content="Manual técnico completo do SafePatch: instalação, subcomandos, comparação .jar vs .java, Git Blame por linha, análise de risco, SSH/deploy seguro, Web UI, MCP, saídas JSON/NDJSON, 46 flags CLI e FAQ."
   />
-  <meta property="og:title" content="Documentação — SafePatch v1.9.3" />
+  <meta property="og:title" content="Documentação — SafePatch v1.9.4" />
   <meta
     property="og:description"
-    content="Referência completa da CLI (44 flags PT-BR/EN), 5 ferramentas MCP, saídas JSON/NDJSON, deploy SSH com rollback SHA-256 e Troubleshooting."
+    content="Referência completa da CLI (46 flags PT-BR/EN), 5 ferramentas MCP, saídas JSON/NDJSON, deploy SSH com rollback SHA-256 e Troubleshooting."
   />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://safepatch.matheusbraga.dev/docs/" />
@@ -80,7 +80,7 @@
       <div class="container" style="position: relative;">
         <div class="hero-eyebrow mono-label">
           <span class="dot" aria-hidden="true"></span>
-          <span data-i18n="docs.hero.eyebrow">Documentação · 11 capítulos · 44 parâmetros CLI · 5 ferramentas MCP</span>
+          <span data-i18n="docs.hero.eyebrow">Documentação · 11 capítulos · 46 parâmetros CLI · 5 ferramentas MCP</span>
         </div>
         <h1 style="font-size: clamp(1.9rem, 3.4vw, 2.7rem);" data-i18n="docs.hero.title">
           Manual Técnico do SafePatch.
@@ -108,7 +108,7 @@
                 />
                 <button id="doc-search-clear" class="docs-search-clear" type="button" data-i18n="docs.search.clear" hidden>limpar</button>
               </div>
-              <div id="doc-search-status" class="docs-search-status" data-i18n="docs.search.status">11 capítulos · 44 parâmetros CLI</div>
+              <div id="doc-search-status" class="docs-search-status" data-i18n="docs.search.status">11 capítulos · 46 parâmetros CLI</div>
             </div>
 
             <nav class="docs-toc" id="docs-toc" aria-label="Capítulos da documentação">
@@ -130,7 +130,7 @@
             <div id="docs-empty" class="docs-empty" role="status">
               <strong data-i18n="docs.empty.title">Nenhum capítulo ou parâmetro corresponde ao filtro informado.</strong>
               <p class="muted" style="margin: 0.35rem 0 0;" data-i18n="docs.empty.desc">
-                Limpe a busca para visualizar novamente os 11 capítulos e os 44 parâmetros da CLI.
+                Limpe a busca para visualizar novamente os 11 capítulos e os 46 parâmetros da CLI.
               </p>
             </div>
 
@@ -392,10 +392,10 @@
                   </thead>
                   <tbody>
                     <tr><td><code>comparar_pacotes</code></td><td data-i18n="docs.c7.r1">Retorna totais, listas resumidas (<code>limite=50</code>) e resumo de <code>risco</code>; aceita <code>incluir_commits</code>, <code>limite_commits</code>, <code>caminho_repo_git</code>, <code>desativar_commits_por_linha</code>, <code>url_repo_git</code>, <code>analisar_risco</code> e <code>desativar_risco</code>.</td></tr>
-                    <tr><td><code>obter_diff_arquivo</code></td><td data-i18n="docs.c7.r2">Gera diff unificado sob demanda de <code>caminho_interno</code>; com <code>incluir_commits=true</code> retorna <code>commits</code> enriquecidos e <code>rastreabilidade</code> linha a linha por padrão.</td></tr>
-                    <tr><td><code>gerar_relatorio</code></td><td data-i18n="docs.c7.r3">Exporta relatório completo (<code>html</code>, <code>json</code>, <code>markdown</code>/<code>md</code>) para <code>caminho_saida</code> local, retornando <code>risco_geral</code> e <code>totais_risco</code>.</td></tr>
+                    <tr><td><code>obter_diff_arquivo</code></td><td data-i18n="docs.c7.r2">Gera diff unificado sob demanda de <code>caminho_interno</code>; com <code>incluir_commits=true</code> retorna <code>commits</code> enriquecidos e <code>rastreabilidade</code> linha a linha (aceita <code>desativar_auditoria</code>, <code>limite_commits</code>, <code>caminho_repo_git</code> e <code>url_repo_git</code>).</td></tr>
+                    <tr><td><code>gerar_relatorio</code></td><td data-i18n="docs.c7.r3">Exporta relatório completo (<code>html</code>, <code>json</code>, <code>markdown</code>/<code>md</code>) para <code>caminho_saida</code> local (aceitando <code>incluir_diff</code>, <code>filtros</code>, <code>ignorar</code>, <code>desativar_auditoria</code> e opções Git/risco), retornando <code>risco_geral</code> e <code>totais_risco</code>.</td></tr>
                     <tr><td><code>consultar_auditoria</code></td><td data-i18n="docs.c7.r4">Consulta registros recentes de <code>~/.safepatch/.auditoria.jsonl</code> (ou <code>caminho_auditoria</code>) com <code>limite</code> configurável.</td></tr>
-                    <tr><td><code>rastrear_commits</code></td><td data-i18n="docs.c7.r5">Correlaciona caminhos alterados com commits Git via <code>git blame</code> (<code>caminho_base</code> + <code>caminho_alvo</code> ou <code>diffs_por_arquivo</code>) e retorna <code>rastreabilidade_por_arquivo</code>.</td></tr>
+                    <tr><td><code>rastrear_commits</code></td><td data-i18n="docs.c7.r5">Correlaciona caminhos alterados com commits Git via <code>git blame</code> (<code>caminho_base</code> + <code>caminho_alvo</code> ou <code>diffs_por_arquivo</code>, com <code>limite_commits</code>, <code>incluir_rastreabilidade_linhas</code> e <code>url_repo_git</code>).</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -421,7 +421,7 @@
                     <span class="mono-label" data-i18n="docs.c8.code1.h">stdout — Exemplo real de saída JSON (--json -)</span>
                     <button class="copy-btn" type="button" data-copy-target="code-sample-json">copiar</button>
                   </div>
-                  <pre class="code-lines" id="code-sample-json"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">{</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">  <span class="tok-str">"metadados"</span>: { <span class="tok-str">"pacote_base"</span>: <span class="tok-str">"app-v1.jar"</span>, <span class="tok-str">"pacote_alvo"</span>: <span class="tok-str">"src/main/java"</span>, <span class="tok-str">"gerado_em"</span>: <span class="tok-str">"2026-12-27T20:10:00"</span> },</span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">  <span class="tok-str">"totais"</span>: { <span class="tok-str">"adicionados"</span>: 1, <span class="tok-str">"removidos"</span>: 0, <span class="tok-str">"modificados"</span>: 1, <span class="tok-str">"inalterados"</span>: 18, <span class="tok-str">"ignorados"</span>: 0 },</span></span><span class="code-line"><span class="code-ln">4</span><span class="code-content">  <span class="tok-str">"modificados"</span>: [{</span></span><span class="code-line"><span class="code-ln">5</span><span class="code-content">    <span class="tok-str">"caminho"</span>: <span class="tok-str">"com/empresa/PrecoService.class"</span>,</span></span><span class="code-line"><span class="code-ln">6</span><span class="code-content">    <span class="tok-str">"delta_bytes"</span>: 420, <span class="tok-str">"delta_formatado"</span>: <span class="tok-str">"+420 B"</span>,</span></span><span class="code-line"><span class="code-ln">7</span><span class="code-content">    <span class="tok-str">"commits"</span>: [{ <span class="tok-str">"hash_curto"</span>: <span class="tok-str">"b5cf612"</span>, <span class="tok-str">"origem_diff"</span>: true, <span class="tok-str">"linhas_no_diff"</span>: 2, <span class="tok-str">"mr_id"</span>: <span class="tok-str">"!482"</span> }],</span></span><span class="code-line"><span class="code-ln">8</span><span class="code-content">    <span class="tok-str">"risco"</span>: { <span class="tok-str">"nivel"</span>: <span class="tok-str">"critico"</span> }</span></span><span class="code-line"><span class="code-ln">9</span><span class="code-content">  }],</span></span><span class="code-line"><span class="code-ln">10</span><span class="code-content">  <span class="tok-str">"risco"</span>: { <span class="tok-str">"nivel_geral"</span>: <span class="tok-str">"critico"</span> }</span></span><span class="code-line"><span class="code-ln">11</span><span class="code-content">}</span></span></code></pre>
+                  <pre class="code-lines" id="code-sample-json"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">{</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">  <span class="tok-str">"metadados"</span>: { <span class="tok-str">"pacote_base"</span>: <span class="tok-str">"app-v1.jar"</span>, <span class="tok-str">"pacote_alvo"</span>: <span class="tok-str">"src/main/java"</span>, <span class="tok-str">"gerado_em"</span>: <span class="tok-str">"2026-12-27T20:10:00"</span> },</span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">  <span class="tok-str">"totais"</span>: { <span class="tok-str">"adicionados"</span>: 1, <span class="tok-str">"removidos"</span>: 0, <span class="tok-str">"modificados"</span>: 1, <span class="tok-str">"inalterados"</span>: 18, <span class="tok-str">"ignorados"</span>: 0 },</span></span><span class="code-line"><span class="code-ln">4</span><span class="code-content">  <span class="tok-str">"modificados"</span>: [{</span></span><span class="code-line"><span class="code-ln">5</span><span class="code-content">    <span class="tok-str">"caminho"</span>: <span class="tok-str">"com/empresa/PrecoService.class"</span>,</span></span><span class="code-line"><span class="code-ln">6</span><span class="code-content">    <span class="tok-str">"delta_bytes"</span>: 420, <span class="tok-str">"delta_formatado"</span>: <span class="tok-str">"+420 B"</span>,</span></span><span class="code-line"><span class="code-ln">7</span><span class="code-content">    <span class="tok-str">"commits"</span>: [{ <span class="tok-str">"hash"</span>: <span class="tok-str">"b5cf612"</span>, <span class="tok-str">"origem_diff"</span>: true, <span class="tok-str">"linhas_no_diff"</span>: 2, <span class="tok-str">"mr_id"</span>: <span class="tok-str">"!482"</span> }],</span></span><span class="code-line"><span class="code-ln">8</span><span class="code-content">    <span class="tok-str">"risco"</span>: { <span class="tok-str">"nivel"</span>: <span class="tok-str">"critico"</span> }</span></span><span class="code-line"><span class="code-ln">9</span><span class="code-content">  }],</span></span><span class="code-line"><span class="code-ln">10</span><span class="code-content">  <span class="tok-str">"risco"</span>: { <span class="tok-str">"nivel_geral"</span>: <span class="tok-str">"critico"</span> }</span></span><span class="code-line"><span class="code-ln">11</span><span class="code-content">}</span></span></code></pre>
                 </div>
 
                 <div class="code-frame">
@@ -429,7 +429,7 @@
                     <span class="mono-label" data-i18n="docs.c8.code2.h">stderr — Streaming NDJSON (--eventos-progresso)</span>
                     <button class="copy-btn" type="button" data-copy-target="code-sample-ndjson">copiar</button>
                   </div>
-                  <pre class="code-lines" id="code-sample-ndjson"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">{<span class="tok-str">"evento"</span>: <span class="tok-str">"progresso"</span>, <span class="tok-str">"etapa"</span>: <span class="tok-str">"download_ssh_progresso"</span>, <span class="tok-str">"percentual"</span>: 45.0, <span class="tok-str">"mensagem"</span>: <span class="tok-str">"Baixando pacote via SSH (45.0%)..."</span>}</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">{<span class="tok-str">"evento"</span>: <span class="tok-str">"progresso"</span>, <span class="tok-str">"etapa"</span>: <span class="tok-str">"analise_risco"</span>, <span class="tok-str">"percentual"</span>: 90.0, <span class="tok-str">"mensagem"</span>: <span class="tok-str">"Analisando contratos Java e dependências..."</span>}</span></span></code></pre>
+                  <pre class="code-lines" id="code-sample-ndjson"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">{<span class="tok-str">"evento"</span>: <span class="tok-str">"progresso"</span>, <span class="tok-str">"etapa"</span>: <span class="tok-str">"download_ssh_progresso"</span>, <span class="tok-str">"percentual"</span>: 45.0, <span class="tok-str">"mensagem"</span>: <span class="tok-str">"Baixando pacote via SSH (45.0%)..."</span>}</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">{<span class="tok-str">"evento"</span>: <span class="tok-str">"progresso"</span>, <span class="tok-str">"etapa"</span>: <span class="tok-str">"risco"</span>, <span class="tok-str">"percentual"</span>: 86.0, <span class="tok-str">"mensagem"</span>: <span class="tok-str">"Avaliando risco e impacto do patch..."</span>}</span></span></code></pre>
                 </div>
 
                 <div class="code-frame">
@@ -437,7 +437,7 @@
                     <span class="mono-label" data-i18n="docs.c8.code3.h">terminal — Saída padrão com --diff --com-commits</span>
                     <button class="copy-btn" type="button" data-copy-target="code-sample-term">copiar</button>
                   </div>
-                  <pre class="code-lines" id="code-sample-term"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">[!] ARQUIVOS MODIFICADOS:</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">    com/empresa/Controller.class (Fonte: Controller.java) | -1.20 KB</span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">      • WORKING [MODIFICOU O DIFF · 5 linha(s)] | 2026-12-20 | Local | Alteração local não commitada</span></span><span class="code-line"><span class="code-ln">4</span><span class="code-content">      • b5cf612 [MODIFICOU O DIFF · 2 linha(s)] | 2026-12-12 | Matheus | feat(api): novo endpoint /status</span></span></code></pre>
+                  <pre class="code-lines" id="code-sample-term"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">[~] ARQUIVOS MODIFICADOS (Atenção - Possíveis Conflitos):</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">    com/empresa/Controller.class (fonte local: Controller.java) (Bytecode: 12.40 KB ↔ Fonte: 11.20 KB)</span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">      • WORKING [MODIFICOU O DIFF · 5 linha(s)] | 2026-12-20 | Local | Alteração local não commitada</span></span><span class="code-line"><span class="code-ln">4</span><span class="code-content">      • b5cf612 [MODIFICOU O DIFF · 2 linha(s)] | 2026-12-12 | Matheus | feat(api): novo endpoint /status</span></span></code></pre>
                 </div>
               </div>
 
@@ -458,28 +458,28 @@
               </div>
             </article>
 
-            <!-- CAPÍTULO 9: 44 FLAGS CLI -->
-            <article class="doc-chapter" id="cli" data-keywords="referencia completa parametros flags cli base alvo filtro ignorar diff diff-arquivo silencioso quiet eventos-progresso verbose limite no-color json json-stdout md markdown html fail-on-conflict com-commits limite-commits repo-git commits-por-linha sem-commits-por-linha url-repo-git analisar-risco sem-risco falhar-em-risco chave-ssh porta-ssh senha-ssh salvar-copia-local listar-remoto navegar-remoto publicar deploy sem-backup sem-verificacao listar-auditoria arquivo-auditoria sem-auditoria mcp mcp-raiz ui porta sem-navegador version help">
+            <!-- CAPÍTULO 9: 46 FLAGS CLI -->
+            <article class="doc-chapter" id="cli" data-keywords="referencia completa parametros flags cli base alvo filtro ignorar diff diff-arquivo silencioso quiet eventos-progresso verbose limite no-color json json-stdout md markdown html fail-on-conflict com-commits limite-commits repo-git commits-por-linha sem-commits-por-linha url-repo-git analisar-risco sem-risco falhar-em-risco chave-ssh porta-ssh senha-ssh ssh-estrito strict-ssh salvar-copia-local listar-remoto navegar-remoto publicar deploy sem-backup sem-verificacao listar-auditoria arquivo-auditoria sem-auditoria mcp mcp-raiz ui porta sem-navegador ui-raiz ui-root version help">
               <div class="doc-chapter-head">
                 <span class="doc-chapter-num">09</span>
                 <h3 data-i18n="docs.c9.h">Referência Completa de Parâmetros da CLI</h3>
               </div>
 
               <p data-i18n="docs.c9.p">
-                Todas as 44 flags e opções verificadas diretamente em <code>src/safepatch/presentation/cli.py</code> e no
+                Todas as 46 flags e opções verificadas diretamente em <code>src/safepatch/presentation/cli.py</code> e no
                 <code>README.md</code>. Utilize a busca ao lado ou filtre por categoria abaixo.
               </p>
 
               <div class="cli-filter-bar">
                 <div class="cli-cat-btns" role="group" aria-label="Filtrar parâmetros da CLI por categoria">
-                  <button class="cli-cat-btn active" type="button" data-cli-cat="todas" data-i18n="docs.cli.cat.all">Todas (44)</button>
+                  <button class="cli-cat-btn active" type="button" data-cli-cat="todas" data-i18n="docs.cli.cat.all">Todas (46)</button>
                   <button class="cli-cat-btn" type="button" data-cli-cat="comparacao" data-i18n="docs.cli.cat.cmp">Comparação</button>
                   <button class="cli-cat-btn" type="button" data-cli-cat="git-risco" data-i18n="docs.cli.cat.git">Git &amp; Risco</button>
                   <button class="cli-cat-btn" type="button" data-cli-cat="ssh-deploy" data-i18n="docs.cli.cat.ssh">SSH &amp; Deploy</button>
                   <button class="cli-cat-btn" type="button" data-cli-cat="export-gui" data-i18n="docs.cli.cat.exp">Exportação &amp; GUI</button>
                   <button class="cli-cat-btn" type="button" data-cli-cat="auditoria-mcp-ui" data-i18n="docs.cli.cat.misc">Auditoria, MCP, UI &amp; Geral</button>
                 </div>
-                <span id="cli-count" class="cli-count" data-i18n="docs.cli.count">Exibindo 44 de 44</span>
+                <span id="cli-count" class="cli-count" data-i18n="docs.cli.count">Exibindo 46 de 46</span>
               </div>
 
               <div class="table-wrap">
@@ -530,6 +530,7 @@
                     <tr class="cli-row" data-cat="ssh-deploy"><td><code>--publicar</code></td><td><code>--deploy</code></td><td><code>nargs=2</code></td><td data-i18n="docs.cli.d32">Publica o pacote aprovado no servidor remoto (<code>&lt;local&gt; &lt;remoto&gt;</code>) com backup e rollback SHA-256.</td></tr>
                     <tr class="cli-row" data-cat="ssh-deploy"><td><code>--sem-backup</code></td><td><code>--no-backup</code></td><td><code>flag</code></td><td data-i18n="docs.cli.d33">Desativa a criação de backup remoto <code>.bak</code> antes do deploy.</td></tr>
                     <tr class="cli-row" data-cat="ssh-deploy"><td><code>--sem-verificacao</code></td><td><code>--no-verify</code></td><td><code>flag</code></td><td data-i18n="docs.cli.d34">Desativa a verificação pós-deploy por SHA-256.</td></tr>
+                    <tr class="cli-row" data-cat="ssh-deploy"><td><code>--ssh-estrito</code></td><td><code>--strict-ssh</code></td><td><code>flag</code></td><td data-i18n="docs.cli.d45">Exige chave do host já presente em <code>known_hosts</code> (<code>StrictHostKeyChecking=yes</code>).</td></tr>
 
                     <tr class="cli-row" data-cat="auditoria-mcp-ui"><td><code>--listar-auditoria</code></td><td><code>--list-audit</code></td><td><code>flag</code></td><td data-i18n="docs.cli.d35">Exibe os registros recentes gravados no log de auditoria.</td></tr>
                     <tr class="cli-row" data-cat="auditoria-mcp-ui"><td><code>--arquivo-auditoria</code></td><td><code>--audit-file</code></td><td><code>string</code></td><td data-i18n="docs.cli.d36">Caminho personalizado para o arquivo JSONL de auditoria.</td></tr>
@@ -539,6 +540,7 @@
                     <tr class="cli-row" data-cat="auditoria-mcp-ui"><td><code>--ui</code></td><td>-</td><td><code>flag</code></td><td data-i18n="docs.cli.d40">Inicia a interface Web local em <code>127.0.0.1</code> (também via <code>safepatch ui</code>).</td></tr>
                     <tr class="cli-row" data-cat="auditoria-mcp-ui"><td><code>--porta</code></td><td><code>--port</code></td><td><code>int</code></td><td data-i18n="docs.cli.d41">Porta HTTP local em <code>127.0.0.1</code> para a Web UI (padrão: porta livre automática).</td></tr>
                     <tr class="cli-row" data-cat="auditoria-mcp-ui"><td><code>--sem-navegador</code></td><td><code>--no-browser</code></td><td><code>flag</code></td><td data-i18n="docs.cli.d42">Não abre o navegador automaticamente ao iniciar a Web UI.</td></tr>
+                    <tr class="cli-row" data-cat="auditoria-mcp-ui"><td><code>--ui-raiz</code></td><td><code>--ui-root</code></td><td><code>string</code></td><td data-i18n="docs.cli.d46">Diretório raiz permitido para navegação e leitura local na Web UI.</td></tr>
                     <tr class="cli-row" data-cat="auditoria-mcp-ui"><td><code>-V</code>, <code>--version</code></td><td>-</td><td><code>flag</code></td><td data-i18n="docs.cli.d43">Exibe a versão instalada do SafePatch e encerra.</td></tr>
                     <tr class="cli-row" data-cat="auditoria-mcp-ui"><td><code>-h</code>, <code>--help</code></td><td>-</td><td><code>flag</code></td><td data-i18n="docs.cli.d44">Exibe a mensagem de ajuda com grupos de opções e exemplos rápidos.</td></tr>
                   </tbody>
@@ -564,7 +566,7 @@
                   <span class="mono-label" data-i18n="docs.c10.code1.h">src/safepatch/ — Estrutura real de camadas</span>
                   <button class="copy-btn" type="button" data-copy-target="code-tree">copiar</button>
                 </div>
-                <pre class="code-lines code-lines--tree" id="code-tree"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">src/safepatch/</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">├── __init__.py          <span class="tok-com" data-i18n="docs.c10.t01"># API pública e __version__ = "1.9.3"</span></span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">├── __main__.py          <span class="tok-com" data-i18n="docs.c10.t02"># Ponto de entrada (python -m safepatch)</span></span></span><span class="code-line"><span class="code-ln">4</span><span class="code-content">├── config/              <span class="tok-com" data-i18n="docs.c10.t03"># configuracoes.py (64 KB streaming, 50 MB teto, 15s)</span></span></span><span class="code-line"><span class="code-ln">5</span><span class="code-content">├── domain/              <span class="tok-com" data-i18n="docs.c10.t04"># modelos.py, protocolos.py, excecoes.py (zero I/O)</span></span></span><span class="code-line"><span class="code-ln">6</span><span class="code-content">├── application/         <span class="tok-com" data-i18n="docs.c10.t05"># dtos.py, casos_de_uso.py</span></span></span><span class="code-line"><span class="code-ln">7</span><span class="code-content">├── infrastructure/</span></span><span class="code-line"><span class="code-ln">8</span><span class="code-content">│   ├── auditoria/       <span class="tok-com" data-i18n="docs.c10.t06"># gravador_auditoria.py (.auditoria.jsonl)</span></span></span><span class="code-line"><span class="code-ln">9</span><span class="code-content">│   ├── comparacao/      <span class="tok-com" data-i18n="docs.c10.t07"># comparador_conjuntos.py</span></span></span><span class="code-line"><span class="code-ln">10</span><span class="code-content">│   ├── descompilador/   <span class="tok-com" data-i18n="docs.c10.t08"># executor_cfr.py (lote paralelo + javap)</span></span></span><span class="code-line"><span class="code-ln">11</span><span class="code-content">│   ├── diff/            <span class="tok-com" data-i18n="docs.c10.t09"># motor_diff.py (unified diff simétrico)</span></span></span><span class="code-line"><span class="code-ln">12</span><span class="code-content">│   ├── exportadores/    <span class="tok-com" data-i18n="docs.c10.t10"># exportador_json.py, markdown.py, html.py</span></span></span><span class="code-line"><span class="code-ln">13</span><span class="code-content">│   ├── git/             <span class="tok-com" data-i18n="docs.c10.t11"># rastreador_git.py (blame, log --follow, MRs)</span></span></span><span class="code-line"><span class="code-ln">14</span><span class="code-content">│   ├── leitores/        <span class="tok-com" data-i18n="docs.c10.t12"># leitor_zip, diretorio, fonte, universal</span></span></span><span class="code-line"><span class="code-ln">15</span><span class="code-content">│   ├── remoto/          <span class="tok-com" data-i18n="docs.c10.t13"># uri_ssh, transporte_nativo, paramiko, resolvedor</span></span></span><span class="code-line"><span class="code-ln">16</span><span class="code-content">│   ├── risco/           <span class="tok-com" data-i18n="docs.c10.t14"># analisador_risco.py (contratos, deps, key-only)</span></span></span><span class="code-line"><span class="code-ln">17</span><span class="code-content">│   └── sistema_arquivos/ <span class="tok-com" data-i18n="docs.c10.t15"># escritor_atomico.py, seguranca_caminhos.py</span></span></span><span class="code-line"><span class="code-ln">18</span><span class="code-content">├── presentation/        <span class="tok-com" data-i18n="docs.c10.t16"># cli.py, console.py, navegador_cli.py, mcp, ui/</span></span></span><span class="code-line"><span class="code-ln">19</span><span class="code-content">├── shared/              <span class="tok-com" data-i18n="docs.c10.t17"># formatacao.py, normalizador_java.py, sanitizacao.py</span></span></span><span class="code-line"><span class="code-ln">20</span><span class="code-content">└── bin/                 <span class="tok-com" data-i18n="docs.c10.t18"># cfr.jar embutido</span></span></span></code></pre>
+                <pre class="code-lines code-lines--tree" id="code-tree"><code><span class="code-line"><span class="code-ln">1</span><span class="code-content">src/safepatch/</span></span><span class="code-line"><span class="code-ln">2</span><span class="code-content">├── __init__.py          <span class="tok-com" data-i18n="docs.c10.t01"># API pública e __version__ = "1.9.4"</span></span></span><span class="code-line"><span class="code-ln">3</span><span class="code-content">├── __main__.py          <span class="tok-com" data-i18n="docs.c10.t02"># Ponto de entrada (python -m safepatch)</span></span></span><span class="code-line"><span class="code-ln">4</span><span class="code-content">├── config/              <span class="tok-com" data-i18n="docs.c10.t03"># configuracoes.py (64 KB streaming, 50 MB teto, 15s)</span></span></span><span class="code-line"><span class="code-ln">5</span><span class="code-content">├── domain/              <span class="tok-com" data-i18n="docs.c10.t04"># modelos.py, protocolos.py, excecoes.py (zero I/O)</span></span></span><span class="code-line"><span class="code-ln">6</span><span class="code-content">├── application/         <span class="tok-com" data-i18n="docs.c10.t05"># dtos.py, casos_de_uso.py</span></span></span><span class="code-line"><span class="code-ln">7</span><span class="code-content">├── infrastructure/</span></span><span class="code-line"><span class="code-ln">8</span><span class="code-content">│   ├── auditoria/       <span class="tok-com" data-i18n="docs.c10.t06"># gravador_auditoria.py (.auditoria.jsonl)</span></span></span><span class="code-line"><span class="code-ln">9</span><span class="code-content">│   ├── comparacao/      <span class="tok-com" data-i18n="docs.c10.t07"># comparador_conjuntos.py</span></span></span><span class="code-line"><span class="code-ln">10</span><span class="code-content">│   ├── descompilador/   <span class="tok-com" data-i18n="docs.c10.t08"># executor_cfr.py (lote paralelo + javap)</span></span></span><span class="code-line"><span class="code-ln">11</span><span class="code-content">│   ├── diff/            <span class="tok-com" data-i18n="docs.c10.t09"># motor_diff.py (unified diff simétrico)</span></span></span><span class="code-line"><span class="code-ln">12</span><span class="code-content">│   ├── exportadores/    <span class="tok-com" data-i18n="docs.c10.t10"># exportador_json.py, markdown.py, html.py</span></span></span><span class="code-line"><span class="code-ln">13</span><span class="code-content">│   ├── git/             <span class="tok-com" data-i18n="docs.c10.t11"># rastreador_git.py (blame, log --follow, MRs)</span></span></span><span class="code-line"><span class="code-ln">14</span><span class="code-content">│   ├── leitores/        <span class="tok-com" data-i18n="docs.c10.t12"># leitor_zip, diretorio, fonte, universal</span></span></span><span class="code-line"><span class="code-ln">15</span><span class="code-content">│   ├── remoto/          <span class="tok-com" data-i18n="docs.c10.t13"># uri_ssh, transporte_nativo, paramiko, resolvedor</span></span></span><span class="code-line"><span class="code-ln">16</span><span class="code-content">│   ├── risco/           <span class="tok-com" data-i18n="docs.c10.t14"># analisador_risco.py (contratos, deps, key-only)</span></span></span><span class="code-line"><span class="code-ln">17</span><span class="code-content">│   └── sistema_arquivos/ <span class="tok-com" data-i18n="docs.c10.t15"># escritor_atomico.py, seguranca_caminhos.py</span></span></span><span class="code-line"><span class="code-ln">18</span><span class="code-content">├── presentation/        <span class="tok-com" data-i18n="docs.c10.t16"># cli.py, console.py, navegador_cli.py, mcp, ui/</span></span></span><span class="code-line"><span class="code-ln">19</span><span class="code-content">├── shared/              <span class="tok-com" data-i18n="docs.c10.t17"># formatacao.py, normalizador_java.py, sanitizacao.py</span></span></span><span class="code-line"><span class="code-ln">20</span><span class="code-content">└── bin/                 <span class="tok-com" data-i18n="docs.c10.t18"># cfr.jar embutido</span></span></span></code></pre>
               </div>
             </article>
 
@@ -641,7 +643,7 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>SafePatch v1.9.3</strong> · <span data-i18n="footer.created">Criado por</span>
+        <strong>SafePatch v1.9.4</strong> · <span data-i18n="footer.created">Criado por</span>
         <a class="signal-text" href="https://matheusbraga.dev" target="_blank" rel="noopener noreferrer">Matheus Braga</a>
         · <span data-i18n="footer.license">Licença MIT</span>
       </div>
@@ -672,7 +674,7 @@
       <div id="cmdk-results" class="cmdk-results"></div>
       <div class="cmdk-foot">
         <span data-i18n="cmdk.hint">↑↓ navegar · Enter abrir · Esc fechar</span>
-        <span>SafePatch v1.9.3</span>
+        <span>SafePatch v1.9.4</span>
       </div>
     </div>
   </div>

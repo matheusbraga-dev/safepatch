@@ -253,15 +253,16 @@ class MotorDiff(ProtocoloDiferenciador):
                 raw_bytes = arquivo_alvo.read_bytes()
             else:
                 with zipfile.ZipFile(caminho_pacote_path, "r") as zf:
-                    raw_bytes = ler_entrada_zip_segura(
+                    lido_zip = ler_entrada_zip_segura(
                         zf,
                         candidatos_caminho_interno(caminho_interno),
                         caminho_interno,
                         self.configuracoes.tamanho_maximo_descompactado,
                         self.configuracoes.tamanho_bloco,
                     )
-                    if raw_bytes is None:
+                    if lido_zip is None:
                         return None
+                    raw_bytes = lido_zip
 
             # Se contiver bytes nulos, consideramos arquivo binário
             if b"\x00" in raw_bytes:

@@ -45,10 +45,19 @@ class LeitorPacoteZip(ProtocoloLeitor):
         """Lê o pacote compactado e mapeia os arquivos físicos internos."""
         caminho_valido = self.validar_pacote(caminho_pacote)
         inventario: Dict[str, ArquivoInfo] = {}
+        total_entradas = 0
+        total_descompactado = 0
 
         try:
             with zipfile.ZipFile(caminho_valido, "r") as arquivo_zip:
                 for info in arquivo_zip.infolist():
+                    total_entradas += 1
+                    if total_entradas > self.configuracoes.max_entradas_pacote:
+                        raise LimiteTamanhoExcedidoError(
+                            str(caminho_valido),
+                            total_entradas,
+                            self.configuracoes.max_entradas_pacote,
+                        )
                     if info.is_dir():
                         continue
                     if eh_symlink_zip(info) or not validar_caminho_interno_zip(info.filename):
@@ -63,6 +72,13 @@ class LeitorPacoteZip(ProtocoloLeitor):
                         )
 
                     hash_sha256, tamanho_real = self._calcular_hash_streaming(arquivo_zip, info)
+                    total_descompactado += tamanho_real
+                    if total_descompactado > self.configuracoes.tamanho_maximo_total_descompactado:
+                        raise LimiteTamanhoExcedidoError(
+                            info.filename,
+                            total_descompactado,
+                            self.configuracoes.tamanho_maximo_total_descompactado,
+                        )
                     registro = ArquivoInfo(
                         caminho=info.filename,
                         hash_sha256=hash_sha256,

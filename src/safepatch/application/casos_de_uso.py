@@ -121,7 +121,7 @@ class CompararPacotesCasoDeUso:
                 "Use: baixo, medio, alto ou critico."
             )
 
-        auditor = None
+        auditor: Optional[ProtocoloAuditoria] = None
         if not parametros.desativar_auditoria:
             if parametros.caminho_auditoria:
                 auditor = GravadorAuditoriaJSONL(parametros.caminho_auditoria)
@@ -161,7 +161,8 @@ class CompararPacotesCasoDeUso:
                         tuple(parametros.padroes_ignorar), tuple(parametros.padroes_filtro)
                     )
                 except TypeError:
-                    comparador = self.comparador_factory(tuple(parametros.padroes_ignorar))
+                    factory_unaria: Any = self.comparador_factory
+                    comparador = factory_unaria(tuple(parametros.padroes_ignorar))
 
                 rotulo_base = (
                     mascarar_uri_ssh(parametros.nome_exibicao_base)
@@ -517,6 +518,7 @@ class CompararPacotesCasoDeUso:
         caminho_auditoria: Optional[CaminhoPath] = None,
     ) -> Dict[str, Any]:
         """Obtém o diff sob demanda para um arquivo individual (útil para inspeção em GUIs)."""
+        auditor: Optional[ProtocoloAuditoria] = None
         if desativar_auditoria:
             auditor = None
         elif caminho_auditoria:
@@ -888,6 +890,7 @@ class RastrearCommitsCasoDeUso:
         rastreabilidade_saida: Optional[Dict[str, RastreabilidadeArquivo]] = None,
         url_repo: Optional[str] = None,
         incluir_linhas: bool = False,
+        raiz_confinada: Optional[CaminhoPath] = None,
     ) -> Dict[str, List[CommitGitInfo]]:
         """Retorna os commits por arquivo informado, com atribuição por diff quando disponível."""
         diffs_efetivos: Optional[Dict[str, Sequence[str]]] = diffs_por_arquivo
@@ -920,5 +923,7 @@ class RastrearCommitsCasoDeUso:
             kwargs["url_repo"] = url_repo
         if aceita_kwargs or "incluir_linhas" in sig_git:
             kwargs["incluir_linhas"] = incluir_linhas
+        if (aceita_kwargs or "raiz_confinada" in sig_git) and raiz_confinada is not None:
+            kwargs["raiz_confinada"] = raiz_confinada
 
         return self.rastreador_git.obter_commits_arquivos(**kwargs)

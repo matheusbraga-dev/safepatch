@@ -6,9 +6,9 @@
   <title>Changelog — SafePatch</title>
   <meta
     name="description"
-    content="Histórico completo de versões e lançamentos do SafePatch (v1.0.0 até v1.9.3): Web UI local, Análise de Risco O(n), Git Blame linha a linha, MCP Server e conexões SSH/SFTP."
+    content="Histórico completo de versões e lançamentos do SafePatch (v1.0.0 até v1.9.4): Web UI local, Análise de Risco O(n), Git Blame linha a linha, MCP Server e conexões SSH/SFTP."
   />
-  <meta property="og:title" content="Changelog — SafePatch (v1.0.0 – v1.9.3)" />
+  <meta property="og:title" content="Changelog — SafePatch (v1.0.0 – v1.9.4)" />
   <meta
     property="og:description"
     content="Acompanhe todas as releases do SafePatch no formato Keep a Changelog + SemVer."
@@ -80,7 +80,7 @@
       <div class="container" style="position: relative;">
         <div class="hero-eyebrow mono-label">
           <span class="dot" aria-hidden="true"></span>
-          <span data-i18n="cl.hero.eyebrow">Changelog · Keep a Changelog · SemVer · v1.0.0 – v1.9.3</span>
+          <span data-i18n="cl.hero.eyebrow">Changelog · Keep a Changelog · SemVer · v1.0.0 – v1.9.4</span>
         </div>
         <h1 style="font-size: clamp(1.9rem, 3.4vw, 2.7rem);" data-i18n="cl.hero.title">
           Histórico de Releases.
@@ -95,17 +95,38 @@
       <div class="container">
         <div class="cli-filter-bar" style="margin-top: 0; margin-bottom: 1.5rem;">
           <div class="cli-cat-btns" role="group" aria-label="Filtrar histórico por área">
-            <button class="cli-cat-btn active" type="button" data-cl-filter="todos" data-i18n="cl.f.all">Todas (18)</button>
+            <button class="cli-cat-btn active" type="button" data-cl-filter="todos" data-i18n="cl.f.all">Todas (19)</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="ui">Web UI</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="risco" data-i18n="cl.f.risk">Risco &amp; Segurança</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="git">Git Blame &amp; Diff</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="ssh">SSH &amp; Deploy</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="mcp">MCP &amp; CLI</button>
           </div>
-          <span id="cl-count" class="cli-count" data-i18n="cl.count">Exibindo 18 de 18 releases</span>
+          <span id="cl-count" class="cli-count" data-i18n="cl.count">Exibindo 19 de 19 releases</span>
         </div>
 
         <div class="changelog-list">
+          <article class="changelog-entry" data-tags="ui risco git ssh mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.9.4</span>
+              <span class="release-date">2026-12-31</span>
+            </div>
+            <h3 data-i18n="cl.194.t">Hardening de Segurança (MCP, SSH, HTTP e Leitores), Correções na Web UI, Sincronização de Docs e CI</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.194.l1"><strong>Confinamento MCP, Git &amp; Web UI</strong>: proteção contra escape via <code>--show-toplevel</code>/<code>--git-common-dir</code>/<code>--git-dir</code> no MCP, resolução relativa dentro de <code>raiz_permitida</code>, flags Git endurecidas (<code>protocol.file.allow=never</code>, <code>core.hooksPath</code>) e nova flag <code>--ui-raiz</code> (<code>--ui-root</code>).</li>
+              <li data-i18n="cl.194.l2"><strong>SSH &amp; Deploy Atômico</strong>: modo opt-in <code>--ssh-estrito</code> (<code>StrictHostKeyChecking=yes</code>), desabilitação de <code>ControlMaster</code> com senha, staging temporário remoto + promoção atômica via <code>mv -f</code> em <code>--publicar</code>, bloqueio de symlinks e sanitização de nomes reservados Windows/controle.</li>
+              <li data-i18n="cl.194.l3"><strong>Web UI, Leitores, Risco &amp; Exportadores</strong>: <code>sha256_esperado</code> obrigatório no deploy UI, timeout HTTP de 30s, correções na SPA (<code>consumirStreamTarefa</code>, <code>nav-ssh-subir</code>, <code>#aud-limite</code>), limites anti-Zip-Bomb acumulados, limite de profundidade XML (<code>64</code>), campos Java inicializados com <code>{</code>, cerca dinâmica e escape em tabelas Markdown, anti-symlink na escrita atômica e auditoria.</li>
+              <li data-i18n="cl.194.l4"><strong>Documentação &amp; CI</strong>: sincronização de <code>docs/</code>, <code>README.md</code> e guias do projeto (<code>Python &gt;=3.10</code>), adição de <code>ruff</code> e <code>mypy</code> estritamente em <code>[dev]</code>/CI (mantendo zero deps em runtime) e ampliação da suíte de testes.</li>
+            </ul>
+            <div class="release-tags">
+              <span class="release-tag" data-i18n="cl.tag.sec">segurança</span>
+              <span class="release-tag">mcp</span>
+              <span class="release-tag">ssh</span>
+              <span class="release-tag">web-ui</span>
+              <span class="release-tag">ci</span>
+            </div>
+          </article>
+
           <article class="changelog-entry" data-tags="ui risco git mcp">
             <div class="release-meta">
               <span class="release-ver">v1.9.3</span>
@@ -332,7 +353,7 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>SafePatch v1.9.3</strong> · <span data-i18n="footer.created">Criado por</span>
+        <strong>SafePatch v1.9.4</strong> · <span data-i18n="footer.created">Criado por</span>
         <a class="signal-text" href="https://matheusbraga.dev" target="_blank" rel="noopener noreferrer">Matheus Braga</a>
         · <span data-i18n="footer.license">Licença MIT</span>
       </div>
@@ -363,7 +384,7 @@
       <div id="cmdk-results" class="cmdk-results"></div>
       <div class="cmdk-foot">
         <span data-i18n="cmdk.hint">↑↓ navegar · Enter abrir · Esc fechar</span>
-        <span>SafePatch v1.9.3</span>
+        <span>SafePatch v1.9.4</span>
       </div>
     </div>
   </div>

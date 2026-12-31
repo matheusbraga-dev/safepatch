@@ -399,8 +399,8 @@ def _parsear_membro(
                         assinatura_exibicao=f"{vis} {retorno} {nome_membro}({assinatura_params})",
                     )
 
-    if not tem_corpo:
-        # Campo público/protegido
+    if not tem_corpo or "=" in limpo:
+        # Campo público/protegido (inclusive inicializado com expressão lambda/classe anônima contendo '{')
         parte_esq = limpo.split("=", 1)[0].strip()
         tokens = parte_esq.split()
         vis, sem_mods = _extrair_visibilidade(tokens)

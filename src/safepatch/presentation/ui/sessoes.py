@@ -374,10 +374,11 @@ class _TarefaUI:
 class GerenciadorTarefasUI:
     """Executa operações longas em background e publica eventos de progresso para streaming."""
 
-    def __init__(self, max_tarefas: int = 20):
+    def __init__(self, max_tarefas: int = 20, max_concorrentes: int = 4):
         self.max_tarefas = max(4, max_tarefas)
         self._tarefas: "OrderedDict[str, _TarefaUI]" = OrderedDict()
         self._lock = threading.Lock()
+        self._semaforo = threading.Semaphore(max(1, max_concorrentes))
 
     def iniciar(self, executor: Callable[[Callable[[Dict[str, Any]], None]], Dict[str, Any]]) -> str:
         """Dispara uma tarefa assíncrona e retorna seu job_id."""
@@ -395,7 +396,8 @@ class GerenciadorTarefasUI:
 
         def worker() -> None:
             try:
-                resultado = executor(emitir)
+                with self._semaforo:
+                    resultado = executor(emitir)
                 tarefa.fila.put({"evento": "resultado", "dados": resultado})
             except Exception as err:
                 tarefa.fila.put({

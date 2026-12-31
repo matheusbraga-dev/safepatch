@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from tests.helpers import SRC_PATH, criar_jar_temporario
+from tests.helpers import criar_jar_temporario
 
 from safepatch.domain.modelos import (
     ArquivoInfo,
@@ -370,6 +370,27 @@ class TestExporters(unittest.TestCase):
         self.assertNotIn("<script>alert(1)</script>", html)
         self.assertNotIn("<img src=x onerror=alert(1)>", html)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+
+    def test_markdown_cerca_dinamica_escape_tabelas_e_mascaramento_exportadores(self):
+        jar_b = criar_jar_temporario({"doc|1.txt": "antes\n```\n"})
+        jar_a = criar_jar_temporario({"doc|1.txt": "depois\n```\n<script>x</script>\n"})
+        rel = RelatorioComparacao(
+            pacote_base="ssh://deploy:Segredo@prod/v1.jar",
+            pacote_alvo="ssh://deploy:Segredo@prod/v2.jar",
+            modificados=[
+                ArquivoModificadoInfo(
+                    "doc|1.txt",
+                    ArquivoInfo("doc|1.txt", "hb", 10),
+                    ArquivoInfo("doc|1.txt", "ha", 20),
+                )
+            ],
+        )
+        md = ExportadorMarkdown().para_markdown(rel, incluir_diff=True, caminho_base=jar_b, caminho_alvo=jar_a)
+        self.assertIn("doc\\|1.txt", md)
+        self.assertIn("````diff", md)
+        self.assertNotIn("Segredo", md)
+        self.assertNotIn("Segredo", ExportadorHTML().para_html(rel))
+        self.assertNotIn("Segredo", json.dumps(ExportadorJSON().para_dict(rel)))
 
 
 if __name__ == "__main__":

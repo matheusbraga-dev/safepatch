@@ -1,5 +1,6 @@
 """Rastreador de commits Git locais para correlação de arquivos e trechos de diff."""
 
+import os
 import re
 import shutil
 import subprocess
@@ -185,18 +186,33 @@ class RastreadorGit(ProtocoloRastreadorGit):
         for arg in args:
             if "\x00" in arg:
                 return None
+        null_hooks = "NUL" if os.name == "nt" else "/dev/null"
+        prefixo_seguro = [
+            "-c", "core.fsmonitor=false",
+            "-c", "protocol.file.allow=never",
+            "-c", "core.alternateRefsCommand=",
+            "-c", "diff.external=",
+            "-c", f"core.hooksPath={null_hooks}",
+        ]
         cmd_args = list(args)
-        if not (len(cmd_args) >= 2 and cmd_args[0] == "-c" and cmd_args[1] == "core.fsmonitor=false"):
-            cmd_args = ["-c", "core.fsmonitor=false", *cmd_args]
+        if len(cmd_args) >= 2 and cmd_args[0] == "-c" and cmd_args[1] == "core.fsmonitor=false":
+            cmd_args = cmd_args[2:]
+        cmd_args = [*prefixo_seguro, *cmd_args]
+        kwargs_sub: Dict[str, Any] = {
+            "capture_output": True,
+            "stdin": subprocess.DEVNULL,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "check": False,
+            "timeout": self.timeout,
+        }
+        if os.name == "nt":
+            kwargs_sub["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         try:
             res = subprocess.run(
                 [self.binario_git, "-C", str(diretorio), *cmd_args],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-                timeout=self.timeout,
+                **kwargs_sub,
             )
             if res.returncode != 0:
                 return None
@@ -248,22 +264,26 @@ class RastreadorGit(ProtocoloRastreadorGit):
                 continue
             saida = self._executar_git(diretorio, ["rev-parse", "--show-toplevel"])
             if saida:
-                raiz = Path(saida.strip())
-                if raiz.is_dir():
+                raiz: Optional[Path] = Path(saida.strip())
+                if raiz is not None and raiz.is_dir():
                     if raiz_conf_path is not None and not caminho_dentro_da_raiz(raiz_conf_path, raiz):
                         if eh_explicito:
                             raise PacoteInvalidoError("A raiz do repositório Git escapa do diretório permitido.")
                         continue
                     if raiz_conf_path is not None:
-                        git_common = self._executar_git(raiz, ["rev-parse", "--git-common-dir"])
-                        if git_common and git_common.strip():
-                            p_git = Path(git_common.strip())
-                            if not p_git.is_absolute():
-                                p_git = raiz / p_git
-                            if p_git.exists() and not caminho_dentro_da_raiz(raiz_conf_path, p_git):
-                                if eh_explicito:
-                                    raise PacoteInvalidoError("Diretório interno Git escapa da raiz permitida.")
-                                continue
+                        for flag_git_dir in ("--git-common-dir", "--git-dir"):
+                            git_dir_out = self._executar_git(raiz, ["rev-parse", flag_git_dir])
+                            if git_dir_out and git_dir_out.strip():
+                                p_git = Path(git_dir_out.strip())
+                                if not p_git.is_absolute():
+                                    p_git = raiz / p_git
+                                if (p_git.exists() or p_git.is_symlink()) and not caminho_dentro_da_raiz(raiz_conf_path, p_git):
+                                    if eh_explicito:
+                                        raise PacoteInvalidoError("Diretório interno Git escapa da raiz permitida.")
+                                    raiz = None
+                                    break
+                        if raiz is None:
+                            continue
                     return raiz
         return None
 

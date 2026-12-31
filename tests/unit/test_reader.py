@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from tests.helpers import SRC_PATH, criar_jar_temporario
+from tests.helpers import criar_jar_temporario
 
 from safepatch.config.configuracoes import ConfiguracoesSafePatch
 from safepatch.domain.excecoes import (
@@ -259,6 +259,28 @@ class TestLeitorFonteJava(unittest.TestCase):
             with patch.object(zipfile.ZipFile, "open", return_value=io.BytesIO(b"X" * 200)):
                 with self.assertRaises(LimiteTamanhoExcedidoError):
                     reader_lim.mapear(jar_seg)
+
+    def test_leitor_zip_limita_entradas_acumuladas_e_bloqueia_ads_e_reservados_windows(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            jar_ads = Path(tmp_dir) / "ads.jar"
+            with zipfile.ZipFile(jar_ads, "w") as zf:
+                zf.writestr("ok/A.txt", b"1")
+                zf.writestr("ok/fluxo:ads.txt", b"2")
+                zf.writestr("ok/CON.class", b"3")
+            inv = LeitorPacoteZip().mapear(jar_ads)
+            self.assertIn("ok/A.txt", inv)
+            self.assertNotIn("ok/fluxo:ads.txt", inv)
+            self.assertNotIn("ok/CON.class", inv)
+
+            jar_mult = Path(tmp_dir) / "mult.jar"
+            with zipfile.ZipFile(jar_mult, "w") as zf:
+                zf.writestr("a.txt", b"123456")
+                zf.writestr("b.txt", b"123456")
+            with self.assertRaises(LimiteTamanhoExcedidoError):
+                LeitorPacoteZip(ConfiguracoesSafePatch(max_entradas_pacote=1)).mapear(jar_mult)
+            with self.assertRaises(LimiteTamanhoExcedidoError):
+                LeitorPacoteZip(ConfiguracoesSafePatch(tamanho_maximo_total_descompactado=10)).mapear(jar_mult)
 
 
 if __name__ == "__main__":

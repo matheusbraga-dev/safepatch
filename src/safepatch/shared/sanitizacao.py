@@ -6,11 +6,11 @@ from typing import Any, Optional, Sequence
 from urllib.parse import urlparse
 
 _REGEX_URI_CREDENCIAIS = re.compile(
-    r"((?:(?:jdbc:[a-z0-9_+.-]+)|ssh|sftp|http|https|git|amqps?|rediss?|mongodb(?:\+srv)?)://[^:/@\s]*:)([^@/\s]+)(@)",
+    r"((?:(?:jdbc:[a-z0-9_+.-]+)|ssh|sftp|http|https|git|amqps?|rediss?|mongodb(?:\+srv)?)://[^:/@\s]*:)([^/\s]+)(@)",
     re.IGNORECASE,
 )
 _REGEX_HTTP_TOKEN_SOLO = re.compile(
-    r"(https?://)([^:/@\s]+)(@)",
+    r"((?:https?|git)://)([^:/@\s]+)(@)",
     re.IGNORECASE,
 )
 _REGEX_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")

@@ -1,6 +1,7 @@
 """Resolvedor de caminhos remotos que orquestra download transparente, exploração de diretórios e publicação segura."""
 
 import hashlib
+import os
 import shlex
 import shutil
 import tempfile
@@ -13,7 +14,7 @@ from safepatch.domain.protocolos import ProtocoloAuditoria
 from safepatch.infrastructure.remoto.transporte import ItemRemotoInfo, ProtocoloTransporteSSH
 from safepatch.infrastructure.remoto.transporte_nativo import TransporteNativoOpenSSH
 from safepatch.infrastructure.remoto.transporte_paramiko import TEM_PARAMIKO, TransporteParamiko
-from safepatch.infrastructure.remoto.uri_ssh import eh_destino_ssh, parsear_destino_ssh
+from safepatch.infrastructure.remoto.uri_ssh import InfoDestinoSSH, eh_destino_ssh, parsear_destino_ssh
 from safepatch.shared.sanitizacao import mascarar_uri_ssh
 
 CaminhoPath = Union[str, Path]
@@ -27,9 +28,11 @@ class ResolvedorCaminhoRemoto:
         transporte: Optional[ProtocoloTransporteSSH] = None,
         notificador: Optional[Callable[[str], None]] = None,
         notificador_evento: Optional[Callable[[Dict], None]] = None,
+        ssh_estrito: bool = False,
     ):
         self.notificador = notificador or (lambda msg: None)
         self.notificador_evento = notificador_evento or (lambda evt: None)
+        self.ssh_estrito = ssh_estrito
         self.transporte = transporte or self._selecionar_transporte_padrao()
         self._diretorios_temporarios: List[str] = []
 
@@ -40,7 +43,7 @@ class ResolvedorCaminhoRemoto:
                 return TransporteParamiko()
             except Exception:
                 pass
-        return TransporteNativoOpenSSH()
+        return TransporteNativoOpenSSH(ssh_estrito=self.ssh_estrito)
 
     def eh_remoto(self, caminho: CaminhoPath) -> bool:
         """Determina se o caminho aponta para um destino remoto via SSH."""
@@ -211,9 +214,9 @@ class ResolvedorCaminhoRemoto:
         # 1. Criação de backup remoto pré-substituição
         caminho_backup: Optional[str] = None
         backup_criado = False
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         if criar_backup:
-            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            caminho_backup = f"{destino.caminho_remoto}.bak_{timestamp}"
+            caminho_backup = f"{destino.caminho_remoto}.bak_{timestamp}_{os.getpid()}"
             self.notificador(f"Criando backup de segurança no servidor remoto: {caminho_backup}...")
             self.notificador_evento({
                 "evento": "progresso",
@@ -224,16 +227,24 @@ class ResolvedorCaminhoRemoto:
             try:
                 alvo_q = shlex.quote(destino.caminho_remoto)
                 bak_q = shlex.quote(caminho_backup)
-                cmd_backup = f"if [ -e {alvo_q} ]; then cp -p {alvo_q} {bak_q}; else exit 42; fi"
+                cmd_backup = (
+                    f"if [ -L {alvo_q} ]; then exit 43; "
+                    f"elif [ -e {alvo_q} ]; then cp -p {alvo_q} {bak_q}; "
+                    "else exit 42; fi"
+                )
                 codigo, _, stderr_bak = self.transporte.executar_comando(destino, cmd_backup)
                 if codigo == 0:
                     backup_criado = True
                     self.notificador(f"[BACKUP] Backup remoto concluído com sucesso: {caminho_backup}")
                 elif codigo == 42:
                     self.notificador("[BACKUP] Aviso: O arquivo remoto ainda não existe; prosseguindo com upload direto.")
+                elif codigo == 43:
+                    raise TransferenciaRemotaError(
+                        f"Destino remoto '{destino.caminho_remoto}' é um link simbólico e foi bloqueado por segurança."
+                    )
                 else:
                     raise TransferenciaRemotaError(
-                        f"Falha ao criar backup remoto de '{destino.caminho_remoto}' (código {codigo}): {stderr_bak.strip()}"
+                        f"Falha ao criar backup remoto de '{destino.caminho_remoto}' (código {codigo}): {mascarar_uri_ssh(stderr_bak.strip())}"
                     )
             except TransferenciaRemotaError as err:
                 if auditor:
@@ -273,13 +284,35 @@ class ResolvedorCaminhoRemoto:
                 if codigo_rb == 0:
                     self.notificador("[ROLLBACK] Backup original restaurado com sucesso.")
                     return True
-                self.notificador(f"[ROLLBACK] Falha ao restaurar backup (código {codigo_rb}): {stderr_rb.strip()}")
+                self.notificador(
+                    f"[ROLLBACK] Falha ao restaurar backup (código {codigo_rb}): {mascarar_uri_ssh(stderr_rb.strip())}"
+                )
                 return False
             except Exception as err_rollback:
-                self.notificador(f"[ROLLBACK] Falha ao restaurar backup: {err_rollback}")
+                self.notificador(f"[ROLLBACK] Falha ao restaurar backup: {mascarar_uri_ssh(str(err_rollback))}")
                 return False
 
-        # 2. Upload do novo arquivo aprovado
+        def _limpar_staging(caminho_tmp: str) -> None:
+            try:
+                self.transporte.executar_comando(destino, f"rm -f {shlex.quote(caminho_tmp)}")
+            except Exception:
+                pass
+
+        # 2. Upload seguro (em staging temporário antes de promover quando backup+validação estiverem ativos)
+        usar_staging_atomico = bool(verificar_integridade and criar_backup)
+        caminho_staging = f"{destino.caminho_remoto}.safepatch_tmp_{timestamp}_{os.getpid()}"
+        destino_envio = (
+            InfoDestinoSSH(
+                host=destino.host,
+                caminho_remoto=caminho_staging,
+                usuario=destino.usuario,
+                senha=destino.senha,
+                porta=destino.porta,
+                chave_privada=destino.chave_privada,
+            )
+            if usar_staging_atomico
+            else destino
+        )
         self.notificador(f"Enviando pacote aprovado para o servidor: {destino.caminho_remoto}...")
 
         def callback_progresso(transferidos: int, total: int) -> None:
@@ -294,9 +327,13 @@ class ResolvedorCaminhoRemoto:
             })
 
         try:
-            self.transporte.enviar_arquivo(origem, destino, notificador_progresso=callback_progresso)
+            self.transporte.enviar_arquivo(origem, destino_envio, notificador_progresso=callback_progresso)
         except Exception as err:
-            rollback_ok = _executar_rollback()
+            if usar_staging_atomico:
+                _limpar_staging(caminho_staging)
+                rollback_ok = False
+            else:
+                rollback_ok = _executar_rollback()
             if auditor:
                 auditor.registrar(
                     operacao="deploy",
@@ -304,8 +341,9 @@ class ResolvedorCaminhoRemoto:
                     detalhes={
                         "origem_local": str(origem),
                         "destino_remoto": destino.uri_segura,
-                        "erro": str(err),
+                        "erro": mascarar_uri_ssh(str(err)),
                         "rollback_executado": rollback_ok,
+                        "staging_descartado": usar_staging_atomico,
                     },
                 )
             raise
@@ -320,9 +358,20 @@ class ResolvedorCaminhoRemoto:
                 "mensagem": "Validando checksum SHA-256 remoto...",
             })
             try:
-                sha_remoto = self.transporte.calcular_sha256(destino)
+                sha_remoto = self.transporte.calcular_sha256(destino_envio)
             except Exception as err:
-                rollback_ok = _executar_rollback()
+                err_seguro = mascarar_uri_ssh(str(err))
+                if usar_staging_atomico:
+                    _limpar_staging(caminho_staging)
+                    rollback_ok = False
+                    sufixo_msg = "Arquivo remoto original preservado intacto."
+                else:
+                    rollback_ok = _executar_rollback()
+                    sufixo_msg = (
+                        "Rollback executado com sucesso a partir do backup."
+                        if rollback_ok
+                        else "Rollback não pôde ser confirmado."
+                    )
                 if auditor:
                     auditor.registrar(
                         operacao="deploy",
@@ -330,18 +379,27 @@ class ResolvedorCaminhoRemoto:
                         detalhes={
                             "origem_local": str(origem),
                             "destino_remoto": destino.uri_segura,
-                            "erro": f"Falha na validação SHA-256 remota: {err}",
+                            "erro": f"Falha na validação SHA-256 remota: {err_seguro}",
                             "rollback_executado": rollback_ok,
+                            "staging_descartado": usar_staging_atomico,
                         },
                     )
                 raise TransferenciaRemotaError(
-                    f"Não foi possível validar a integridade SHA-256 pós-deploy ({err}). "
-                    f"{'Rollback executado com sucesso a partir do backup.' if rollback_ok else 'Rollback não pôde ser confirmado.'}"
+                    f"Não foi possível validar a integridade SHA-256 pós-deploy ({err_seguro}). {sufixo_msg}"
                 ) from err
 
             if sha_remoto != sha_local:
-                # Rollback em caso de corrupção ou falha de integridade
-                rollback_ok = _executar_rollback()
+                if usar_staging_atomico:
+                    _limpar_staging(caminho_staging)
+                    rollback_ok = False
+                    sufixo_msg = "Arquivo remoto original preservado intacto."
+                else:
+                    rollback_ok = _executar_rollback()
+                    sufixo_msg = (
+                        "Rollback executado com sucesso a partir do backup."
+                        if rollback_ok
+                        else "Nenhum backup disponível ou falha no rollback."
+                    )
 
                 if auditor:
                     auditor.registrar(
@@ -352,13 +410,40 @@ class ResolvedorCaminhoRemoto:
                             "destino_remoto": destino.uri_segura,
                             "erro": f"Checksum mismatch: local={sha_local}, remoto={sha_remoto}",
                             "rollback_executado": rollback_ok,
+                            "staging_descartado": usar_staging_atomico,
                         },
                     )
 
                 raise TransferenciaRemotaError(
-                    f"Integridade violada pós-deploy! Hash local ({sha_local}) diverge do hash remoto ({sha_remoto}). "
-                    f"{'Rollback executado com sucesso a partir do backup.' if rollback_ok else 'Nenhum backup disponível ou falha no rollback.'}"
+                    f"Integridade violada pós-deploy! Hash local ({sha_local}) diverge do hash remoto ({sha_remoto}). {sufixo_msg}"
                 )
+
+        if usar_staging_atomico:
+            try:
+                cmd_promover = f"mv -f {shlex.quote(caminho_staging)} {shlex.quote(destino.caminho_remoto)}"
+                cod_mv, _, err_mv = self.transporte.executar_comando(destino, cmd_promover)
+                if cod_mv != 0:
+                    raise TransferenciaRemotaError(
+                        f"Falha ao promover arquivo temporário remoto (código {cod_mv}): {mascarar_uri_ssh(err_mv.strip())}"
+                    )
+            except Exception as err:
+                _limpar_staging(caminho_staging)
+                rollback_ok = _executar_rollback()
+                err_seguro = mascarar_uri_ssh(str(err))
+                if auditor:
+                    auditor.registrar(
+                        operacao="deploy",
+                        sucesso=False,
+                        detalhes={
+                            "origem_local": str(origem),
+                            "destino_remoto": destino.uri_segura,
+                            "erro": err_seguro,
+                            "rollback_executado": rollback_ok,
+                        },
+                    )
+                if isinstance(err, TransferenciaRemotaError):
+                    raise
+                raise TransferenciaRemotaError(f"Falha ao promover pacote remoto: {err_seguro}") from err
 
         self.notificador(f"[OK] Publicação concluída com sucesso! Pacote ativo: {destino.caminho_remoto}")
         self.notificador_evento({

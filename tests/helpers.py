@@ -2,7 +2,6 @@
 
 import atexit
 import base64
-import os
 import shutil
 import sys
 import tempfile
@@ -57,6 +56,21 @@ _USER_DTO_V2 = base64.b64decode(
 )
 
 
+_TEMPORARIOS_TESTE = []
+
+
+def _limpar_temporarios_teste() -> None:
+    for arq in _TEMPORARIOS_CRIADOS:
+        try:
+            Path(arq).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+_TEMPORARIOS_CRIADOS = _TEMPORARIOS_TESTE
+atexit.register(_limpar_temporarios_teste)
+
+
 def criar_jar_temporario(arquivos_dict):
     """Cria um arquivo .jar temporário contendo os arquivos e conteúdos informados."""
     temp_file = tempfile.NamedTemporaryFile(suffix=".jar", delete=False)
@@ -69,6 +83,7 @@ def criar_jar_temporario(arquivos_dict):
                 conteudo = conteudo.encode("utf-8")
             zf.writestr(nome_arq, conteudo)
 
+    _TEMPORARIOS_CRIADOS.append(temp_name)
     return temp_name
 
 

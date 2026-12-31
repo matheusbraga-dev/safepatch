@@ -73,6 +73,8 @@ def _eh_seguranca(caminho: str) -> bool:
         return True
     if "security" in nome and norm.endswith(_EXTS_CONFIG):
         return True
+    if nome in ("id_rsa", "id_ed25519", "id_ecdsa") or nome.startswith(("secrets.", "credentials.")):
+        return True
     return False
 
 
@@ -720,10 +722,10 @@ class AnalisadorRiscoPacote(ProtocoloAnalisadorRisco):
                         orcamento_java = max(0, orcamento_java - bytes_a)
                         profunda_executada = True
 
-                        imports_a = sorted(extrair_imports_java(linhas_a))
+                        imports_adicionados = sorted(extrair_imports_java(linhas_a))
                         imports_ext = [
                             f"{'static ' if s else ''}{t}"
-                            for s, t in imports_a
+                            for s, t in imports_adicionados
                             if not _eh_stdlib_java(t)
                         ]
                         if imports_ext:
@@ -739,8 +741,8 @@ class AnalisadorRiscoPacote(ProtocoloAnalisadorRisco):
 
                         anotacoes_a = sorted(extrair_anotacoes_java(linhas_a))
                         linhas_uteis = [
-                            l for l in normalizar_linhas_para_diff_java(linhas_a)
-                            if l.strip() and not l.strip().startswith("import ")
+                            linha for linha in normalizar_linhas_para_diff_java(linhas_a)
+                            if linha.strip() and not linha.strip().startswith("import ")
                         ]
                         qtd_uteis = len(linhas_uteis)
                         if anotacoes_a or qtd_uteis >= 15:
@@ -790,13 +792,13 @@ class AnalisadorRiscoPacote(ProtocoloAnalisadorRisco):
         totais: Dict[str, int] = {"critico": 0, "alto": 0, "medio": 0, "baixo": 0}
         maior_ordem = 0
         nivel_geral = "nenhum"
-        for a in achados_ordenados:
-            if a.nivel in totais:
-                totais[a.nivel] += 1
-            ordem = NIVEIS_RISCO_ORDEM.get(a.nivel, 0)
+        for achado in achados_ordenados:
+            if achado.nivel in totais:
+                totais[achado.nivel] += 1
+            ordem = NIVEIS_RISCO_ORDEM.get(achado.nivel, 0)
             if ordem > maior_ordem:
                 maior_ordem = ordem
-                nivel_geral = a.nivel
+                nivel_geral = achado.nivel
 
         return ResumoRiscoPacote(
             nivel_geral=nivel_geral,

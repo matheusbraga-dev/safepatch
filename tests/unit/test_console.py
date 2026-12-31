@@ -2,7 +2,7 @@
 
 import io
 import unittest
-from tests.helpers import SRC_PATH, criar_jar_temporario
+from tests.helpers import criar_jar_temporario
 
 from safepatch.domain.modelos import (
     ArquivoInfo,

@@ -25,21 +25,35 @@ except ImportError:
 CaminhoPath = Union[str, Path]
 
 
-def _validar_caminho_local(caminho: str, raiz_permitida: Optional[Path] = None) -> Path:
+def _validar_caminho_local(
+    caminho: str,
+    raiz_permitida: Optional[Path] = None,
+    permitir_symlink: bool = True,
+) -> Path:
     """Valida que o caminho é local (sem SSH) e respeita a raiz permitida, se configurada."""
     texto = (caminho or "").strip()
     if not texto:
         raise ValueError("O caminho informado não pode ser vazio.")
+    if "\x00" in texto:
+        raise ValueError("O caminho informado contém caractere nulo inválido.")
     if eh_destino_ssh(texto):
         raise ValueError("Destinos remotos SSH não são permitidos nas ferramentas MCP locais.")
 
-    resolvido = Path(texto).expanduser().resolve()
+    p_entrada = Path(texto).expanduser()
     if raiz_permitida is not None:
         raiz_res = raiz_permitida.expanduser().resolve()
+        candidato = p_entrada if p_entrada.is_absolute() else (raiz_res / p_entrada)
+        resolvido = candidato.resolve()
         if resolvido != raiz_res and raiz_res not in resolvido.parents:
             raise ValueError(
                 f"Acesso negado: o caminho '{resolvido}' está fora da raiz permitida '{raiz_res}'."
             )
+    else:
+        candidato = p_entrada
+        resolvido = candidato.resolve()
+
+    if not permitir_symlink and candidato.is_symlink():
+        raise ValueError("O destino informado não pode ser um link simbólico.")
     return resolvido
 
 
@@ -91,6 +105,7 @@ def executar_comparar_pacotes(
         url_repo_git=url_repo_validada,
         analisar_risco=analisar_risco,
         desativar_risco=desativar_risco,
+        raiz_local_confinada=raiz_permitida,
     )
     relatorio = caso_de_uso.executar(parametros)
 
@@ -210,6 +225,7 @@ def executar_obter_diff_arquivo(
             rastreabilidade_saida=rastreabilidade_map if incluir_rastreabilidade_linhas else None,
             url_repo=url_repo_validada,
             incluir_linhas=incluir_rastreabilidade_linhas,
+            raiz_confinada=raiz_permitida,
         )
         resposta["commits"] = [
             c.to_dict() for c in commits_map.get(resultado["caminho"], [])
@@ -248,7 +264,18 @@ def executar_gerar_relatorio(
 
     base = _validar_caminho_local(caminho_base, raiz_permitida)
     alvo = _validar_caminho_local(caminho_alvo, raiz_permitida)
-    saida = _validar_caminho_local(caminho_saida, raiz_permitida)
+    saida = _validar_caminho_local(caminho_saida, raiz_permitida, permitir_symlink=False)
+    extensoes_validas = {
+        "html": (".html", ".htm"),
+        "json": (".json",),
+        "markdown": (".md", ".markdown"),
+        "md": (".md", ".markdown"),
+    }[fmt]
+    if saida.suffix.lower() not in extensoes_validas:
+        raise ValueError(
+            f"Extensão de arquivo incompatível com o formato '{fmt}'. "
+            f"Use {', '.join(extensoes_validas)}."
+        )
     repo_git = _validar_caminho_local(caminho_repo_git, raiz_permitida) if caminho_repo_git else None
     url_repo_validada = _validar_url_repo_opcional(url_repo_git)
 
@@ -271,6 +298,7 @@ def executar_gerar_relatorio(
         url_repo_git=url_repo_validada,
         analisar_risco=analisar_risco,
         desativar_risco=desativar_risco,
+        raiz_local_confinada=raiz_permitida,
     )
     relatorio = caso_de_uso.executar(parametros)
 
@@ -324,7 +352,7 @@ def executar_rastrear_commits(
     alvo_validado = _validar_caminho_local(caminho_alvo, raiz_permitida) if caminho_alvo else None
     url_repo_validada = _validar_url_repo_opcional(url_repo_git)
 
-    diffs_linhas = (
+    diffs_linhas: Optional[Dict[str, Sequence[str]]] = (
         {arq: texto.splitlines(keepends=True) for arq, texto in diffs_por_arquivo.items()}
         if diffs_por_arquivo
         else None
@@ -342,6 +370,7 @@ def executar_rastrear_commits(
         rastreabilidade_saida=rastreabilidade_map if incluir_rastreabilidade_linhas else None,
         url_repo=url_repo_validada,
         incluir_linhas=incluir_rastreabilidade_linhas,
+        raiz_confinada=raiz_permitida,
     )
     resposta: Dict[str, Any] = {
         "limite_commits": max(1, int(limite_commits)),

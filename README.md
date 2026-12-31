@@ -9,7 +9,7 @@ Uma ferramenta de linha de comando (CLI) em Python de alta performance para insp
 
 Zero dependências externas: construída exclusivamente com a **biblioteca padrão do Python**.
 
-> 🌐 **Site Oficial & Documentação (`v1.9.3`):** [safepatch.matheusbraga.dev](https://safepatch.matheusbraga.dev/) · [Documentação Completa](https://safepatch.matheusbraga.dev/docs/) · [Changelog](https://safepatch.matheusbraga.dev/changelog/) · [PyPI](https://pypi.org/project/safepatch/)
+> 🌐 **Site Oficial & Documentação (`v1.9.4`):** [safepatch.matheusbraga.dev](https://safepatch.matheusbraga.dev/) · [Documentação Completa](https://safepatch.matheusbraga.dev/docs/) · [Changelog](https://safepatch.matheusbraga.dev/changelog/) · [PyPI](https://pypi.org/project/safepatch/)
 
 ---
 
@@ -101,7 +101,7 @@ python -m unittest discover tests
 ### Atalhos por Subcomandos (Recomendado)
 
 ```bash
-safepatch --version                                  # exibe safepatch 1.9.3
+safepatch --version                                  # exibe safepatch 1.9.4
 safepatch ui                                         # inicia a Web UI local em 127.0.0.1
 safepatch comparar app-v1.jar app-v2.jar -d          # ou: safepatch compare ...
 safepatch remoto listar deploy@servidor:/opt/app     # ou: safepatch remote list ...
@@ -285,9 +285,9 @@ safepatch --base "base.jar" --alvo "alvo.jar" --fail-on-conflict
 #### Códigos de Saída (Exit Codes):
 | Código | Significado |
 | :---: | :--- |
-| `0` | Sucesso (análise concluída sem conflitos críticos). |
-| `1` | Erro de execução (arquivo não encontrado, ZIP corrompido, argumentos inválidos). |
-| `2` | Conflito ou risco detectado (quando executado com `--fail-on-conflict` ou `--falhar-em-risco`). |
+| `0` | Sucesso (análise concluída sem conflitos ou riscos bloqueantes). |
+| `1` | Erro de execução ou validação em runtime (arquivo não encontrado, pacote inválido, erro SSH ou extra `mcp` ausente). |
+| `2` | Conflito/risco bloqueante (`--fail-on-conflict` ou `--falhar-em-risco`) ou erro de sintaxe/argumentos CLI (`argparse`). |
 
 ---
 
@@ -435,8 +435,8 @@ safepatch comparar "target/app.jar" "src/main/java" --diff --com-commits --json 
 **Exemplo de saída no terminal:**
 
 ```text
-[!] ARQUIVOS MODIFICADOS:
-    com/empresa/Controller.class (Fonte: Controller.java) | -1.20 KB
+[~] ARQUIVOS MODIFICADOS (Atenção - Possíveis Conflitos):
+    com/empresa/Controller.class (fonte local: Controller.java) (Bytecode: 12.40 KB ↔ Fonte: 11.20 KB)
       • WORKING [MODIFICOU O DIFF · 5 linha(s)] | 2026-12-20 | Local | Alteração local não commitada (working tree)
       • b5cf612 [MODIFICOU O DIFF · 2 linha(s)] | 2026-12-12 | Matheus | feat(api): novo endpoint /status
       • a19d04e | 2026-12-07 | Matheus | refactor: ajustes estruturais no controller
@@ -472,10 +472,10 @@ pip install "safepatch[mcp]"
 
 **Ferramentas (Tools) disponíveis:**
 * `comparar_pacotes`: Compara dois pacotes, diretórios compilados ou código-fonte `.java` retornando totais, listas resumidas (`limite` padrão: `50`) e o resumo de `risco` (incluindo `dependencias` e achados por arquivo), com suporte opcional a `incluir_commits`, `limite_commits`, `caminho_repo_git`, `desativar_commits_por_linha`, `url_repo_git`, `analisar_risco` e `desativar_risco`.
-* `obter_diff_arquivo`: Gera o diff unificado (inclusive Java descompilado via CFR) de uma classe/arquivo específico e, com `incluir_commits=true`, retorna os `commits` enriquecidos (com `url_commit`, `mr_id`, `mr_titulo` e `url_mr`) e a `rastreabilidade` linha a linha por padrão (`incluir_rastreabilidade_linhas=true`, com suporte opcional a `url_repo_git`).
-* `gerar_relatorio`: Exporta o relatório completo em `html`, `json` ou `markdown` dentro do diretório permitido, aceitando `incluir_commits`, `limite_commits`, `caminho_repo_git`, `commits_por_linha`, `desativar_commits_por_linha`, `url_repo_git`, `analisar_risco` e `desativar_risco`, retornando também `risco_geral` e `totais_risco`.
-* `consultar_auditoria`: Lê os registros recentes de `~/.safepatch/.auditoria.jsonl`.
-* `rastrear_commits`: Rastreia os commits Git associados às classes ou arquivos alterados; ao informar `caminho_base` + `caminho_alvo` ou `diffs_por_arquivo`, executa atribuição exata via `git blame`, suportando também `incluir_rastreabilidade_linhas=true` (retorna `rastreabilidade_por_arquivo` com origem de linhas adicionadas, modificadas e removidas) e `url_repo_git`.
+* `obter_diff_arquivo`: Gera o diff unificado (inclusive Java descompilado via CFR) de uma classe/arquivo específico e, com `incluir_commits=true`, retorna os `commits` enriquecidos (com `url_commit`, `mr_id`, `mr_titulo` e `url_mr`) e a `rastreabilidade` linha a linha por padrão (`incluir_rastreabilidade_linhas=true`, com suporte opcional a `desativar_auditoria`, `limite_commits`, `caminho_repo_git` e `url_repo_git`).
+* `gerar_relatorio`: Exporta o relatório completo em `html`, `json` ou `markdown` dentro do diretório permitido, aceitando `incluir_diff`, `filtros`, `ignorar`, `desativar_auditoria`, `incluir_commits`, `limite_commits`, `caminho_repo_git`, `commits_por_linha`, `desativar_commits_por_linha`, `url_repo_git`, `analisar_risco` e `desativar_risco`, retornando também `risco_geral` e `totais_risco`.
+* `consultar_auditoria`: Lê os registros recentes de `~/.safepatch/.auditoria.jsonl` (ou `caminho_auditoria`, respeitando `--mcp-raiz`).
+* `rastrear_commits`: Rastreia os commits Git associados às classes ou arquivos alterados; ao informar `caminho_base` + `caminho_alvo` ou `diffs_por_arquivo`, executa atribuição exata via `git blame`, suportando também `limite_commits`, `incluir_rastreabilidade_linhas=true` (retorna `rastreabilidade_por_arquivo` com origem de linhas adicionadas, modificadas e removidas) e `url_repo_git`.
 
 > **Segurança**: Na v1, as ferramentas MCP operam exclusivamente em arquivos locais (destinos SSH são bloqueados) e respeitam o confinamento opcional de `--mcp-raiz` / `SAFEPATCH_MCP_ROOT`.
 
@@ -492,8 +492,11 @@ safepatch ui
 # Ou especificando porta fixa e já pré-carregando Base e Alvo
 safepatch ui --porta 8765 --base prod.jar --alvo src/main/java
 
-# Sem abrir navegador automaticamente (útil em containers / WSL)
-safepatch ui --sem-navegador
+# Sem abrir navegador automaticamente (útil em containers / WSL) ou confinando ao diretório atual
+safepatch ui --sem-navegador --ui-raiz .
+
+# Apontando um arquivo de auditoria personalizado
+safepatch ui --arquivo-auditoria ./auditoria-local.jsonl
 ```
 
 **Recursos disponíveis na Web UI:**
@@ -519,8 +522,8 @@ safepatch ui --sem-navegador
 | `-s`, `--silencioso` | `-q`, `--quiet` | `flag` | Suprime mensagens informativas no console. |
 | `--eventos-progresso` | `--progress-events` | `flag` | Emite eventos de progresso em tempo real em NDJSON no `stderr`. |
 | `-v`, `--verbose` | - | `flag` | Exibe a lista completa de arquivos no terminal sem limites. |
-| `--limite` | - | `int` | Quantidade máxima de itens por categoria exibidos no terminal (padrão: `10`). |
-| `--no-color` | - | `flag` | Desativa a coloração ANSI na saída do console. |
+| `--limite` | - | `int` | Quantidade máxima de itens exibidos (padrão: `10` no comparador; `50` em `safepatch auditoria`). |
+| `--no-color` | - | `flag` | Desativa a coloração ANSI na saída do console e no `--help` (também respeita a variável `NO_COLOR`). |
 | `--json` | - | `string` | Salva o relatório estruturado em arquivo JSON (ou use `-` para stdout). |
 | `--json-stdout` | - | `flag` | Exporta o relatório estruturado em JSON diretamente no stdout. |
 | `--md`, `--markdown` | - | `string` | Caminho do arquivo para salvar o relatório em formato Markdown. |
@@ -537,7 +540,8 @@ safepatch ui --sem-navegador
 | `--falhar-em-risco` | `--fail-on-risk` | `string` | Encerra com código `2` se o risco geral atingir o nível (`baixo`, `medio`, `alto`, `critico`). |
 | `--chave-ssh` | `--ssh-key` | `string` | Caminho para a chave privada SSH (`~/.ssh/id_rsa`, `.pem`). |
 | `--porta-ssh` | `--ssh-port` | `int` | Porta do servidor SSH remoto (padrão: `22`). |
-| `--senha-ssh` | `--ssh-password` | `string` | Senha para autenticação no servidor SSH (se aplicável). |
+| `--senha-ssh` | `--ssh-password` | `string` | Senha para autenticação no servidor SSH (prefira a variável de ambiente `SAFEPATCH_SSH_PASSWORD`). |
+| `--ssh-estrito` | `--strict-ssh` | `flag` | Exige chave do host já presente em `known_hosts` (`StrictHostKeyChecking=yes`). |
 | `--salvar-copia-local` | `--dir-backup` | `string` | Salva uma cópia de backup do arquivo remoto baixado na máquina local. |
 | `--listar-remoto` | `--list-remote` | `string` | Lista arquivos e pastas no servidor remoto (tabular ou JSON). |
 | `--navegar-remoto` | `--browse-remote` | `string` | Abre navegador interativo pelo teclado no terminal. |
@@ -547,11 +551,12 @@ safepatch ui --sem-navegador
 | `--listar-auditoria` | `--list-audit` | `flag` | Exibe os registros recentes gravados no log de auditoria. |
 | `--arquivo-auditoria`| `--audit-file` | `string` | Caminho personalizado para o arquivo de log de auditoria. |
 | `--sem-auditoria` | `--no-audit` | `flag` | Desativa temporariamente a gravação no log de auditoria. |
-| `--mcp` | - | `flag` | Inicia o servidor MCP sobre `stdio` (requer `pip install safepatch[mcp]`). |
+| `--mcp` | - | `flag` | Inicia o servidor MCP sobre `stdio` (requer `pip install "safepatch[mcp]"`). |
 | `--mcp-raiz` | `--mcp-root` | `string` | Diretório raiz permitido para leitura e geração de relatórios no modo MCP. |
 | `--ui` | - | `flag` | Inicia a interface Web local em `127.0.0.1` (também disponível via `safepatch ui`). |
 | `--porta` | `--port` | `int` | Porta HTTP local em `127.0.0.1` para a Web UI (padrão: porta livre automática). |
 | `--sem-navegador` | `--no-browser` | `flag` | Não abre o navegador automaticamente ao iniciar a Web UI. |
+| `--ui-raiz` | `--ui-root` | `string` | Diretório raiz permitido para navegação e leitura local na Web UI. |
 | `-V`, `--version` | - | `flag` | Exibe a versão instalada do SafePatch e encerra. |
 | `-h`, `--help` | - | `flag` | Exibe a mensagem de ajuda com todos os comandos disponíveis. |
 
@@ -561,7 +566,7 @@ safepatch ui --sem-navegador
 
 ```text
 cli/
-├── pyproject.toml                     # Metadados e configuração de build (setuptools, v1.9.3)
+├── pyproject.toml                     # Metadados e configuração de build (setuptools, v1.9.4)
 ├── README.md                          # Documentação da ferramenta
 ├── CHANGELOG.md                       # Histórico de lançamentos e versões
 ├── LICENSE                            # Termos da licença de código aberto MIT
@@ -597,13 +602,13 @@ cli/
 │       │   │   ├── transporte_nativo.py # Transporte OpenSSH nativo (zero dependências)
 │       │   │   ├── transporte_paramiko.py # Transporte SFTP de alta performance (Paramiko)
 │       │   │   └── resolvedor_ssh.py  # Orquestrador de downloads, exploração e rollback
-│       │   ├── sistema_arquivos/      # Escrita atômica segura no disco (escritor_atomico.py)
+│       │   ├── sistema_arquivos/      # Escrita atômica e proteção contra traversal/Zip Bomb (escritor_atomico.py, seguranca_caminhos.py)
 │       │   ├── leitores/              # Leitores streaming (zip, diretorio, fonte Java, universal)
 │       │   ├── comparacao/            # Comparação por conjuntos e filtros glob
 │       │   ├── descompilador/         # Descompilador CFR com subprocess seguro e timeout
 │       │   ├── diff/                  # Motor de unified diff Git (motor_diff.py)
 │       │   ├── git/                   # Rastreabilidade Git por arquivo e por linha (rastreador_git.py)
-│       │   ├── risco/                 # Análise de risco, contratos Java, deps e configs (analisador_risco.py)
+│       │   ├── risco/                 # Análise de risco, contratos Java, deps e configs (analisador_risco.py, analisador_assinaturas_java.py, analisador_configs_e_deps.py)
 │       │   └── exportadores/          # Exportadores isolados (json, markdown, html)
 │       │
 │       ├── presentation/              # Camada de apresentação e CLI

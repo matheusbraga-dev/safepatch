@@ -291,7 +291,7 @@
         ],
         [{ cls: "", text: "" }],
         [{ cls: "tok-com", text: isEn ? "# BOOT-INF/classes <-> src/main/java pairing · batch CFR" : "# Pareamento BOOT-INF/classes ↔ src/main/java · CFR em lote" }],
-        [{ cls: "tok-type", text: isEn ? "[!] com/empresa/PrecoService.class (Source: PrecoService.java) | +420 B" : "[!] com/empresa/PrecoService.class (Fonte: PrecoService.java) | +420 B" }],
+        [{ cls: "tok-type", text: isEn ? "[~] com/empresa/PrecoService.class (local source: PrecoService.java)" : "[~] com/empresa/PrecoService.class (fonte local: PrecoService.java)" }],
         [{ cls: "tok-rem", text: "-   return aplicarDescontoLegado(pedido.getSubtotal());" }],
         [{ cls: "tok-add", text: "+   validarLimiteCredito(pedido);" }],
         [{ cls: "tok-add", text: "+   return tabelaDinamica.calcular(pedido.getSubtotal(), cupom);" }],
@@ -319,7 +319,7 @@
         ],
         [{ cls: "", text: "" }],
         [{ cls: "tok-rem", text: isEn ? "[CRITICAL] Public method removed: calcularDesconto(BigDecimal)" : "[CRÍTICO] Método público removido: calcularDesconto(BigDecimal)" }],
-        [{ cls: "tok-kw", text: isEn ? "[HIGH]     BOOT-INF/lib/jackson-databind.jar: 2.15.2 -> 2.17.0 (minor)" : "[ALTO]    BOOT-INF/lib/jackson-databind.jar: 2.15.2 → 2.17.0 (minor)" }],
+        [{ cls: "tok-kw", text: isEn ? "[HIGH]     BOOT-INF/lib/jackson-databind.jar: 2.15.2 -> 3.0.0 (major)" : "[ALTO]    BOOT-INF/lib/jackson-databind.jar: 2.15.2 → 3.0.0 (major)" }],
         [{ cls: "tok-kw", text: isEn ? "[HIGH]     SQL migration added: V42__alter_pagamentos.sql" : "[ALTO]    Migration SQL adicionada: V42__alter_pagamentos.sql" }],
         [{ cls: "tok-type", text: isEn ? "[MEDIUM]   application-prod.yml · changed key: app.checkout.timeout-ms" : "[MÉDIO]   application-prod.yml · chave alterada: app.checkout.timeout-ms" }],
         [{ cls: "tok-rem", text: isEn ? "[CI/CD FAIL] Overall risk 'CRITICAL' reached threshold 'HIGH' (exit 2)." : "[FALHA CI/CD] Risco geral 'CRÍTICO' atingiu o limite 'ALTO' (exit 2)." }]
@@ -835,8 +835,8 @@
       if (limpo.startsWith("-")) {
         const flagLonga =
           flag === "-f"
-            ? (genFlagLang === "pt" ? "--filtro" : "--filter")
-            : (flag === "-i" ? (genFlagLang === "pt" ? "--ignorar" : "--ignore") : flag);
+            ? "--filtro"
+            : (flag === "-i" ? "--ignorar" : flag);
         if (shell === "ps") {
           return quoteCliArg(`${flagLonga}=${limpo}`, "ps", opts);
         }
@@ -850,17 +850,19 @@
     const syncScenarioUI = () => {
       const meta = scenarioMeta[genScenario] || scenarioMeta.jar;
       const lang = currentLang === "en" ? "en" : "pt";
+      const ehLazyHeadless = genScenario === "headless" && Boolean(extraState.lazyDiff);
 
       if (genBaseLabel) genBaseLabel.textContent = meta.baseLabel[lang];
       if (genAlvoLabel) genAlvoLabel.textContent = meta.alvoLabel[lang];
       if (genAlvoWrap) genAlvoWrap.classList.toggle("is-hidden", !meta.showAlvo);
-      if (genFilterWrap) genFilterWrap.classList.toggle("is-hidden", !meta.showFilter);
-      if (genGitRepoWrap) genGitRepoWrap.classList.toggle("is-hidden", meta.kind !== "compare");
+      if (genFilterWrap) genFilterWrap.classList.toggle("is-hidden", !meta.showFilter || ehLazyHeadless);
+      if (genGitRepoWrap) genGitRepoWrap.classList.toggle("is-hidden", meta.kind !== "compare" || ehLazyHeadless);
 
+      const lazyAllowedOpts = new Set(["gen-opt-json", "gen-opt-progress"]);
       optIds.forEach((id) => {
         const input = document.getElementById(id);
         if (!input) return;
-        const enabled = meta.enabledOpts.includes(id);
+        const enabled = meta.enabledOpts.includes(id) && (!ehLazyHeadless || lazyAllowedOpts.has(id));
         input.disabled = !enabled;
         const label = input.closest(".gen-check");
         if (label) label.classList.toggle("is-disabled", !enabled);
@@ -993,30 +995,34 @@
       } else {
         const sep = baseVal.startsWith("-") || alvoVal.startsWith("-") ? " --" : "";
         parts.push(`safepatch ${pt ? "comparar" : "compare"}${sep} ${q(baseVal)} ${q(alvoVal)}`);
-        if (filterVal) parts.push(qFlag("-f", filterVal, { normalizarPastaFinal: false }));
-        if (isChecked("gen-opt-ignore")) parts.push(qFlag("-i", "META-INF/*", { normalizarPastaFinal: false }));
         if (genScenario === "headless" && extraState.lazyDiff) {
           parts.push(qFlag(pt ? "--diff-arquivo" : "--diff-file", "com/empresa/UserDTO.class", { normalizarPastaFinal: false }));
-        } else if (isChecked("gen-opt-diff")) {
-          parts.push("--diff");
+          if (isChecked("gen-opt-progress")) parts.push(pt ? "--eventos-progresso" : "--progress-events");
+          if (isChecked("gen-opt-json")) parts.push("--json -");
+        } else {
+          if (filterVal) parts.push(qFlag("-f", filterVal, { normalizarPastaFinal: false }));
+          if (isChecked("gen-opt-ignore")) parts.push(qFlag("-i", "META-INF/*", { normalizarPastaFinal: false }));
+          if (isChecked("gen-opt-diff")) {
+            parts.push("--diff");
+          }
+          const temCommits = isChecked("gen-opt-commits") || Boolean(gitRepoVal);
+          if (temCommits) parts.push(pt ? "--com-commits" : "--with-commits");
+          if (gitRepoVal) parts.push(qFlag(pt ? "--repo-git" : "--git-repo", gitRepoVal));
+          if (!isChecked("gen-opt-risk")) {
+            parts.push(pt ? "--sem-risco" : "--no-risk");
+          } else if (genScenario === "cicd" || isChecked("gen-opt-fail")) {
+            parts.push(`${pt ? "--falhar-em-risco" : "--fail-on-risk"} ${pt ? "alto" : "high"}`);
+          }
+          if (genScenario === "ssh") {
+            if (extraState.sshKey) parts.push(qFlag(pt ? "--chave-ssh" : "--ssh-key", "~/.ssh/id_rsa", { permitirTil: true }));
+            if (extraState.sshBackup) parts.push(qFlag(pt ? "--salvar-copia-local" : "--dir-backup", "./backups"));
+          }
+          if (isChecked("gen-opt-html")) parts.push(qFlag("--html", "relatorio.html"));
+          if (isChecked("gen-opt-md")) parts.push(qFlag("--md", "relatorio.md"));
+          if (isChecked("gen-opt-progress")) parts.push(pt ? "--eventos-progresso" : "--progress-events");
+          if (isChecked("gen-opt-json")) parts.push("--json -");
+          if (isChecked("gen-opt-fail")) parts.push("--fail-on-conflict");
         }
-        const temCommits = isChecked("gen-opt-commits") || Boolean(gitRepoVal);
-        if (temCommits) parts.push(pt ? "--com-commits" : "--with-commits");
-        if (gitRepoVal) parts.push(qFlag(pt ? "--repo-git" : "--git-repo", gitRepoVal));
-        if (!isChecked("gen-opt-risk")) {
-          parts.push(pt ? "--sem-risco" : "--no-risk");
-        } else if (genScenario === "cicd" || isChecked("gen-opt-fail")) {
-          parts.push(`${pt ? "--falhar-em-risco" : "--fail-on-risk"} alto`);
-        }
-        if (genScenario === "ssh") {
-          if (extraState.sshKey) parts.push(qFlag(pt ? "--chave-ssh" : "--ssh-key", "~/.ssh/id_rsa", { permitirTil: true }));
-          if (extraState.sshBackup) parts.push(qFlag(pt ? "--salvar-copia-local" : "--dir-backup", "./backups"));
-        }
-        if (isChecked("gen-opt-html")) parts.push(qFlag("--html", "relatorio.html"));
-        if (isChecked("gen-opt-md")) parts.push(qFlag("--md", "relatorio.md"));
-        if (isChecked("gen-opt-progress")) parts.push(pt ? "--eventos-progresso" : "--progress-events");
-        if (isChecked("gen-opt-json")) parts.push("--json -");
-        if (isChecked("gen-opt-fail")) parts.push("--fail-on-conflict");
 
         if (isChecked("gen-opt-fail")) {
           expectedExit = enUi

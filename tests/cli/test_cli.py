@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.helpers import SAMPLE_ALVO, SAMPLE_BASE, SRC_PATH, WORKSPACE_ROOT
+from tests.helpers import SAMPLE_ALVO, SAMPLE_BASE, WORKSPACE_ROOT, criar_jar_temporario
 
 from safepatch.presentation.cli import criar_parser, executar_cli
 
@@ -316,7 +316,7 @@ class TestCLI(unittest.TestCase):
                 "--silencioso",
             ])
             self.assertEqual(codigo, 0)
-            linhas_stderr = [l for l in mock_stderr.getvalue().splitlines() if l.strip()]
+            linhas_stderr = [linha for linha in mock_stderr.getvalue().splitlines() if linha.strip()]
             self.assertTrue(len(linhas_stderr) > 0)
             for linha in linhas_stderr:
                 evento = json.loads(linha)
@@ -761,16 +761,17 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(kwargs1["alvo_inicial"], "b.jar")
 
         with patch("safepatch.presentation.ui.iniciar_servidor_ui", return_value=0) as mock_ui2:
-            cod2 = executar_cli(["--ui", "--port", "9001", "--no-browser"])
+            cod2 = executar_cli(["--ui", "--port", "9001", "--no-browser", "--ui-root", "."])
             self.assertEqual(cod2, 0)
             kwargs2 = mock_ui2.call_args.kwargs
             self.assertEqual(kwargs2["porta"], 9001)
             self.assertFalse(kwargs2["abrir_navegador"])
+            self.assertEqual(kwargs2["raiz_local"], Path(".").resolve())
 
-        with patch("sys.stdout", new_callable=io.StringIO) as out_ui_err:
+        with patch("sys.stderr", new_callable=io.StringIO) as err_ui_err:
             cod_err = executar_cli(["ui", "--porta", "99999", "--sem-navegador"])
             self.assertEqual(cod_err, 1)
-            self.assertIn("Erro ao iniciar interface Web local", out_ui_err.getvalue())
+            self.assertIn("Erro ao iniciar interface Web local", err_ui_err.getvalue())
 
     def test_cli_comparar_misto_auditoria_diff_e_mascaramento_erros_ssh(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -813,6 +814,37 @@ class TestCLI(unittest.TestCase):
                 self.assertEqual(cod_pub, 1)
                 self.assertNotIn("SenhaUltra123", out_pub.getvalue())
                 self.assertIn("***", out_pub.getvalue())
+
+    def test_cli_json_stdout_erro_sem_base_alvo_e_ssh_estrito_e_sem_auditoria(self):
+        with patch("sys.stdout", new_callable=io.StringIO) as out_err:
+            cod = executar_cli(["--json", "-"])
+            self.assertEqual(cod, 2)
+            payload_err = json.loads(out_err.getvalue())
+            self.assertEqual(payload_err["status"], "erro")
+            self.assertEqual(payload_err["tipo"], "ArgumentoObrigatorio")
+
+        with patch("safepatch.infrastructure.remoto.resolvedor_ssh.ResolvedorCaminhoRemoto") as mock_res, \
+             patch("safepatch.presentation.cli.ListarRemotoCasoDeUso") as mock_listar:
+            mock_listar.return_value.executar.return_value = []
+            cod_est = executar_cli(["remoto", "listar", "deploy@srv:/opt", "--ssh-estrito", "--json", "-"])
+            self.assertEqual(cod_est, 0)
+            mock_res.assert_called_once()
+            self.assertTrue(mock_res.call_args.kwargs["ssh_estrito"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            a1 = criar_jar_temporario({"a.txt": "1"})
+            a2 = criar_jar_temporario({"a.txt": "2"})
+            log_aud = tmp_path / "nao_deve_existir.jsonl"
+            with patch("sys.stdout", new_callable=io.StringIO):
+                cod_cmp = executar_cli([
+                    "comparar", str(a1), str(a2),
+                    "--sem-auditoria",
+                    "--arquivo-auditoria", str(log_aud),
+                    "--json-stdout",
+                ])
+                self.assertEqual(cod_cmp, 0)
+            self.assertFalse(log_aud.exists())
 
 
 if __name__ == "__main__":

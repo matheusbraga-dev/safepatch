@@ -413,9 +413,9 @@ def remover_cabecalho_cfr(linhas: List[str]) -> List[str]:
         # Pula eventuais linhas em branco após o cabeçalho
         while idx_fim_comentario < len(linhas) and not linhas[idx_fim_comentario].strip():
             idx_fim_comentario += 1
-        return [l.replace("\ufeff", "") for l in linhas[idx_fim_comentario:]]
+        return [linha.replace("\ufeff", "") for linha in linhas[idx_fim_comentario:]]
 
-    return [l.replace("\ufeff", "") for l in linhas]
+    return [linha.replace("\ufeff", "") for linha in linhas]
 
 
 def sao_codigos_java_equivalentes(codigo_a: str, codigo_b: str) -> bool:

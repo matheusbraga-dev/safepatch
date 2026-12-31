@@ -160,6 +160,10 @@ def extrair_chaves_yaml(texto: str) -> Dict[str, str]:
         conteudo = linha_raw.strip()
         if conteudo.startswith("- "):
             conteudo = conteudo[2:].lstrip()
+            if conteudo.startswith(("&", "*", "!")):
+                raise _ConfigInvalidaError("constructo_yaml_nao_suportado", linha=num_linha)
+        elif conteudo.startswith(("&", "*", "!")):
+            raise _ConfigInvalidaError("constructo_yaml_nao_suportado", linha=num_linha)
 
         # Encontra ':' fora de aspas tratando escapes \" corretamente
         em_aspas: Optional[str] = None
@@ -215,6 +219,10 @@ def extrair_chaves_yaml(texto: str) -> Dict[str, str]:
     return chaves
 
 
+_MAX_PROFUNDIDADE_XML = 64
+_MAX_ELEMENTOS_XML = 20_000
+
+
 def extrair_chaves_xml(texto: str) -> Dict[str, str]:
     """Extrai apenas caminhos de elementos e nomes de atributos XML com expat seguro anti-XXE."""
     if len(texto.encode("utf-8", errors="replace")) > _MAX_CONFIG_BYTES:
@@ -237,11 +245,17 @@ def extrair_chaves_xml(texto: str) -> Dict[str, str]:
     pilha_tags: List[str] = []
 
     def _start_el(nome: str, attrs: Dict[str, str]):
+        if len(pilha_tags) >= _MAX_PROFUNDIDADE_XML:
+            raise _ConfigInvalidaError("profundidade_xml_excedida")
         pilha_tags.append(nome)
         caminho_el = "/".join(pilha_tags)
+        if caminho_el not in elementos and len(elementos) >= _MAX_ELEMENTOS_XML:
+            raise _ConfigInvalidaError("elementos_xml_excedidos")
         elementos.setdefault(caminho_el, [])
         for attr_nome, attr_val in sorted(attrs.items()):
             caminho_attr = f"{caminho_el}/@{attr_nome}"
+            if caminho_attr not in elementos and len(elementos) >= _MAX_ELEMENTOS_XML:
+                raise _ConfigInvalidaError("elementos_xml_excedidos")
             elementos.setdefault(caminho_attr, []).append(_digest_efemero(attr_val))
 
     def _end_el(_nome: str):
@@ -262,7 +276,7 @@ def extrair_chaves_xml(texto: str) -> Dict[str, str]:
     except _ConfigInvalidaError:
         raise
     except xml.parsers.expat.ExpatError as err:
-        raise _ConfigInvalidaError("xml_malformado", linha=getattr(err, "lineno", 0))
+        raise _ConfigInvalidaError("xml_malformado", linha=getattr(err, "lineno", 0)) from err
 
     return {k: _digest_efemero("|".join(v)) for k, v in elementos.items()}
 
@@ -403,7 +417,7 @@ def _ler_metadados_jar_interno(
 
     pom_candidatos = [
         info.filename
-        for info in zf_jar.infolist()
+        for info in zf_jar.infolist()[:10_000]
         if not info.is_dir()
         and not eh_symlink_zip(info)
         and validar_caminho_interno_zip(info.filename)
@@ -565,9 +579,11 @@ def analisar_dependencias_aninhadas(
     jars_lidos = 0
     achados: List[AchadoRisco] = []
 
-    def _coletar(caminho_pac: Optional[Path], lista_caminhos: Sequence[str]):
+    def _coletar(
+        caminho_pac: Optional[Path], lista_caminhos: Sequence[str]
+    ) -> List[Tuple[str, Optional[str], str, Optional[str]]]:
         nonlocal orcamento, jars_lidos
-        itens = []
+        itens: List[Tuple[str, Optional[str], str, Optional[str]]] = []
         for cam in lista_caminhos:
             if jars_lidos >= _MAX_JARS_ANINHADOS:
                 nome_f, ver_f = _parsear_nome_artefato_jar(cam)
@@ -598,7 +614,9 @@ def analisar_dependencias_aninhadas(
     dependencias: List[DependenciaAlteradaInfo] = []
 
     # 1. Dependências no mesmo caminho modificadas
-    for (cam, gid_b, aid_b, ver_b), (_, gid_a, aid_a, ver_a) in zip(info_mod_base, info_mod_alvo):
+    for (cam, gid_b, aid_b, ver_b), (_, gid_a, aid_a, ver_a) in zip(
+        info_mod_base, info_mod_alvo, strict=True
+    ):
         nome = aid_a or aid_b
         bump, nivel = _classificar_bump(ver_b, ver_a)
         dep = DependenciaAlteradaInfo(
@@ -628,7 +646,7 @@ def analisar_dependencias_aninhadas(
     usados_add = set()
     for cam_r, gid_r, aid_r, ver_r in info_rem:
         idx_par: Optional[int] = None
-        for idx, (cam_a, gid_a, aid_a, _ver_a) in enumerate(info_add):
+        for idx, (_cam_a, gid_a, aid_a, _ver_a) in enumerate(info_add):
             if idx in usados_add:
                 continue
             if aid_a.lower() == aid_r.lower() and (not gid_r or not gid_a or gid_r == gid_a):

@@ -182,6 +182,9 @@
         }
       }
     }
+    if (resultadoFinal === null) {
+      throw new Error("Conexão encerrada antes de receber o resultado da tarefa.");
+    }
     return resultadoFinal;
   }
 
@@ -262,12 +265,29 @@
   }
 
   async function iniciarComparacao() {
-    const caminhoBase = document.getElementById("cmp-base").value.trim();
-    const caminhoAlvo = document.getElementById("cmp-alvo").value.trim();
+    const baseEl = document.getElementById("cmp-base");
+    const alvoEl = document.getElementById("cmp-alvo");
+    const senhaCmpEl = document.getElementById("cmp-ssh-senha");
+    const extrBase = _extrairSenhaUriSsh(baseEl.value);
+    const extrAlvo = _extrairSenhaUriSsh(alvoEl.value);
+    if (extrBase.senhaEmbutida) {
+      baseEl.value = extrBase.uriLimpa;
+      if (senhaCmpEl && !senhaCmpEl.value) senhaCmpEl.value = extrBase.senhaEmbutida;
+    }
+    if (extrAlvo.senhaEmbutida) {
+      alvoEl.value = extrAlvo.uriLimpa;
+      if (senhaCmpEl && !senhaCmpEl.value) senhaCmpEl.value = extrAlvo.senhaEmbutida;
+    }
+
+    const caminhoBase = baseEl.value.trim();
+    const caminhoAlvo = alvoEl.value.trim();
     if (!caminhoBase || !caminhoAlvo) {
       mostrarToast("Informe os caminhos Base e Alvo antes de comparar.");
       return;
     }
+
+    const senhaEnviar = (senhaCmpEl ? senhaCmpEl.value : "") || extrBase.senhaEmbutida || extrAlvo.senhaEmbutida || null;
+    if (senhaCmpEl) senhaCmpEl.value = "";
 
     const btn = document.getElementById("btn-comparar");
     const progCard = document.getElementById("comp-progresso");
@@ -299,7 +319,7 @@
         url_repo_git: document.getElementById("cmp-url-git").value.trim() || null,
         chave_ssh: document.getElementById("cmp-ssh-chave").value.trim() || null,
         porta_ssh: document.getElementById("cmp-ssh-porta").value.trim() || null,
-        senha_ssh: document.getElementById("cmp-ssh-senha").value || null,
+        senha_ssh: senhaEnviar,
       });
 
       const relatorio = await consumirStreamTarefa(resp.job_id, (evt) => {
@@ -1002,7 +1022,13 @@
   }
 
   async function carregarPastaLocal(caminho, forcar) {
-    if (estado.navCarregando) return;
+    if (estado.navCarregando) {
+      if (forcar && estado.navAbortController) {
+        estado.navAbortController.abort();
+      } else {
+        return;
+      }
+    }
     const chave = "local::" + (caminho || "__CWD__");
     if (!forcar) {
       const cached = _obterCacheNav(chave);
@@ -1087,7 +1113,13 @@
   }
 
   async function carregarPastaSsh(uriForcada, forcar) {
-    if (estado.navCarregando) return;
+    if (estado.navCarregando) {
+      if (forcar && estado.navAbortController) {
+        estado.navAbortController.abort();
+      } else {
+        return;
+      }
+    }
     const uriBruta = (uriForcada || document.getElementById("nav-ssh-uri").value).trim();
     if (!uriBruta) {
       mostrarToast("Informe a URI SSH para listar (ex: usuario@host:/opt/app).");
@@ -1098,13 +1130,13 @@
     const inputNavSenha = document.getElementById("nav-ssh-senha");
     if (senhaEmbutida) {
       if (inputNavUri) inputNavUri.value = uri;
-      if (inputNavSenha && !inputNavSenha.value) inputNavSenha.value = senhaEmbutida;
+      if (inputNavSenha) inputNavSenha.value = senhaEmbutida;
     }
     sincronizarCredenciaisSshDoModal();
 
     const porta = document.getElementById("nav-ssh-porta").value.trim() || "";
     const chaveSsh = document.getElementById("nav-ssh-chave").value.trim() || "";
-    const senhaSsh = (inputNavSenha ? inputNavSenha.value : "") || senhaEmbutida || null;
+    const senhaSsh = senhaEmbutida || (inputNavSenha ? inputNavSenha.value : "") || null;
     const chaveCache = "ssh::" + uri + "::" + porta + "::" + chaveSsh;
 
     if (!forcar) {
@@ -1206,13 +1238,30 @@
   document.getElementById("nav-ssh-conectar").addEventListener("click", () => carregarPastaSsh(null, true));
   document.getElementById("nav-ssh-subir").addEventListener("click", () => {
     const uri = (document.getElementById("nav-ssh-uri").value || "").trim().replace(/\/+$/, "");
-    const idx = uri.lastIndexOf("/");
-    if (idx < 0) return;
+    if (!uri) return;
     const esquemaIdx = uri.indexOf("://");
+    const idx = uri.lastIndexOf("/");
+    if (esquemaIdx < 0 && idx < 0) {
+      const colonIdx = uri.indexOf(":");
+      if (colonIdx > 0) {
+        const prefixoScp = uri.slice(0, colonIdx + 1);
+        const caminhoRel = uri.slice(colonIdx + 1);
+        if (caminhoRel && caminhoRel !== ".") {
+          carregarPastaSsh(prefixoScp + ".");
+        }
+      }
+      return;
+    }
+    if (idx < 0) return;
     if (esquemaIdx >= 0 && idx <= esquemaIdx + 2) return;
     let pai = uri.slice(0, idx);
-    if (pai.endsWith(":")) pai += "/";
-    else if (!pai) pai = "/";
+    if (esquemaIdx >= 0 && idx === uri.indexOf("/", esquemaIdx + 3)) {
+      pai += "/";
+    } else if (pai.endsWith(":")) {
+      pai += "/";
+    } else if (!pai) {
+      pai = "/";
+    }
     carregarPastaSsh(pai);
   });
   document.getElementById("nav-ssh-atualizar").addEventListener("click", () => carregarPastaSsh(null, true));
@@ -1224,9 +1273,17 @@
     if (btnPrev && btnPrev.disabled) return;
 
     const origemLocal = document.getElementById("pub-local").value.trim();
-    const destinoRemoto = document.getElementById("pub-remoto").value.trim();
+    const pubRemotoEl = document.getElementById("pub-remoto");
+    const pubSenhaEl = document.getElementById("pub-ssh-senha");
+    const extrRemoto = _extrairSenhaUriSsh(pubRemotoEl.value);
+    if (extrRemoto.senhaEmbutida) {
+      pubRemotoEl.value = extrRemoto.uriLimpa;
+      if (pubSenhaEl && !pubSenhaEl.value) pubSenhaEl.value = extrRemoto.senhaEmbutida;
+    }
+    const destinoRemoto = pubRemotoEl.value.trim();
     const chave = document.getElementById("pub-ssh-chave").value.trim() || null;
     const porta = document.getElementById("pub-ssh-porta").value.trim() || null;
+    const senhaPub = (pubSenhaEl ? pubSenhaEl.value : "") || extrRemoto.senhaEmbutida || null;
     const criarBackup = document.getElementById("pub-backup").checked;
     const verificar = document.getElementById("pub-verify").checked;
 
@@ -1252,7 +1309,7 @@
         destino_remoto: destinoRemoto,
         chave_ssh: chave,
         porta_ssh: porta,
-        senha_ssh: document.getElementById("pub-ssh-senha").value || null,
+        senha_ssh: senhaPub,
         criar_backup: criarBackup,
         verificar_integridade: verificar,
         sha256_esperado: prev.sha256,
@@ -1291,6 +1348,10 @@
   document.getElementById("deploy-confirmar").addEventListener("click", async () => {
     const p = estado.previewDeployPendente;
     if (!p) return;
+    const pubSenhaEl = document.getElementById("pub-ssh-senha");
+    if (pubSenhaEl) pubSenhaEl.value = "";
+    const navSenhaEl = document.getElementById("nav-ssh-senha");
+    if (navSenhaEl) navSenhaEl.value = "";
     fecharModalDeploy();
 
     const btnPrev = document.getElementById("btn-pub-preview");
@@ -1414,6 +1475,7 @@
   document.getElementById("btn-aud-refresh").addEventListener("click", carregarAuditoria);
   document.getElementById("aud-op").addEventListener("change", carregarAuditoria);
   document.getElementById("aud-status").addEventListener("change", carregarAuditoria);
+  document.getElementById("aud-limite").addEventListener("change", carregarAuditoria);
   document.getElementById("aud-busca").addEventListener("input", () => {
     if (audBuscaTimer) clearTimeout(audBuscaTimer);
     audBuscaTimer = setTimeout(carregarAuditoria, 200);

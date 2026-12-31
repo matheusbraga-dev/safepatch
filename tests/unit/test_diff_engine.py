@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from tests.helpers import SAMPLE_BASE, SRC_PATH, criar_jar_temporario
+from tests.helpers import SAMPLE_BASE, criar_jar_temporario
 
 from safepatch.infrastructure.diff.motor_diff import MotorDiff
 

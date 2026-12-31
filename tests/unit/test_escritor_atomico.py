@@ -34,6 +34,13 @@ class TestEscritorAtomico(unittest.TestCase):
             restantes = list(Path(tmp_dir).iterdir())
             self.assertEqual(restantes, [])
 
+    def test_rejeita_destino_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            alvo = Path(tmp_dir) / "link.txt"
+            with patch.object(Path, "is_symlink", return_value=True):
+                with self.assertRaises(ExportacaoError):
+                    escrever_arquivo_atomico(alvo, "dados")
+
 
 if __name__ == "__main__":
     unittest.main()

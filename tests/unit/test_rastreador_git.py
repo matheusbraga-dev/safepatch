@@ -378,7 +378,7 @@ class TestRastreadorGit(unittest.TestCase):
 
             rastr_svc = rastr_saida["src/Service.java"]
             linha_del_legado = next(
-                l for l in rastr_svc.linhas if l.conteudo.startswith("-    int legado()")
+                linha for linha in rastr_svc.linhas if linha.conteudo.startswith("-    int legado()")
             )
             self.assertEqual(linha_del_legado.operacao, "modificado")
             self.assertEqual(linha_del_legado.commit_principal.autor, "Bob")
@@ -393,14 +393,14 @@ class TestRastreadorGit(unittest.TestCase):
             self.assertNotIn("TOKEN_SECRETO", linha_del_legado.commit_principal.url_commit or "")
 
             linha_add_legado = next(
-                l for l in rastr_svc.linhas if l.conteudo.startswith("+    int legado()")
+                linha for linha in rastr_svc.linhas if linha.conteudo.startswith("+    int legado()")
             )
             self.assertEqual(linha_add_legado.operacao, "modificado")
             self.assertEqual(linha_add_legado.commit_principal.autor, "Bob")
             self.assertEqual(linha_add_legado.commit_origem_anterior.autor, "Alice")
 
             rastr_obs = rastr_saida["src/Obsoleto.java"]
-            linha_obs_val = next(l for l in rastr_obs.linhas if "oldVal" in l.conteudo)
+            linha_obs_val = next(linha for linha in rastr_obs.linhas if "oldVal" in linha.conteudo)
             self.assertEqual(linha_obs_val.operacao, "removido")
             self.assertEqual(linha_obs_val.commit_principal.autor, "Bob")
             self.assertEqual(linha_obs_val.commit_origem_anterior.autor, "Alice")

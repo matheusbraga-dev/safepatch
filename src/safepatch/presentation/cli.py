@@ -277,6 +277,13 @@ def _adicionar_opcoes_ssh(alvo: argparse._ActionsContainer, incluir_exploracao: 
         dest="senha_ssh",
         help="Senha SSH (prefira a variável SAFEPATCH_SSH_PASSWORD)",
     )
+    alvo.add_argument(
+        "--ssh-estrito",
+        "--strict-ssh",
+        action="store_true",
+        dest="ssh_estrito",
+        help="Exige chave de host já presente em known_hosts (StrictHostKeyChecking=yes)",
+    )
     if incluir_exploracao:
         alvo.add_argument(
             "--salvar-copia-local",
@@ -322,7 +329,7 @@ def _adicionar_opcoes_auditoria(alvo: argparse._ActionsContainer, incluir_listar
 
 def _normalizar_namespace(ns: argparse.Namespace) -> argparse.Namespace:
     """Garante todos os atributos esperados por executar_cli mesmo em subparsers."""
-    defaults = {
+    defaults: dict[str, object] = {
         "base": None,
         "alvo": None,
         "filtro": [],
@@ -342,6 +349,7 @@ def _normalizar_namespace(ns: argparse.Namespace) -> argparse.Namespace:
         "chave_ssh": None,
         "porta_ssh": None,
         "senha_ssh": None,
+        "ssh_estrito": False,
         "dir_copia_local": None,
         "listar_remoto": None,
         "navegar_remoto": None,
@@ -356,6 +364,7 @@ def _normalizar_namespace(ns: argparse.Namespace) -> argparse.Namespace:
         "ui": False,
         "porta_ui": 0,
         "sem_navegador": False,
+        "ui_raiz": None,
         "com_commits": False,
         "limite_commits": 5,
         "repo_git": None,
@@ -419,7 +428,7 @@ def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) ->
         )
         p.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
         sub = p.add_subparsers(dest="acao_remota", metavar="<ação>")
-        extra_cor = {"color": False} if _ARGPARSE_SUPORTA_COLOR else {}
+        extra_cor: dict[str, Any] = {"color": False} if _ARGPARSE_SUPORTA_COLOR else {}
         for acao, ajuda in (("listar", "Lista arquivos e pastas remotas"), ("list", "Alias para listar")):
             sp = sub.add_parser(acao, add_help=False, formatter_class=fmt_help, help=ajuda, **extra_cor)
             sp.add_argument("-h", "--help", action="help", help="Exibe esta mensagem de ajuda e encerra")
@@ -510,6 +519,7 @@ def _parsear_subcomando(tokens: Sequence[str], usar_cores_help: bool = False) ->
         p.add_argument("--base", metavar="<caminho>", required=False, help="Pacote/pasta/URI SSH inicial Base")
         p.add_argument("--alvo", metavar="<caminho>", required=False, help="Pacote/pasta/URI SSH inicial Alvo")
         p.add_argument("--arquivo-auditoria", "--audit-file", metavar="<arq>", dest="arquivo_auditoria", help="Arquivo JSONL de auditoria personalizado")
+        p.add_argument("--ui-raiz", "--ui-root", metavar="<pasta>", dest="ui_raiz", help="Diretório raiz permitido para navegação/leitura local na Web UI")
         ns = p.parse_args(resto)
         ns.ui = True
         return _normalizar_namespace(ns)
@@ -577,6 +587,7 @@ def criar_parser(usar_cores: Optional[bool] = None) -> argparse.ArgumentParser:
     grupo_ui.add_argument("--ui", action="store_true", dest="ui", help="Inicia a interface Web local em 127.0.0.1")
     grupo_ui.add_argument("--porta", "--port", metavar="<n>", type=int, default=0, dest="porta_ui", help="Porta HTTP local para --ui (padrão: automática)")
     grupo_ui.add_argument("--sem-navegador", "--no-browser", action="store_true", dest="sem_navegador", help="Não abre o navegador automaticamente com --ui")
+    grupo_ui.add_argument("--ui-raiz", "--ui-root", metavar="<pasta>", dest="ui_raiz", help="Diretório raiz permitido para navegação/leitura local na Web UI")
 
     return parser
 
@@ -601,6 +612,8 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
             args = _normalizar_namespace(parser.parse_args(tokens))
     except SystemExit as err:
         return err.code if isinstance(err.code, int) else 0
+    if args is None:
+        return 2
 
     eh_stdout_json = args.json_stdout or (args.caminho_json and str(args.caminho_json).strip() == "-")
     senha_ssh_efetiva = args.senha_ssh or os.environ.get("SAFEPATCH_SSH_PASSWORD")
@@ -612,34 +625,48 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
 
     # 0b. Modo Interface Web Local (127.0.0.1)
     if args.ui:
+        from pathlib import Path as _Path
         from safepatch.presentation.ui import iniciar_servidor_ui
         try:
+            raiz_ui = _Path(args.ui_raiz).expanduser().resolve() if args.ui_raiz else None
             return iniciar_servidor_ui(
                 porta=args.porta_ui,
                 abrir_navegador=not args.sem_navegador,
                 base_inicial=args.base,
                 alvo_inicial=args.alvo,
+                raiz_local=raiz_ui,
                 caminho_auditoria=args.arquivo_auditoria,
             )
         except (OSError, ValueError, OverflowError) as err:
-            print(f"Erro ao iniciar interface Web local: {err}")
+            sys.stderr.write(f"Erro ao iniciar interface Web local: {err}\n")
             return 1
 
     # Configuração do canal de notificação textual
+    def _notificador_nulo(msg: str) -> None:
+        return None
+
+    def _notificador_stderr(msg: str) -> None:
+        sys.stderr.write(msg + "\n")
+
+    def _notificador_stdout(msg: str) -> None:
+        print(msg)
+
     if args.silencioso:
-        notificador_texto = lambda msg: None
+        notificador_texto = _notificador_nulo
     elif eh_stdout_json:
-        notificador_texto = lambda msg: sys.stderr.write(msg + "\n")
+        notificador_texto = _notificador_stderr
     else:
-        notificador_texto = print
+        notificador_texto = _notificador_stdout
 
     # Configuração de streaming de eventos de progresso (NDJSON no stderr)
-    if args.eventos_progresso:
-        def notificar_evento(evento: dict) -> None:
-            sys.stderr.write(json.dumps(evento, ensure_ascii=False) + "\n")
-            sys.stderr.flush()
-    else:
-        notificar_evento = lambda evt: None
+    def _evento_nulo(evento: dict) -> None:
+        return None
+
+    def _evento_stderr(evento: dict) -> None:
+        sys.stderr.write(json.dumps(evento, ensure_ascii=False) + "\n")
+        sys.stderr.flush()
+
+    notificar_evento = _evento_stderr if args.eventos_progresso else _evento_nulo
 
     # 1. Modo de Consulta ao Histórico de Auditoria
     if args.listar_auditoria:
@@ -669,10 +696,18 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
     if args.listar_remoto:
         from safepatch.presentation.navegador_cli import NavegadorRemotoTerminal
 
-        caso_listar = ListarRemotoCasoDeUso(
-            notificador=notificador_texto,
-            notificador_evento=notificar_evento,
-        )
+        kwargs_listar: dict = {
+            "notificador": notificador_texto,
+            "notificador_evento": notificar_evento,
+        }
+        if args.ssh_estrito:
+            from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
+            kwargs_listar["resolvedor_remoto"] = ResolvedorCaminhoRemoto(
+                notificador=notificador_texto,
+                notificador_evento=notificar_evento,
+                ssh_estrito=True,
+            )
+        caso_listar = ListarRemotoCasoDeUso(**kwargs_listar)
         try:
             itens = caso_listar.executar(
                 destino_uri=args.listar_remoto,
@@ -715,10 +750,18 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
     if args.navegar_remoto:
         from safepatch.presentation.navegador_cli import NavegadorRemotoTerminal
 
-        caso_nav = ListarRemotoCasoDeUso(
-            notificador=notificador_texto,
-            notificador_evento=notificar_evento,
-        )
+        kwargs_nav: dict = {
+            "notificador": notificador_texto,
+            "notificador_evento": notificar_evento,
+        }
+        if args.ssh_estrito:
+            from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
+            kwargs_nav["resolvedor_remoto"] = ResolvedorCaminhoRemoto(
+                notificador=notificador_texto,
+                notificador_evento=notificar_evento,
+                ssh_estrito=True,
+            )
+        caso_nav = ListarRemotoCasoDeUso(**kwargs_nav)
         navegador = NavegadorRemotoTerminal(caso_nav.resolvedor_remoto)
         try:
             selecionado = navegador.navegar_interativo(
@@ -750,12 +793,20 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
     # 4. Modo de Publicação / Deploy Reverso Seguro (Passo 6)
     if args.publicar:
         arquivo_local, destino_remoto = args.publicar[0], args.publicar[1]
-        caso_publicar = PublicarPacoteCasoDeUso(
-            desativar_auditoria=args.sem_auditoria,
-            caminho_auditoria=args.arquivo_auditoria,
-            notificador=notificador_texto,
-            notificador_evento=notificar_evento,
-        )
+        kwargs_pub: dict = {
+            "desativar_auditoria": args.sem_auditoria,
+            "caminho_auditoria": args.arquivo_auditoria,
+            "notificador": notificador_texto,
+            "notificador_evento": notificar_evento,
+        }
+        if args.ssh_estrito:
+            from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
+            kwargs_pub["resolvedor_remoto"] = ResolvedorCaminhoRemoto(
+                notificador=notificador_texto,
+                notificador_evento=notificar_evento,
+                ssh_estrito=True,
+            )
+        caso_publicar = PublicarPacoteCasoDeUso(**kwargs_pub)
         try:
             resultado_deploy = caso_publicar.executar(
                 caminho_origem_local=arquivo_local,
@@ -792,15 +843,37 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
 
     # Validação dos caminhos obrigatórios quando não for nenhum modo especial
     if not args.base or not args.alvo:
+        if eh_stdout_json:
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        "status": "erro",
+                        "tipo": "ArgumentoObrigatorio",
+                        "mensagem": "Os seguintes argumentos são obrigatórios: --base, --alvo",
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+            return 2
         try:
             parser.error("os seguintes argumentos são obrigatórios: --base, --alvo")
         except SystemExit as err:
             return err.code if isinstance(err.code, int) else 2
 
-    caso_de_uso = CompararPacotesCasoDeUso(
-        notificador=notificador_texto,
-        notificador_evento=notificar_evento,
-    )
+    kwargs_caso: dict = {
+        "notificador": notificador_texto,
+        "notificador_evento": notificar_evento,
+        "desativar_auditoria": args.sem_auditoria,
+    }
+    if args.ssh_estrito:
+        from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
+        kwargs_caso["resolvedor_remoto"] = ResolvedorCaminhoRemoto(
+            notificador=notificador_texto,
+            notificador_evento=notificar_evento,
+            ssh_estrito=True,
+        )
+    caso_de_uso = CompararPacotesCasoDeUso(**kwargs_caso)
 
     # 2. Modo Diff Sob Demanda para Arquivo Único
     if args.diff_arquivo:
@@ -862,9 +935,14 @@ def executar_cli(argv: Optional[Sequence[str]] = None) -> int:
 
     # 3. Modo Comparação Completa de Pacotes
     caminho_json_efetivo = "-" if args.json_stdout else args.caminho_json
+    from safepatch.infrastructure.remoto.uri_ssh import eh_destino_ssh as _eh_destino_ssh
+    nome_exibicao_base = mascarar_uri_ssh(args.base) if _eh_destino_ssh(args.base) else None
+    nome_exibicao_alvo = mascarar_uri_ssh(args.alvo) if _eh_destino_ssh(args.alvo) else None
     parametros = ParametrosComparacao(
         caminho_base=args.base,
         caminho_alvo=args.alvo,
+        nome_exibicao_base=nome_exibicao_base,
+        nome_exibicao_alvo=nome_exibicao_alvo,
         padroes_ignorar=args.ignorar,
         padroes_filtro=args.filtro,
         incluir_diff=args.diff,
@@ -965,7 +1043,9 @@ def main() -> None:
     """Ponto de entrada oficial da linha de comando."""
     if sys.platform == "win32":
         try:
-            sys.stdout.reconfigure(encoding="utf-8")
+            reconfigure = getattr(sys.stdout, "reconfigure", None)
+            if callable(reconfigure):
+                reconfigure(encoding="utf-8")
         except (AttributeError, io.UnsupportedOperation):
             pass
 

@@ -3,7 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from tests.helpers import SAMPLE_ALVO, SAMPLE_BASE, SRC_PATH
+from tests.helpers import SAMPLE_ALVO, SAMPLE_BASE
 
 from safepatch.application.casos_de_uso import CompararPacotesCasoDeUso, ListarLocalCasoDeUso
 from safepatch.application.dtos import ParametrosComparacao

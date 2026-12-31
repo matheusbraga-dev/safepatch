@@ -1,7 +1,6 @@
 """Testes unitários para utilitários de formatação e sanitização."""
 
 import unittest
-from tests.helpers import SRC_PATH
 
 from safepatch.shared.formatacao import (
     formatar_bytes,
@@ -62,6 +61,23 @@ class TestFormattingAndSanitization(unittest.TestCase):
         self.assertIn("&lt;script&gt;tag_nova&lt;/script&gt;", html_diff)
         self.assertIn('class="diff-line diff-del"', html_diff)
         self.assertIn('class="diff-line diff-hunk"', html_diff)
+
+    def test_sanitiza_ansi_em_diff_e_mascara_senha_com_arroba(self):
+        from safepatch.shared.sanitizacao import mascarar_uri_ssh
+
+        linhas = ["+\x1b[31mtexto\tlimpo\n"]
+        saida = formatar_diff_colorido(linhas, usar_cores=False)
+        self.assertEqual(saida, "+texto\tlimpo\n")
+        self.assertNotIn("\x1b[31m", saida)
+
+        self.assertEqual(
+            mascarar_uri_ssh("ssh://deploy:p@ss123@servidor/opt/app.jar"),
+            "ssh://deploy:***@servidor/opt/app.jar",
+        )
+        self.assertEqual(
+            mascarar_uri_ssh("git://tok_segredo@github.com/org/repo.git"),
+            "git://***@github.com/org/repo.git",
+        )
 
 
 if __name__ == "__main__":

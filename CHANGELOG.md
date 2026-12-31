@@ -7,6 +7,39 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.9.4] - 2026-12-31
+
+### Segurança & Hardening
+- **Confinamento MCP, Git e Web UI (`presentation/mcp_server.py`, `application/casos_de_uso.py`, `infrastructure/git/rastreador_git.py`, `presentation/cli.py`)**:
+  - Repassado `raiz_local_confinada` / `raiz_confinada` em todas as ferramentas MCP (`comparar_pacotes`, `gerar_relatorio`, `obter_diff_arquivo`, `rastrear_commits`), impedindo escape via `git rev-parse --show-toplevel`, `--git-common-dir` e `--git-dir` quando `--mcp-raiz` está configurado.
+  - `_validar_caminho_local` no MCP passou a resolver caminhos relativos contra `raiz_permitida`, bloquear caractere nulo `\x00` e validar extensão/anti-symlink na saída de `gerar_relatorio`.
+  - `RastreadorGit._executar_git` endurecido com `-c protocol.file.allow=never`, `-c core.alternateRefsCommand=`, `-c diff.external=`, `-c core.hooksPath=...`, `stdin=DEVNULL` e `CREATE_NO_WINDOW` no Windows.
+  - Adicionada flag `--ui-raiz` (`--ui-root`) em `safepatch ui` e `--ui` para confinar leitura/navegação local na Web UI.
+- **Transporte SSH/SCP e Publicação Atômica (`infrastructure/remoto/`, `presentation/cli.py`, `presentation/navegador_cli.py`)**:
+  - `parsear_destino_ssh` rejeita caracteres de controle em `caminho_remoto` e `InfoDestinoSSH.nome_arquivo` sanitiza caracteres inválidos e nomes reservados do Windows (`CON`, `NUL`, `:`, etc.).
+  - `TransporteNativoOpenSSH` ganhou modo opt-in `--ssh-estrito` (`--strict-ssh`, `StrictHostKeyChecking=yes`), validação de metacaracteres no caminho SCP e desabilitação de `ControlMaster` quando autenticação por senha (`SAFEPATCH_ASKPASS_SECRET`) está ativa.
+  - `ResolvedorCaminhoRemoto.publicar_remoto` rejeita destino remoto symlink (`exit 43`), realiza staging temporário + validação SHA-256 antes de promover via `mv -f` quando backup e verificação estão ativos, e aplica `mascarar_uri_ssh` em todos os erros/logs de rollback.
+  - `NavegadorRemotoTerminal` sanitiza saídas remotas contra ANSI escape injection e mascara `destino_uri` em exceções.
+- **Web UI HTTP (`presentation/ui/servidor.py`, `sessoes.py`)**:
+  - `sha256_esperado` obrigatório (64 hex) em `/api/publicar/executar` (fim do bypass TOCTOU).
+  - Timeout de socket (30s), validação de `Content-Type: application/json`, rejeição de `Transfer-Encoding: chunked`, validação de `Sec-Fetch-Site`, erro `400` em `Content-Length` negativo, proteção contra `BrokenPipeError` no streaming NDJSON e semáforo de concorrência em `GerenciadorTarefasUI`.
+- **Leitores, Risco, CFR, Exportadores e Auditoria**:
+  - `LeitorPacoteZip` e `ConfiguracoesSafePatch` limitam quantidade máxima de entradas (`50.000`) e total acumulado descompactado (`512 MB`) contra Zip Bombs multi-arquivo; `validar_caminho_interno_zip` bloqueia `:` (ADS) e nomes reservados do Windows.
+  - `extrair_chaves_xml` limita profundidade (`64`) e elementos (`20.000`) contra DoS quadrático $O(N^2)$; `extrair_chaves_yaml` bloqueia `- *alias`/`!tag`; `_eh_seguranca` inclui `id_rsa`/`id_ed25519`/`secrets.*`/`credentials.*`.
+  - `DescompiladorCFR` trata `OSError` na preparação de lote, valida permissões/anti-symlink em `~/.safepatch/cfr.jar` e aplica `stdin=DEVNULL`/`CREATE_NO_WINDOW`.
+  - `ExportadorMarkdown` escapa nomes/commits em tabelas e usa cerca dinâmica contra quebra de bloco ```diff; `ExportadorHTML`/`JSON`/`Markdown` aplicam `mascarar_uri_ssh` nos rótulos de pacote; `escrever_arquivo_atomico` e `GravadorAuditoriaJSONL` rejeitam symlinks e usam `threading.Lock` na trilha JSONL; `sanitizacao.py` mascara `ssh://token@`, `git://token@` e senhas com `@`; `formatacao.py` e `console.py` sanitizam ANSI escapes.
+
+### Corrigido
+- **Web UI SPA (`presentation/ui/assets/app.js`)**: falha explícita quando stream encerra sem `"resultado"`, `forcar` aborta listagem em andamento, `nav-ssh-subir` suporta caminhos SCP relativos (`deploy@srv:pasta` -> `.`), prioridade correta de senha embutida em nova URI, limpeza e extração de senhas SSH após envio e listener de alteração em `#aud-limite`.
+- **Assinaturas Java & CLI Headless (`analisador_assinaturas_java.py`, `cli.py`)**: preservação de campos públicos inicializados com expressões contendo `{` (`= () -> { ... }`), emissão de erro JSON no `stdout` quando `--json -` está ativo sem `--base`/`--alvo`, erro de `--ui` direcionado a `stderr`, encaminhamento de `--sem-auditoria` e rótulos SSH mascarados no `CompararPacotesCasoDeUso`.
+- **Documentação, Site & Guidelines (`docs/`, `README.md`, `AGENTS.md`, `.agents/plugins/safepatch-dev/`)**: corrigidos `--filtro`/`--ignorar` e supressão de flags incompatíveis com `--diff-arquivo` em `docs/assets/app.js`; corrigidos `"hash"`, NDJSON `"risco"`/`86.0`, saída real de console e severidade do exemplo de dependência em `docs/`; sincronizados exit codes, variáveis de ambiente, ferramentas MCP, subcomandos e requisito Python `>=3.10` em `README.md` e guias do plugin.
+
+### Qualidade & CI
+- Adicionados `ruff` e `mypy` estritamente em `[project.optional-dependencies].dev` (preservando `dependencies = []` em runtime) com jobs dedicados de qualidade, Node.js e smoke test da wheel no `.github/workflows/ci.yml`.
+- Suíte `unittest` ampliada e limpeza garantida de artefatos temporários de teste.
+
+---
+
 ## [1.9.3] - 2026-12-29
 
 ### Adicionado

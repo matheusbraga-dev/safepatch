@@ -160,6 +160,13 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
     class _SafePatchUIHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
+        def setup(self) -> None:
+            super().setup()
+            try:
+                self.connection.settimeout(30.0)
+            except OSError:
+                pass
+
         def log_message(self, format: str, *args: Any) -> None:
             # Mantém terminal limpo quando rodando CLI/testes
             return
@@ -232,6 +239,11 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
                     self._enviar_erro(HTTPStatus.FORBIDDEN, "OrigemNaoPermitida", "Referer não autorizado.")
                     return False
 
+            sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+                self._enviar_erro(HTTPStatus.FORBIDDEN, "OrigemNaoPermitida", "Cabeçalho Sec-Fetch-Site não autorizado.")
+                return False
+
             if exigir_token:
                 token_req = (self.headers.get("X-SafePatch-Token") or "").strip()
                 if not token_req or not hmac.compare_digest(token_req, contexto.token):
@@ -241,6 +253,8 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
             return True
 
         def _ler_json_corpo(self) -> Dict[str, Any]:
+            if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+                raise PacoteInvalidoError("Transfer-Encoding chunked não suportado; informe Content-Length.")
             raw_len = self.headers.get("Content-Length")
             if raw_len is None:
                 return {}
@@ -248,7 +262,9 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
                 tamanho = int(raw_len)
             except ValueError as err:
                 raise PacoteInvalidoError("Cabeçalho Content-Length inválido.") from err
-            if tamanho < 0 or tamanho > _MAX_CORPO_JSON_BYTES:
+            if tamanho < 0:
+                raise PacoteInvalidoError("Cabeçalho Content-Length não pode ser negativo.")
+            if tamanho > _MAX_CORPO_JSON_BYTES:
                 raise ValueError("CORPO_EXCEDIDO")
             if tamanho == 0:
                 return {}
@@ -307,6 +323,16 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
                 return
 
             caminho = urllib.parse.urlparse(self.path).path
+            if caminho.startswith("/api/"):
+                content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                if content_type != "application/json":
+                    self._enviar_erro(
+                        HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                        "TipoConteudoInvalido",
+                        "Content-Type deve ser application/json.",
+                    )
+                    return
+
             try:
                 payload = self._ler_json_corpo()
             except ValueError as err:
@@ -547,8 +573,11 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
 
             for evento in contexto.tarefas.consumir_eventos(job_id):
                 linha = (json.dumps(evento, ensure_ascii=False) + "\n").encode("utf-8")
-                self.wfile.write(linha)
-                self.wfile.flush()
+                try:
+                    self.wfile.write(linha)
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return
 
         def _tratar_diff(self, payload: Dict[str, Any]) -> None:
             session_id = str(payload.get("session_id") or "").strip()
@@ -670,16 +699,15 @@ def _criar_handler(contexto: _ContextoAplicacaoUI):
                 raise ArquivoNaoEncontradoError(str(caminho_origem))
 
             sha256_esperado = str(payload.get("sha256_esperado") or "").strip().lower()
-            if "sha256_esperado" in payload and (
-                len(sha256_esperado) != 64 or any(c not in "0123456789abcdef" for c in sha256_esperado)
-            ):
-                raise PacoteInvalidoError("O campo 'sha256_esperado' deve ser um hash SHA-256 válido.")
-            if sha256_esperado:
-                sha_atual, _ = _calcular_sha256_streaming(caminho_origem)
-                if sha_atual != sha256_esperado:
-                    raise PacoteInvalidoError(
-                        "O arquivo local foi alterado após a revisão (SHA-256 divergente). Gere novo preview."
-                    )
+            if len(sha256_esperado) != 64 or any(c not in "0123456789abcdef" for c in sha256_esperado):
+                raise PacoteInvalidoError(
+                    "O campo 'sha256_esperado' é obrigatório e deve ser um hash SHA-256 válido."
+                )
+            sha_atual, _ = _calcular_sha256_streaming(caminho_origem)
+            if sha_atual != sha256_esperado:
+                raise PacoteInvalidoError(
+                    "O arquivo local foi alterado após a revisão (SHA-256 divergente). Gere novo preview."
+                )
 
             chave_ssh = payload.get("chave_ssh") or None
             if chave_ssh:

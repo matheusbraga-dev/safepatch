@@ -5,7 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from safepatch.infrastructure.auditoria.gravador_auditoria import GravadorAuditoriaJSONL
 from safepatch.presentation import mcp_server
@@ -35,6 +35,10 @@ class TestValidacaoCaminhoMCP(unittest.TestCase):
             dentro = raiz / "app.jar"
             dentro.write_bytes(b"zip")
             self.assertEqual(mcp_server._validar_caminho_local(str(dentro), raiz_permitida=raiz), dentro.resolve())
+            # Relativo é resolvido contra raiz_permitida (não cwd)
+            self.assertEqual(mcp_server._validar_caminho_local("app.jar", raiz_permitida=raiz), dentro.resolve())
+            with self.assertRaises(ValueError):
+                mcp_server._validar_caminho_local("app\x00.jar", raiz_permitida=raiz)
 
 
 class TestFerramentasMCP(unittest.TestCase):
@@ -205,6 +209,47 @@ class TestFerramentasMCP(unittest.TestCase):
                     caminhos=["A.java"],
                     url_repo_git="javascript:alert(1)",
                 )
+
+    def test_mcp_confinamento_git_e_validacao_extensao_relatorio(self):
+        import shutil
+        import subprocess
+        from safepatch.domain.excecoes import PacoteInvalidoError
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            repo = Path(tmp_dir) / "repo"
+            sub = repo / "sub"
+            sub.mkdir(parents=True)
+            base = sub / "v1.jar"
+            alvo = sub / "v2.jar"
+            import zipfile
+            for arq, txt in ((base, "a=1\n"), (alvo, "a=2\n")):
+                with zipfile.ZipFile(arq, "w") as zf:
+                    zf.writestr("app.properties", txt)
+
+            # Extensão incompatível com formato em gerar_relatorio é rejeitada
+            with self.assertRaises(ValueError):
+                mcp_server.executar_gerar_relatorio(
+                    str(base), str(alvo), formato="html", caminho_saida=str(sub / "pom.xml"), raiz_permitida=sub
+                )
+
+            if shutil.which("git"):
+                subprocess.run(["git", "-C", str(repo), "init"], check=True, capture_output=True)
+                # .git está fora de 'sub' (raiz_permitida): rastrear_commits com caminho_repo_git='.' deve ser bloqueado
+                with self.assertRaises(PacoteInvalidoError):
+                    mcp_server.executar_rastrear_commits(
+                        caminhos=["app.properties"],
+                        caminho_repo_git=".",
+                        raiz_permitida=sub,
+                    )
+                # Em comparar_pacotes (inferência automática), raiz Git externa não vaza commits
+                res = mcp_server.executar_comparar_pacotes(
+                    caminho_base=str(base),
+                    caminho_alvo=str(alvo),
+                    incluir_commits=True,
+                    desativar_auditoria=True,
+                    raiz_permitida=sub,
+                )
+                self.assertNotIn("commits", res["modificados"][0])
 
 
 class TestInicializacaoServidorMCP(unittest.TestCase):

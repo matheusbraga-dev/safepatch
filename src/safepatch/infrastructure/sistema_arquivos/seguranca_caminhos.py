@@ -44,20 +44,28 @@ def caminho_dentro_da_raiz(raiz: Path, candidato: Path) -> bool:
         return False
 
 
+_NOMES_RESERVADOS_WINDOWS = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+})
+
+
 def validar_caminho_interno_zip(caminho: str) -> bool:
-    """Valida caminho interno de arquivo ZIP contra traversal, absolutos e caracteres de controle."""
+    """Valida caminho interno de arquivo ZIP contra traversal, absolutos, ADS e caracteres de controle."""
     if not caminho or not isinstance(caminho, str):
         return False
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in caminho):
         return False
     norm = caminho.replace("\\", "/")
-    if norm.startswith("/"):
-        return False
-    if len(norm) >= 2 and norm[1] == ":" and norm[0].isalpha():
+    if norm.startswith("/") or ":" in norm:
         return False
     partes = norm.split("/")
-    if any(p == ".." for p in partes):
-        return False
+    for p in partes:
+        if p == "..":
+            return False
+        if p and p.split(".", 1)[0].upper() in _NOMES_RESERVADOS_WINDOWS:
+            return False
     return True
 
 

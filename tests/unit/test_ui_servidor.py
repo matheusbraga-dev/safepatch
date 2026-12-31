@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from safepatch.domain.excecoes import ArquivoNaoEncontradoError, PacoteInvalidoError, TransferenciaRemotaError
+from safepatch.domain.excecoes import ArquivoNaoEncontradoError, TransferenciaRemotaError
 from safepatch.domain.modelos import ArquivoInfo, ArquivoModificadoInfo, RelatorioComparacao
 from safepatch.infrastructure.remoto.transporte import ItemRemotoInfo
 from safepatch.presentation.ui import ServidorWebSafePatch, criar_servidor_ui, iniciar_servidor_ui
@@ -263,6 +263,19 @@ class TestServidorWebUI(unittest.TestCase):
                 )
                 self.assertEqual(err_porta.code, 400)
 
+                err_sem_sha = self._ler_http_erro(
+                    lambda: self._post_json(
+                        base_url + "/api/publicar/executar",
+                        {
+                            "caminho_origem_local": str(jar_v2),
+                            "destino_remoto": "deploy@servidor:/opt/app.jar",
+                            "confirmado": True,
+                        },
+                        token=srv.token,
+                    )
+                )
+                self.assertEqual(err_sem_sha.code, 400)
+
                 deploy_mock_res = {
                     "status": "sucesso",
                     "origem_local": str(jar_v2),
@@ -281,6 +294,7 @@ class TestServidorWebUI(unittest.TestCase):
                             "caminho_origem_local": str(jar_v2),
                             "destino_remoto": "deploy@servidor:/opt/app.jar",
                             "confirmado": True,
+                            "sha256_esperado": prev["sha256"],
                         },
                         token=srv.token,
                     ) as r_dep:
@@ -417,6 +431,42 @@ class TestServidorWebUI(unittest.TestCase):
                 lambda: self._post_json(base_url + "/api/tarefas/stream", {"job_id": "nao-existe"}, token=srv.token)
             )
             self.assertEqual(err_stream.code, 404)
+
+            # Sec-Fetch-Site cross-site -> 403
+            err_fetch = self._ler_http_erro(
+                lambda: self._post_json(
+                    base_url + "/api/estado",
+                    {},
+                    token=srv.token,
+                    headers_extra={"Sec-Fetch-Site": "cross-site"},
+                )
+            )
+            self.assertEqual(err_fetch.code, 403)
+
+            # Content-Type inválido em /api/* -> 415
+            req_ct = urllib.request.Request(
+                base_url + "/api/estado",
+                data=b"{}",
+                headers={"Content-Type": "text/plain", "X-SafePatch-Token": srv.token},
+                method="POST",
+            )
+            err_ct = self._ler_http_erro(lambda: urllib.request.urlopen(req_ct, timeout=5))
+            self.assertEqual(err_ct.code, 415)
+
+            # Content-Length negativo via socket cru -> 400 (não 413)
+            import socket as _sock
+            with _sock.create_connection(("127.0.0.1", srv.porta), timeout=5) as sk:
+                raw_req = (
+                    f"POST /api/estado HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{srv.porta}\r\n"
+                    f"X-SafePatch-Token: {srv.token}\r\n"
+                    f"Content-Type: application/json\r\n"
+                    f"Content-Length: -5\r\n"
+                    f"Connection: close\r\n\r\n"
+                ).encode("ascii")
+                sk.sendall(raw_req)
+                resp_raw = sk.recv(4096).decode("utf-8", errors="replace")
+                self.assertIn("400 Bad Request", resp_raw)
         finally:
             srv.encerrar()
 
@@ -588,6 +638,8 @@ class TestServidorWebUI(unittest.TestCase):
                         self.assertEqual(mock_listar.call_args.kwargs["senha_ssh"], "senha_env_segura")
 
                 # Erro de deploy via stream NDJSON mascarando senha SSH
+                import hashlib as _hashlib
+                pkg_sha = _hashlib.sha256(pkg.read_bytes()).hexdigest()
                 with patch(
                     "safepatch.infrastructure.remoto.resolvedor_ssh.ResolvedorCaminhoRemoto.publicar_remoto",
                     side_effect=TransferenciaRemotaError("Falha ao conectar ssh://deploy:segredo99@srv/opt/app.jar"),
@@ -598,6 +650,7 @@ class TestServidorWebUI(unittest.TestCase):
                             "caminho_origem_local": str(pkg),
                             "destino_remoto": "deploy@srv:/opt/app.jar",
                             "confirmado": True,
+                            "sha256_esperado": pkg_sha,
                         },
                         token=srv.token,
                     ) as r_dep:
@@ -896,9 +949,112 @@ getEl('gen-base').dispatch('input');
 const bashCmd = copyBtn.getAttribute('data-copy');
 if (!bashCmd.includes(" -- '~/Nova pasta/a.jar' '-b.jar'")) throw new Error('Bash guard fail: ' + bashCmd);
 if (!bashCmd.includes("--filtro='-x;$(calc)'")) throw new Error('Bash flag-dash guard fail: ' + bashCmd);
+
+// Modo EN não deve emitir flags inexistentes --filter / --ignore
+const enLangBtn = mkEl('en-flag-btn'); enLangBtn.setAttribute('data-gen-lang', 'en');
+const scenHeadless = mkEl('headless-btn'); scenHeadless.setAttribute('data-gen-scenario', 'headless');
+const code2 = fs.readFileSync('docs/assets/app.js', 'utf8');
+const els2 = {}, getEl2 = (id) => (els2[id] = els2[id] || mkEl(id));
+const sb2 = {
+  window: { location: { pathname: '/' }, matchMedia: () => ({ matches: false }), addEventListener(){} },
+  localStorage: { getItem: () => null, setItem(){} }, navigator: {},
+  document: {
+    body: mkEl('body'), documentElement: mkEl('html'),
+    getElementById: getEl2, createElement: (t) => mkEl(t),
+    createTextNode: (t) => ({ textContent: t }), createDocumentFragment: () => mkEl('frag'),
+    querySelectorAll(sel) {
+      if (sel === '[data-gen-lang]') return [enLangBtn];
+      if (sel === '[data-gen-scenario]') return [scenHeadless];
+      return [];
+    },
+    querySelector: () => null, addEventListener(){},
+  },
+  IntersectionObserver: function(){ return { observe(){}, unobserve(){}, disconnect(){} }; },
+  setTimeout, clearTimeout,
+};
+vm.createContext(sb2);
+vm.runInContext(i18n, sb2);
+vm.runInContext(code2, sb2);
+enLangBtn.dispatch('click');
+getEl2('gen-filter').value = '-*Test*';
+getEl2('gen-filter').dispatch('input');
+const cmdEn = getEl2('gen-copy-btn').getAttribute('data-copy');
+if (cmdEn.includes('--filter') || cmdEn.includes('--ignore')) throw new Error('Invalid EN flags emitted: ' + cmdEn);
+if (!cmdEn.includes("--filtro='-*Test*'")) throw new Error('Expected --filtro in EN mode: ' + cmdEn);
 """
             proc = subprocess.run([node_bin, "-e", script], cwd=str(root), capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+
+            # Valida contrato JS da Web UI (nav-ssh-subir relativo e erro quando stream encerra sem resultado)
+            script_ui = r"""
+const fs = require('fs');
+const vm = require('vm');
+const uiCode = fs.readFileSync('src/safepatch/presentation/ui/assets/app.js', 'utf8');
+function mkEl(id) {
+  const attrs = {}, listeners = {};
+  return {
+    id, value: '', checked: false, disabled: false, hidden: false, textContent: '',
+    classList: { add(){}, remove(){}, toggle(){} },
+    setAttribute(k, v){ attrs[k] = String(v); },
+    getAttribute(k){ return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+    addEventListener(ev, fn){ (listeners[ev] = listeners[ev] || []).push(fn); },
+    dispatch(ev){ (listeners[ev] || []).forEach(fn => fn({ preventDefault(){} })); },
+    appendChild(){}, querySelectorAll(){ return []; }, style: {},
+  };
+}
+const els = {}, getEl = (id) => (els[id] = els[id] || mkEl(id));
+let ultimoUrl = '', ultimoPayload = null;
+const fetchCalls = [];
+const sandbox = {
+  window: { addEventListener(){} },
+  navigator: {}, URL: URL, TextDecoder: TextDecoder, AbortController: AbortController,
+  fetch: async (url, opts) => {
+    fetchCalls.push({ url, body: JSON.parse((opts && opts.body) || '{}') });
+    if (url === '/api/tarefas/stream') {
+      return {
+        ok: true,
+        body: { getReader: () => ({ read: async () => ({ done: true, value: undefined }) }) },
+      };
+    }
+    return { ok: true, json: async () => ({ status: 'sucesso', job_id: 'j1', itens: [] }) };
+  },
+  document: {
+    body: mkEl('body'),
+    getElementById: getEl,
+    createElement: (t) => mkEl(t),
+    createTextNode: (t) => ({ textContent: t }),
+    createDocumentFragment: () => mkEl('frag'),
+    querySelector: (sel) => (sel === 'meta[name="safepatch-token"]' ? { getAttribute: () => 'tok' } : null),
+    querySelectorAll: () => [],
+    addEventListener(){},
+  },
+  setTimeout, clearTimeout,
+};
+vm.createContext(sandbox);
+vm.runInContext(uiCode, sandbox);
+
+(async () => {
+  // 1. nav-ssh-subir em caminho SCP relativo vai para '.'
+  getEl('nav-ssh-uri').value = 'deploy@srv:pasta';
+  getEl('nav-ssh-subir').dispatch('click');
+  await new Promise(r => setTimeout(r, 30));
+  const remCall = fetchCalls.find(c => c.url === '/api/remoto/listar');
+  if (!remCall || remCall.body.destino_uri !== 'deploy@srv:.') {
+    throw new Error('nav-ssh-subir relative failed: ' + JSON.stringify(remCall));
+  }
+  // 2. Stream sem evento resultado não deve reportar sucesso
+  getEl('cmp-base').value = 'a.jar';
+  getEl('cmp-alvo').value = 'b.jar';
+  getEl('form-comparar').dispatch('submit');
+  await new Promise(r => setTimeout(r, 40));
+  const toast = getEl('toast-box').textContent || '';
+  if (!toast.includes('Conexão encerrada') && !toast.includes('resultado')) {
+    throw new Error('Expected stream incomplete error toast, got: ' + toast);
+  }
+})().then(() => process.exit(0)).catch(err => { console.error(err); process.exit(1); });
+"""
+            proc_ui = subprocess.run([node_bin, "-e", script_ui], cwd=str(root), capture_output=True, text=True)
+            self.assertEqual(proc_ui.returncode, 0, proc_ui.stderr or proc_ui.stdout)
 
     def test_servidor_rejeita_ssh_em_repo_git_e_chave_e_sessao_repassa_caminho_origem(self):
         import urllib.error

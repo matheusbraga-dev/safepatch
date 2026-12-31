@@ -3,9 +3,10 @@
 import sys
 from typing import List, Optional
 
-from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
+from safepatch.domain.protocolos import ProtocoloResolvedorRemoto
 from safepatch.infrastructure.remoto.transporte import ItemRemotoInfo
 from safepatch.infrastructure.remoto.uri_ssh import parsear_destino_ssh
+from safepatch.shared.sanitizacao import mascarar_uri_ssh, sanitizar_texto_console
 
 
 def _caminho_pai_remoto(caminho: str) -> str:
@@ -25,8 +26,8 @@ def formatar_tabela_remota(
 ) -> str:
     """Gera uma visualização tabular formatada dos arquivos e pastas remotos."""
     linhas = [
-        f"Servidor:  {servidor}",
-        f"Diretório: {caminho_atual}",
+        f"Servidor:  {sanitizar_texto_console(servidor)}",
+        f"Diretório: {sanitizar_texto_console(caminho_atual)}",
         "",
         "    TIPO   TAMANHO      MODIFICADO               NOME",
         "-" * 72,
@@ -50,7 +51,8 @@ def formatar_tabela_remota(
         num_str = f"[{idx + 1}]".rjust(5)
         tam_str = item.tamanho_formatado.rjust(10)
         mod_str = (item.modificado_em[:19].replace("T", " ") if item.modificado_em else "-").ljust(22)
-        nome_exibicao = f"{item.nome}/" if item.eh_diretorio and not item.nome.endswith("/") else item.nome
+        nome_seguro = sanitizar_texto_console(item.nome)
+        nome_exibicao = f"{nome_seguro}/" if item.eh_diretorio and not nome_seguro.endswith("/") else nome_seguro
 
         linhas.append(f"{marcador}{num_str} {tipo_tag} {tam_str}  {mod_str} {nome_exibicao}")
 
@@ -62,7 +64,7 @@ def formatar_tabela_remota(
 class NavegadorRemotoTerminal:
     """Orquestrador de exploração e navegação interativa no terminal por teclado."""
 
-    def __init__(self, resolvedor: ResolvedorCaminhoRemoto):
+    def __init__(self, resolvedor: ProtocoloResolvedorRemoto):
         self.resolvedor = resolvedor
 
     def exibir_listagem(
@@ -81,7 +83,7 @@ class NavegadorRemotoTerminal:
             senha_padrao=senha_ssh,
         )
         if not destino:
-            raise ValueError(f"Destino SSH inválido: {destino_uri}")
+            raise ValueError(f"Destino SSH inválido: {mascarar_uri_ssh(destino_uri)}")
 
         caminho_efetivo = caminho_dir or destino.caminho_remoto or "/"
         itens = self.resolvedor.listar_remoto(
@@ -127,7 +129,7 @@ class NavegadorRemotoTerminal:
             senha_padrao=senha_ssh,
         )
         if not destino:
-            raise ValueError(f"Destino SSH inválido: {destino_uri}")
+            raise ValueError(f"Destino SSH inválido: {mascarar_uri_ssh(destino_uri)}")
 
         caminho_atual = destino.caminho_remoto or "/"
         indice_selecionado = 0

@@ -21,30 +21,6 @@ class ProtocoloLeitor(Protocol):
         ...
 
 
-class ProtocoloComparador(Protocol):
-    """Contrato para componentes responsáveis por confrontar inventários de pacotes."""
-
-    def comparar(
-        self,
-        nome_base: str,
-        inventario_base: Dict[str, ArquivoInfo],
-        nome_alvo: str,
-        inventario_alvo: Dict[str, ArquivoInfo],
-    ) -> RelatorioComparacao:
-        """Compara os inventários base e alvo e classifica os arquivos."""
-        ...
-
-
-class ProtocoloDescompilador(Protocol):
-    """Contrato para motores de descompilação de bytecode Java."""
-
-    def descompilar(
-        self, caminho_pacote: CaminhoPath, caminho_interno: str
-    ) -> Optional[List[str]]:
-        """Descompila o arquivo especificado em linhas de código-fonte legível."""
-        ...
-
-
 class ProtocoloDiferenciador(Protocol):
     """Contrato para motores geradores de diff unificado."""
 
@@ -70,6 +46,33 @@ class ProtocoloDiferenciador(Protocol):
         self, caminho_pacote: CaminhoPath, caminho_interno: str
     ) -> Optional[List[str]]:
         """Extrai as linhas de texto ou código descompilado de um arquivo interno."""
+        ...
+
+
+class ProtocoloComparador(Protocol):
+    """Contrato para componentes responsáveis por confrontar inventários de pacotes."""
+
+    def comparar(
+        self,
+        nome_base: str,
+        inventario_base: Dict[str, ArquivoInfo],
+        nome_alvo: str,
+        inventario_alvo: Dict[str, ArquivoInfo],
+        caminho_base: Optional[CaminhoPath] = None,
+        caminho_alvo: Optional[CaminhoPath] = None,
+        diferenciador: Optional[ProtocoloDiferenciador] = None,
+    ) -> RelatorioComparacao:
+        """Compara os inventários base e alvo e classifica os arquivos."""
+        ...
+
+
+class ProtocoloDescompilador(Protocol):
+    """Contrato para motores de descompilação de bytecode Java."""
+
+    def descompilar(
+        self, caminho_pacote: CaminhoPath, caminho_interno: str
+    ) -> Optional[List[str]]:
+        """Descompila o arquivo especificado em linhas de código-fonte legível."""
         ...
 
 
@@ -148,6 +151,7 @@ class ProtocoloResolvedorRemoto(Protocol):
         criar_backup: bool = True,
         verificar_integridade: bool = True,
         auditor: Optional[ProtocoloAuditoria] = None,
+        sha256_esperado: Optional[str] = None,
     ) -> Dict[str, Any]:
         ...
 

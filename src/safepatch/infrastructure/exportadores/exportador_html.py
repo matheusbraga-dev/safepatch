@@ -23,6 +23,7 @@ from safepatch.shared.sanitizacao import (
     escapar_html,
     escapar_json_para_html,
     formatar_diff_html,
+    mascarar_uri_ssh,
     sanitizar_url_http,
 )
 
@@ -375,8 +376,8 @@ class ExportadorHTML(ProtocoloExportador):
         diff_motor = self.diferenciador or (MotorDiff() if incluir_diff else None)
         data_formatada = datetime.now().strftime("%d/%m/%Y às %H:%M:%S")
 
-        nome_base_escapado = escapar_html(relatorio.pacote_base)
-        nome_alvo_escapado = escapar_html(relatorio.pacote_alvo)
+        nome_base_escapado = escapar_html(mascarar_uri_ssh(relatorio.pacote_base))
+        nome_alvo_escapado = escapar_html(mascarar_uri_ssh(relatorio.pacote_alvo))
         commits_db: Dict[str, Dict[str, Any]] = {}
 
         def _render_bloco_diff(caminho_arq: str, diff_linhas: Sequence[str]) -> str:

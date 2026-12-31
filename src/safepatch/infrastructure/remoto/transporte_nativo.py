@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from safepatch.domain.excecoes import AutenticacaoSSHError, TransferenciaRemotaError
 from safepatch.infrastructure.remoto.transporte import (
@@ -39,15 +39,32 @@ _PADROES_ERRO_CONEXAO = (
 )
 
 
+_SEQ_SCP_INSEGURAS = (";", "`", "$(", "|", "&", "<", ">", "\n", "\r")
+
+
+def _validar_caminho_scp_seguro(caminho_remoto: str) -> None:
+    """Bloqueia caracteres de controle e metacaracteres de shell no caminho remoto do scp."""
+    if not caminho_remoto or any(ord(ch) < 32 or ord(ch) == 127 for ch in caminho_remoto):
+        raise TransferenciaRemotaError("Caminho remoto SSH contém caracteres de controle inválidos.")
+    if caminho_remoto.startswith("-") or any(seq in caminho_remoto for seq in _SEQ_SCP_INSEGURAS):
+        raise TransferenciaRemotaError("Caminho remoto SSH contém caracteres não permitidos para transferência SCP.")
+
+
 class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
     """Implementação do transporte SSH utilizando o cliente OpenSSH (scp/ssh) nativo do SO.
 
     Mantém a filosofia de Zero Dependências Externas do SafePatch.
     """
 
-    def __init__(self, binario_scp: Optional[str] = None, binario_ssh: Optional[str] = None):
+    def __init__(
+        self,
+        binario_scp: Optional[str] = None,
+        binario_ssh: Optional[str] = None,
+        ssh_estrito: bool = False,
+    ):
         self.binario_scp = binario_scp or shutil.which("scp")
         self.binario_ssh = binario_ssh or shutil.which("ssh")
+        self.ssh_estrito = ssh_estrito
 
     def _verificar_scp(self) -> None:
         """Verifica se o cliente OpenSSH (scp) está presente no PATH do sistema."""
@@ -77,15 +94,16 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
                 raise TransferenciaRemotaError(f"Arquivo de chave privada não encontrado: {destino.chave_privada}")
             opts.extend(["-i", str(caminho_chave)])
 
+        politica_host_key = "yes" if self.ssh_estrito else "accept-new"
         opts.extend([
-            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", f"StrictHostKeyChecking={politica_host_key}",
             "-o", "GSSAPIAuthentication=no",
             "-o", "ConnectTimeout=15",
             "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=3",
             "-o", "NumberOfPasswordPrompts=1",
         ])
-        if self._eh_posix():
+        if self._eh_posix() and not destino.senha:
             mux_path = self._obter_control_path_posix()
             if mux_path:
                 opts.extend([
@@ -192,7 +210,7 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
         contexto_erro: str = "executar comando via SSH",
     ) -> subprocess.CompletedProcess:
         """Executa ssh/scp desacoplado do terminal (sem travar nem entrar em loop de senha)."""
-        kwargs: Dict[str, object] = {
+        kwargs: Dict[str, Any] = {
             "capture_output": True,
             "text": True,
             "check": False,
@@ -242,9 +260,12 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
     ) -> Path:
         """Transfere o arquivo remoto utilizando o utilitário nativo scp."""
         self._verificar_scp()
+        _validar_caminho_scp_seguro(destino.caminho_remoto)
         caminho_destino_local.parent.mkdir(parents=True, exist_ok=True)
+        if not self.binario_scp:
+            raise TransferenciaRemotaError("Utilitário 'scp' não encontrado.")
 
-        comando = [self.binario_scp]
+        comando: List[str] = [self.binario_scp]
         comando.extend(self._montar_opcoes_comuns(destino, flag_porta="-P"))
         comando.append("--")
         comando.append(destino.especificador_scp)
@@ -282,11 +303,14 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
     ) -> None:
         """Transfere um arquivo local para o servidor remoto utilizando scp."""
         self._verificar_scp()
+        _validar_caminho_scp_seguro(destino.caminho_remoto)
         origem = Path(caminho_origem_local).resolve()
         if not origem.is_file():
             raise TransferenciaRemotaError(f"Arquivo local para envio não encontrado: {origem}")
+        if not self.binario_scp:
+            raise TransferenciaRemotaError("Utilitário 'scp' não encontrado.")
 
-        comando = [self.binario_scp]
+        comando: List[str] = [self.binario_scp]
         comando.extend(self._montar_opcoes_comuns(destino, flag_porta="-P"))
         comando.append("--")
         comando.append(str(origem))
@@ -312,7 +336,9 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
     ) -> Tuple[int, str, str]:
         """Executa um comando remoto utilizando o utilitário nativo ssh."""
         self._verificar_ssh()
-        cmd = [self.binario_ssh]
+        if not self.binario_ssh:
+            raise TransferenciaRemotaError("Utilitário 'ssh' não encontrado.")
+        cmd: List[str] = [self.binario_ssh]
         cmd.extend(self._montar_opcoes_comuns(destino, flag_porta="-p"))
 
         alvo_ssh = f"{destino.usuario}@{destino.host}" if destino.usuario else destino.host

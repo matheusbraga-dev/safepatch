@@ -15,6 +15,7 @@ from safepatch.infrastructure.diff.motor_diff import (
     chamar_diferenciador_diff_removido,
 )
 from safepatch.infrastructure.sistema_arquivos.escritor_atomico import escrever_arquivo_atomico
+from safepatch.shared.sanitizacao import mascarar_uri_ssh
 
 CaminhoPath = Union[str, Path]
 
@@ -38,8 +39,8 @@ class ExportadorJSON(ProtocoloExportador):
 
         resultado: Dict[str, Any] = {
             "metadados": {
-                "pacote_base": relatorio.pacote_base,
-                "pacote_alvo": relatorio.pacote_alvo,
+                "pacote_base": mascarar_uri_ssh(relatorio.pacote_base),
+                "pacote_alvo": mascarar_uri_ssh(relatorio.pacote_alvo),
                 "gerado_em": datetime.now().isoformat(),
             },
             "totais": {

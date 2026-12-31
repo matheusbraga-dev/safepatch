@@ -5,7 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from tests.helpers import SAMPLE_ALVO, SAMPLE_BASE
 
@@ -114,7 +114,7 @@ class TestCLIAuditoria(unittest.TestCase):
     def test_cli_listar_auditoria_vazio(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             caminho_log = Path(tmp_dir) / ".auditoria.jsonl"
-            with patch("sys.stdout") as mock_stdout:
+            with patch("sys.stdout"):
                 codigo = executar_cli(["--listar-auditoria", "--arquivo-auditoria", str(caminho_log)])
                 self.assertEqual(codigo, 0)
 
@@ -210,6 +210,15 @@ class TestCLIAuditoria(unittest.TestCase):
                 codigo = executar_cli(["--listar-auditoria", "--arquivo-auditoria", str(caminho_log)])
                 self.assertEqual(codigo, 0)
                 self.assertIn("DESCONHECIDA", mock_stdout.getvalue())
+
+    def test_auditoria_rejeita_symlink_failsafe(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            caminho_log = Path(tmp_dir) / ".auditoria.jsonl"
+            gravador = GravadorAuditoriaJSONL(caminho_arquivo=caminho_log)
+            with patch.object(Path, "is_symlink", return_value=True), \
+                 patch("sys.stderr", new_callable=io.StringIO) as mock_err:
+                gravador.registrar("operacao", {"k": 1})
+                self.assertIn("AVISO AUDITORIA", mock_err.getvalue())
 
 
 if __name__ == "__main__":

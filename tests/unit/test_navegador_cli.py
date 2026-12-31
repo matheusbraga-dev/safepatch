@@ -138,6 +138,20 @@ class TestNavegadorCLI(unittest.TestCase):
             with patch.object(msvcrt, "getch", return_value=b"q"):
                 self.assertEqual(navegador._ler_entrada_teclado(), "QUIT")
 
+    def test_sanitiza_ansi_na_tabela_e_mascara_uri_invalida(self):
+        from safepatch.presentation.navegador_cli import formatar_tabela_remota
+
+        tabela = formatar_tabela_remota(
+            [ItemRemotoInfo(nome="evil\x1b[31m.jar", caminho="/opt/evil.jar", eh_diretorio=False)],
+            caminho_atual="/opt\x1b[2J",
+            servidor="ssh://srv",
+        )
+        self.assertNotIn("\x1b", tabela)
+        navegador = NavegadorRemotoTerminal(MagicMock())
+        with self.assertRaises(ValueError) as ctx:
+            navegador.exibir_listagem("ssh://deploy:Segredo@")
+        self.assertNotIn("Segredo", str(ctx.exception))
+
     def test_caminho_pai_remoto_relativo_um_segmento(self):
         resolvedor_mock = MagicMock()
         resolvedor_mock.listar_remoto.return_value = []

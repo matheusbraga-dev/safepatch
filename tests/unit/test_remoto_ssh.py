@@ -1,8 +1,6 @@
 """Testes unitários para o módulo de conectividade SSH e destinos remotos."""
 
-import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -57,6 +55,12 @@ class TestUriSSH(unittest.TestCase):
         self.assertIsNone(parsear_destino_ssh("/home/usuario/app.jar"))
         self.assertIsNone(parsear_destino_ssh("./target/app.jar"))
         self.assertIsNone(parsear_destino_ssh(Path("relatorio.json")))
+
+    def test_rejeita_controle_e_sanitiza_nome_reservado_windows(self):
+        self.assertIsNone(parsear_destino_ssh("ssh://deploy@srv/opt/app\n.jar"))
+        self.assertIsNone(parsear_destino_ssh("deploy@srv:/opt/app\x00.jar"))
+        self.assertEqual(InfoDestinoSSH(host="srv", caminho_remoto="/opt/CON.jar").nome_arquivo, "pacote_remoto.jar")
+        self.assertEqual(InfoDestinoSSH(host="srv", caminho_remoto="/opt/a:b.jar").nome_arquivo, "pacote_remoto.jar")
 
     def test_eh_destino_ssh_booleano(self):
         self.assertTrue(eh_destino_ssh("deploy@servidor:/app.jar"))
@@ -356,6 +360,7 @@ class TestResolvedorPublicacaoERollback(unittest.TestCase):
 
         try:
             with ResolvedorCaminhoRemoto(transporte=transporte_mock) as resolvedor:
+                # 1. Divergência SHA-256 na etapa de staging limpa temporário e preserva produção intacta
                 with self.assertRaises(TransferenciaRemotaError) as ctx:
                     resolvedor.publicar_remoto(
                         caminho_origem_local=tmp_path,
@@ -366,18 +371,38 @@ class TestResolvedorPublicacaoERollback(unittest.TestCase):
                     )
 
                 self.assertIn("Integridade violada", str(ctx.exception))
-                self.assertIn("Rollback executado com sucesso", str(ctx.exception))
-
-                # Confirma que comando de rollback (restauração do backup) foi executado
+                self.assertIn("Arquivo remoto original preservado intacto", str(ctx.exception))
                 chamadas = transporte_mock.executar_comando.call_args_list
-                self.assertTrue(any("cp -p" in str(chamada) and "app.jar.bak_" in str(chamada) for chamada in chamadas))
-
-                # Confirma registro de falha na auditoria
+                self.assertTrue(any("rm -f" in str(chamada) and ".safepatch_tmp_" in str(chamada) for chamada in chamadas))
                 auditor_mock.registrar.assert_called_once()
                 args_auditoria = auditor_mock.registrar.call_args[1]
                 self.assertEqual(args_auditoria["operacao"], "deploy")
                 self.assertFalse(args_auditoria["sucesso"])
-                self.assertTrue(args_auditoria["detalhes"]["rollback_executado"])
+                self.assertTrue(args_auditoria["detalhes"]["staging_descartado"])
+
+                # 2. Falha ao promover via mv -f aciona rollback automático a partir do .bak
+                import hashlib as _hl
+                hash_ok = _hl.sha256(tmp_path.read_bytes()).hexdigest().lower()
+                transporte_mock.reset_mock()
+                auditor_mock.reset_mock()
+                transporte_mock.calcular_sha256.return_value = hash_ok
+                transporte_mock.executar_comando.side_effect = [
+                    (0, "backup ok", ""),
+                    (1, "", "mv error"),
+                    (0, "", ""),
+                    (0, "rollback ok", ""),
+                ]
+                with self.assertRaises(TransferenciaRemotaError):
+                    resolvedor.publicar_remoto(
+                        caminho_origem_local=tmp_path,
+                        destino_uri="deploy@servidor.com:/var/app/app.jar",
+                        criar_backup=True,
+                        verificar_integridade=True,
+                        auditor=auditor_mock,
+                    )
+                chamadas_rb = transporte_mock.executar_comando.call_args_list
+                self.assertTrue(any("cp -p" in str(chamada) and "app.jar.bak_" in str(chamada) for chamada in chamadas_rb))
+                self.assertTrue(auditor_mock.registrar.call_args[1]["detalhes"]["rollback_executado"])
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -611,22 +636,38 @@ class TestSegurancaRemotaSSH(unittest.TestCase):
                 self.assertIn("Não foi possível validar a integridade SHA-256", str(ctx.exception))
                 auditor_mock.registrar.assert_called_once()
                 self.assertFalse(auditor_mock.registrar.call_args[1]["sucesso"])
-                self.assertTrue(auditor_mock.registrar.call_args[1]["detalhes"]["rollback_executado"])
+                self.assertTrue(auditor_mock.registrar.call_args[1]["detalhes"]["staging_descartado"])
+
+                # Destino symlink remoto (exit 43) deve ser bloqueado antes do envio
+                transporte_mock.executar_comando.return_value = (43, "", "")
+                with self.assertRaises(TransferenciaRemotaError) as ctx_sym:
+                    resolvedor.publicar_remoto(
+                        caminho_origem_local=tmp_path,
+                        destino_uri="deploy@servidor.com:/var/app/app.jar",
+                        criar_backup=True,
+                    )
+                self.assertIn("link simbólico", str(ctx_sym.exception))
         finally:
             tmp_path.unlink(missing_ok=True)
 
     def test_publicar_remoto_registra_falha_quando_rollback_retorna_erro(self):
         transporte_mock = MagicMock()
         auditor_mock = MagicMock()
-        # Primeiro comando (backup) retorna 0; segundo (rollback) retorna 1
-        transporte_mock.executar_comando.side_effect = [(0, "ok", ""), (1, "", "permission denied")]
-        transporte_mock.calcular_sha256.return_value = "0" * 64
+        # Primeiro comando (backup) retorna 0; mv -f retorna 1; limpeza retorna 0; rollback retorna 1
+        transporte_mock.executar_comando.side_effect = [
+            (0, "ok", ""),
+            (1, "", "mv denied"),
+            (0, "", ""),
+            (1, "", "permission denied"),
+        ]
 
         with tempfile.NamedTemporaryFile(delete=False) as tmp:
             tmp.write(b"conteudo")
             tmp_path = Path(tmp.name)
 
         try:
+            import hashlib as _hl
+            transporte_mock.calcular_sha256.return_value = _hl.sha256(tmp_path.read_bytes()).hexdigest().lower()
             with ResolvedorCaminhoRemoto(transporte=transporte_mock) as resolvedor:
                 with self.assertRaises(TransferenciaRemotaError):
                     resolvedor.publicar_remoto(
@@ -660,12 +701,24 @@ class TestSegurancaRemotaSSH(unittest.TestCase):
                 with self.assertRaises(TransferenciaRemotaError):
                     resolvedor.listar_remoto("caminho_local_invalido")
 
-                # Falha no upload dispara rollback
+                # Falha no upload em modo staging limpa temporário sem corromper produção
                 with self.assertRaises(TransferenciaRemotaError):
                     resolvedor.publicar_remoto(
                         caminho_origem_local=tmp_path,
                         destino_uri="deploy@srv:/opt/app.jar",
                         criar_backup=True,
+                        auditor=auditor_mock,
+                    )
+                self.assertTrue(auditor_mock.registrar.call_args[1]["detalhes"]["staging_descartado"])
+
+                # Falha no upload direto (sem verificação de integridade) aciona rollback do backup
+                auditor_mock.reset_mock()
+                with self.assertRaises(TransferenciaRemotaError):
+                    resolvedor.publicar_remoto(
+                        caminho_origem_local=tmp_path,
+                        destino_uri="deploy@srv:/opt/app.jar",
+                        criar_backup=True,
+                        verificar_integridade=False,
                         auditor=auditor_mock,
                     )
                 self.assertTrue(auditor_mock.registrar.call_args[1]["detalhes"]["rollback_executado"])
@@ -884,6 +937,27 @@ class TestSegurancaRemotaSSH(unittest.TestCase):
         # Rejeita porta inválida na URI sem lançar ValueError
         self.assertIsNone(parsear_destino_ssh("ssh://deploy@srv:99999/opt/app.jar"))
         self.assertIsNone(parsear_destino_ssh("ssh://deploy@srv:abc/opt/app.jar"))
+
+    @patch("subprocess.run")
+    def test_nativo_ssh_estrito_sem_control_master_com_senha_e_bloqueio_scp(self, mock_run):
+        import stat as _stat
+        mock_run.return_value = MagicMock(returncode=0, stdout="ok", stderr="")
+        transporte_estrito = TransporteNativoOpenSSH(binario_ssh="/usr/bin/ssh", binario_scp="/usr/bin/scp", ssh_estrito=True)
+        destino_sem_senha = InfoDestinoSSH(host="servidor", caminho_remoto="/opt/app.jar", usuario="deploy")
+        transporte_estrito.executar_comando(destino_sem_senha, "ls")
+        self.assertIn("StrictHostKeyChecking=yes", mock_run.call_args[0][0])
+
+        mock_run.reset_mock()
+        destino_com_senha = InfoDestinoSSH(host="servidor", caminho_remoto="/opt/app.jar", usuario="deploy", senha="pw")
+        with patch.object(TransporteNativoOpenSSH, "_eh_posix", return_value=True), \
+             patch("safepatch.infrastructure.remoto.transporte_nativo.os.lstat", return_value=MagicMock(st_mode=_stat.S_IFDIR | 0o700, st_uid=1000)):
+            transporte_estrito.executar_comando(destino_com_senha, "ls")
+            self.assertFalse(any("ControlMaster=auto" in str(a) for a in mock_run.call_args[0][0]))
+
+        destino_inj = InfoDestinoSSH(host="servidor", caminho_remoto="/opt/app.jar;id", usuario="deploy")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with self.assertRaises(TransferenciaRemotaError):
+                transporte_estrito.baixar_arquivo(destino_inj, Path(tmp_dir) / "app.jar")
 
 
 if __name__ == "__main__":

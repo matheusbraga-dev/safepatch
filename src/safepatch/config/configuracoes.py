@@ -14,6 +14,12 @@ class ConfiguracoesSafePatch:
     # Limite máximo de descompressão por arquivo em memória para prevenir DoS/Zip Bomb (50MB)
     tamanho_maximo_descompactado: int = 50 * 1024 * 1024
 
+    # Limite máximo acumulado de bytes descompactados por pacote (512MB)
+    tamanho_maximo_total_descompactado: int = 512 * 1024 * 1024
+
+    # Quantidade máxima de entradas inspecionadas por pacote compactado
+    max_entradas_pacote: int = 50_000
+
     # Tempo limite para execução de subprocessos externos (Java CFR / javap) em segundos
     tempo_limite_subprocesso: int = 15
 

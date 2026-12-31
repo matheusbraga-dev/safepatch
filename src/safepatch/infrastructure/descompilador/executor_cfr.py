@@ -3,13 +3,14 @@
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
 import threading
 import zipfile
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from safepatch.config.configuracoes import CONFIGURACOES_PADRAO, ConfiguracoesSafePatch
 from safepatch.domain.excecoes import LimiteTamanhoExcedidoError
@@ -62,10 +63,30 @@ class DescompiladorCFR(ProtocoloDescompilador):
 
         # 2. Diretório home do usuário (~/.safepatch/cfr.jar)
         caminho_home = Path.home() / ".safepatch" / "cfr.jar"
-        if caminho_home.is_file():
+        if caminho_home.is_file() and not caminho_home.is_symlink():
+            if os.name == "posix":
+                try:
+                    modo = caminho_home.stat().st_mode
+                    if (modo & 0o022) != 0:
+                        return None
+                except OSError:
+                    return None
             return caminho_home
 
         return None
+
+    @staticmethod
+    def _kwargs_subprocesso(timeout: int) -> Dict[str, Any]:
+        kwargs: Dict[str, Any] = {
+            "capture_output": True,
+            "stdin": subprocess.DEVNULL,
+            "text": True,
+            "check": False,
+            "timeout": timeout,
+        }
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        return kwargs
 
     def _obter_do_cache(self, sha256_bytes: str) -> Optional[List[str]]:
         with self._lock:
@@ -162,10 +183,7 @@ class DescompiladorCFR(ProtocoloDescompilador):
                             "--showversion",
                             "false",
                         ],
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                        timeout=self.configuracoes.tempo_limite_subprocesso,
+                        **self._kwargs_subprocesso(self.configuracoes.tempo_limite_subprocesso),
                     )
                     if res.returncode == 0:
                         linhas_resultado = self._converter_saida_cfr_em_linhas(res.stdout)
@@ -177,10 +195,7 @@ class DescompiladorCFR(ProtocoloDescompilador):
                 try:
                     res = subprocess.run(
                         [self.javap_cmd, "-c", "-p", temp_name],
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                        timeout=self.configuracoes.tempo_limite_subprocesso,
+                        **self._kwargs_subprocesso(self.configuracoes.tempo_limite_subprocesso),
                     )
                     if res.returncode == 0:
                         linhas_resultado = self._converter_saida_cfr_em_linhas(res.stdout)
@@ -222,8 +237,11 @@ class DescompiladorCFR(ProtocoloDescompilador):
                     dest = in_dir / rel_canonico
                     if not caminho_dentro_da_raiz(in_dir, dest):
                         continue
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(dados)
+                    try:
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_bytes(dados)
+                    except OSError:
+                        continue
                     entradas.append((caminho_interno, sha, dados, dest, rel_canonico))
 
                 if entradas:
@@ -245,10 +263,7 @@ class DescompiladorCFR(ProtocoloDescompilador):
                                 "--showversion",
                                 "false",
                             ],
-                            capture_output=True,
-                            text=True,
-                            check=False,
-                            timeout=timeout_lote,
+                            **self._kwargs_subprocesso(timeout_lote),
                         )
                         if res.returncode == 0:
                             for _cam, sha, _dados, _dest, rel_canonico in entradas:

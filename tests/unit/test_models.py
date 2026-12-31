@@ -1,7 +1,7 @@
 """Testes unitários para os modelos de domínio do SafePatch."""
 
 import unittest
-from tests.helpers import SRC_PATH
+from dataclasses import FrozenInstanceError
 
 from safepatch.domain.modelos import (
     ArquivoInfo,
@@ -18,7 +18,7 @@ class TestModels(unittest.TestCase):
         self.assertEqual(info.tamanho_bytes, 2048)
         self.assertEqual(info.tamanho_formatado, "2.00 KB")
 
-        with self.assertRaises(Exception):
+        with self.assertRaises((FrozenInstanceError, AttributeError)):
             info.tamanho_bytes = 4096  # Dataclass frozen
 
     def test_arquivo_modificado_info_deltas(self):

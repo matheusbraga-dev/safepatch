@@ -9,6 +9,19 @@ from urllib.parse import unquote, urlparse
 CaminhoPath = Union[str, Path]
 
 
+_CARACTERES_INVALIDOS_WINDOWS = set(':*?"<>|')
+_NOMES_RESERVADOS_WINDOWS = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+})
+
+
+def _tem_caracteres_controle(texto: str) -> bool:
+    """Detecta caracteres de controle ASCII (NUL, quebras de linha, DEL)."""
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in texto)
+
+
 @dataclass(frozen=True)
 class InfoDestinoSSH:
     """Metadados estruturados de um destino remoto acessível por SSH."""
@@ -25,7 +38,15 @@ class InfoDestinoSSH:
         """Extrai o nome do arquivo a partir do caminho remoto com proteção contra path traversal."""
         partes = [p for p in self.caminho_remoto.replace("\\", "/").rstrip("/").split("/") if p]
         nome = partes[-1] if partes else ""
-        if not nome or nome in (".", "..") or "/" in nome or "\\" in nome:
+        if (
+            not nome
+            or nome in (".", "..")
+            or "/" in nome
+            or "\\" in nome
+            or _tem_caracteres_controle(nome)
+            or any(ch in _CARACTERES_INVALIDOS_WINDOWS for ch in nome)
+            or nome.split(".", 1)[0].upper() in _NOMES_RESERVADOS_WINDOWS
+        ):
             return "pacote_remoto.jar"
         return nome
 
@@ -72,11 +93,13 @@ def parsear_destino_ssh(
       - SCP clássico: usuario@host:/caminho/arquivo.jar ou host:/caminho/arquivo.jar
     """
     if isinstance(caminho, Path):
-        texto = str(caminho)
+        bruto = str(caminho)
+        texto = bruto
     else:
-        texto = str(caminho).strip()
+        bruto = str(caminho)
+        texto = bruto.strip()
 
-    if not texto:
+    if not texto or _tem_caracteres_controle(bruto):
         return None
 
     # Descarta caminhos locais com letra de unidade Windows (ex: C:\, D:/)
@@ -101,6 +124,8 @@ def parsear_destino_ssh(
         caminho_remoto = unquote(parsed.path)
 
         if not _identificador_ssh_seguro(parsed.hostname) or not _identificador_ssh_seguro(usuario):
+            return None
+        if _tem_caracteres_controle(caminho_remoto):
             return None
 
         if not caminho_remoto:
@@ -130,7 +155,7 @@ def parsear_destino_ssh(
             return None
 
         caminho_remoto = grupos["caminho"]
-        if not caminho_remoto:
+        if not caminho_remoto or _tem_caracteres_controle(caminho_remoto):
             return None
         porta_scp = porta_padrao or 22
         if porta_scp < 1 or porta_scp > 65535:

@@ -427,7 +427,6 @@ class TestNovasMetricasRiscoEGuards(unittest.TestCase):
             self.assertEqual(res_mod.nivel_geral, "alto")
 
     def test_configs_yaml_multilinha_properties_e_jar_adicionado_medio(self):
-        from safepatch.domain.modelos import RelatorioComparacao
         from safepatch.infrastructure.risco.analisador_configs_e_deps import (
             _parsear_nome_artefato_jar,
             analisar_dependencias_aninhadas,
@@ -536,6 +535,36 @@ class TestNovasMetricasRiscoEGuards(unittest.TestCase):
             self.assertEqual(len(ach_gig), 1)
             self.assertEqual(ach_gig[0].nivel, "medio")
             self.assertLessEqual(diff_mock.obter_linhas.call_count, _MAX_CLASSES_RISCO * 2)
+
+    def test_xml_profundidade_anti_dos_yaml_alias_lista_e_campo_java_com_chaves(self):
+        from safepatch.infrastructure.risco.analisador_assinaturas_java import extrair_contrato_java
+        from safepatch.infrastructure.risco.analisador_configs_e_deps import (
+            _ConfigInvalidaError,
+            extrair_chaves_yaml,
+            extrair_chaves_xml,
+        )
+        from safepatch.infrastructure.risco.analisador_risco import _eh_seguranca
+
+        xml_profundo = ("<a>" * 70) + "x" + ("</a>" * 70)
+        with self.assertRaises(_ConfigInvalidaError):
+            extrair_chaves_xml(xml_profundo)
+
+        with self.assertRaises(_ConfigInvalidaError):
+            extrair_chaves_yaml("itens:\n  - *alias_externo\n")
+
+        self.assertTrue(_eh_seguranca("config/secrets.yml"))
+        self.assertTrue(_eh_seguranca(".ssh/id_rsa"))
+
+        contrato = extrair_contrato_java([
+            "package com.acme;\n",
+            "public class Holder {\n",
+            "    public final Runnable task = () -> { run(); };\n",
+            "    public void ok() {}\n",
+            "}\n",
+        ])
+        self.assertIsNotNone(contrato)
+        self.assertIn("field:task", contrato.membros)
+        self.assertIn("method:ok()", contrato.membros)
 
 
 if __name__ == "__main__":

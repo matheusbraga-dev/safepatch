@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from pathlib import Path
+import re
 from typing import List, Optional, Union
 
 from safepatch.domain.modelos import CommitGitInfo, RastreabilidadeArquivo, RelatorioComparacao
@@ -13,7 +14,7 @@ from safepatch.infrastructure.diff.motor_diff import (
     chamar_diferenciador_diff_removido,
 )
 from safepatch.infrastructure.sistema_arquivos.escritor_atomico import escrever_arquivo_atomico
-from safepatch.shared.sanitizacao import escapar_html, sanitizar_url_http
+from safepatch.shared.sanitizacao import escapar_html, mascarar_uri_ssh, sanitizar_url_http
 
 CaminhoPath = Union[str, Path]
 
@@ -21,6 +22,13 @@ CaminhoPath = Union[str, Path]
 def _escapar_celula_md(texto: str) -> str:
     """Escapa caracteres que quebram tabelas Markdown."""
     return texto.replace("|", "\\|").replace("`", "\\`").replace("\r", " ").replace("\n", " ")
+
+
+def _cerca_codigo_md(conteudo: str) -> str:
+    """Retorna cerca de crases maior que qualquer sequência presente no conteúdo do diff."""
+    sequencias = re.findall(r"`+", conteudo)
+    maior = max((len(s) for s in sequencias), default=0)
+    return "`" * max(3, maior + 1)
 
 
 def _formatar_link_md(texto: str, url: Optional[str]) -> str:
@@ -53,10 +61,10 @@ class ExportadorMarkdown(ProtocoloExportador):
         if rastr is None:
             return []
         linhas_relevantes = [
-            l
-            for l in rastr.linhas
-            if l.operacao in ("adicionado", "modificado", "removido")
-            and (l.commit_principal is not None or l.commit_origem_anterior is not None)
+            linha
+            for linha in rastr.linhas
+            if linha.operacao in ("adicionado", "modificado", "removido")
+            and (linha.commit_principal is not None or linha.commit_origem_anterior is not None)
         ]
         if not linhas_relevantes:
             return []
@@ -66,36 +74,36 @@ class ExportadorMarkdown(ProtocoloExportador):
             "| Linha | Operação | Trecho | Commit | Origem Anterior | MR |",
             "| :--- | :--- | :--- | :--- | :--- | :--- |",
         ]
-        for l in linhas_relevantes:
+        for linha in linhas_relevantes:
             num_ref = (
-                f"alvo:{l.numero_linha_alvo}"
-                if l.numero_linha_alvo is not None
-                else (f"base:{l.numero_linha_base}" if l.numero_linha_base is not None else "-")
+                f"alvo:{linha.numero_linha_alvo}"
+                if linha.numero_linha_alvo is not None
+                else (f"base:{linha.numero_linha_base}" if linha.numero_linha_base is not None else "-")
             )
-            trecho = l.conteudo.strip()
+            trecho = linha.conteudo.strip()
             if len(trecho) > 65:
                 trecho = trecho[:62] + "..."
             trecho_md = f"<code>{_escapar_celula_md(trecho)}</code>"
-            commit_md = _formatar_commit_curto_md(l.commit_principal)
-            orig_md = _formatar_commit_curto_md(l.commit_origem_anterior)
+            commit_md = _formatar_commit_curto_md(linha.commit_principal)
+            orig_md = _formatar_commit_curto_md(linha.commit_origem_anterior)
             mr_partes = []
-            if l.commit_principal and l.commit_principal.mr_id:
-                mr_partes.append(_formatar_link_md(l.commit_principal.mr_id, l.commit_principal.url_mr))
+            if linha.commit_principal and linha.commit_principal.mr_id:
+                mr_partes.append(_formatar_link_md(linha.commit_principal.mr_id, linha.commit_principal.url_mr))
             if (
-                l.commit_origem_anterior
-                and l.commit_origem_anterior.mr_id
+                linha.commit_origem_anterior
+                and linha.commit_origem_anterior.mr_id
                 and (
-                    not l.commit_principal
-                    or l.commit_origem_anterior.mr_id != l.commit_principal.mr_id
+                    not linha.commit_principal
+                    or linha.commit_origem_anterior.mr_id != linha.commit_principal.mr_id
                 )
             ):
                 mr_orig = _formatar_link_md(
-                    l.commit_origem_anterior.mr_id, l.commit_origem_anterior.url_mr
+                    linha.commit_origem_anterior.mr_id, linha.commit_origem_anterior.url_mr
                 )
                 mr_partes.append(f"orig: {mr_orig}" if mr_partes else mr_orig)
             mr_ref = " / ".join(mr_partes) if mr_partes else "—"
             saida.append(
-                f"| {num_ref} | {l.operacao} | {trecho_md} | {commit_md} | {orig_md} | {mr_ref} |"
+                f"| {num_ref} | {linha.operacao} | {trecho_md} | {commit_md} | {orig_md} | {mr_ref} |"
             )
         saida.append("")
         return saida
@@ -110,11 +118,13 @@ class ExportadorMarkdown(ProtocoloExportador):
     ) -> str:
         """Gera o texto em Markdown estruturado com tabelas e diffs."""
         diff_motor = self.diferenciador or (MotorDiff() if incluir_diff else None)
+        base_segura = _escapar_celula_md(mascarar_uri_ssh(relatorio.pacote_base))
+        alvo_segura = _escapar_celula_md(mascarar_uri_ssh(relatorio.pacote_alvo))
         linhas = [
             "# Relatório de Comparação de Pacotes\n",
             f"**Data da Análise:** {datetime.now().strftime('%d/%m/%Y %H:%M:%S')}\n",
-            f"- **Pacote Base:** `{relatorio.pacote_base}`",
-            f"- **Pacote Alvo:** `{relatorio.pacote_alvo}`\n",
+            f"- **Pacote Base:** `{base_segura}`",
+            f"- **Pacote Alvo:** `{alvo_segura}`\n",
             "## Resumo Estatístico\n",
             "| Categoria | Quantidade |",
             "| :--- | :--- |",
@@ -179,9 +189,9 @@ class ExportadorMarkdown(ProtocoloExportador):
                 h_base = f"`{m.base.hash_sha256[:8]}...`"
                 h_alvo = f"`{m.alvo.hash_sha256[:8]}...`"
                 delta_txt = "Bytecode ↔ Fonte" if m.comparando_fonte_com_bytecode else m.delta_formatado
-                caminho_md = f"`{m.caminho}`"
+                caminho_md = f"`{_escapar_celula_md(m.caminho)}`"
                 if m.alvo.caminho_origem and m.alvo.caminho_origem != m.caminho:
-                    caminho_md += f"<br><sub>Fonte: `{m.alvo.caminho_origem}`</sub>"
+                    caminho_md += f"<br><sub>Fonte: `{_escapar_celula_md(m.alvo.caminho_origem)}`</sub>"
                 linhas.append(
                     f"| {caminho_md} | {m.base.tamanho_formatado} | {m.alvo.tamanho_formatado} | {delta_txt} | {h_base} | {h_alvo} |"
                 )
@@ -205,12 +215,14 @@ class ExportadorMarkdown(ProtocoloExportador):
                             caminho_origem_alvo=m.alvo.caminho_origem,
                         )
                     )
+                    diff_corpo = diff_linhas.strip()
+                    cerca = _cerca_codigo_md(diff_corpo)
                     linhas.append(
                         f"<details><summary><b>Diff:</b> <code>{escapar_html(m.caminho)}</code></summary>\n"
                     )
-                    linhas.append("```diff")
-                    linhas.append(diff_linhas.strip())
-                    linhas.append("```\n")
+                    linhas.append(f"{cerca}diff")
+                    linhas.append(diff_corpo)
+                    linhas.append(f"{cerca}\n")
                     if incluir_commits_por_linha:
                         linhas.extend(
                             self._renderizar_rastreabilidade_md(
@@ -222,7 +234,7 @@ class ExportadorMarkdown(ProtocoloExportador):
                 for m in relatorio.modificados:
                     rastr = relatorio.rastreabilidade_por_arquivo.get(m.caminho)
                     if rastr:
-                        linhas.append(f"### Rastreabilidade: `{m.caminho}`\n")
+                        linhas.append(f"### Rastreabilidade: `{_escapar_celula_md(m.caminho)}`\n")
                         linhas.extend(self._renderizar_rastreabilidade_md(rastr))
 
         # 2. Adicionados
@@ -231,7 +243,7 @@ class ExportadorMarkdown(ProtocoloExportador):
             linhas.append("| Arquivo | Tamanho | SHA-256 |")
             linhas.append("| :--- | :--- | :--- |")
             for a in relatorio.adicionados:
-                linhas.append(f"| `{a.caminho}` | {a.tamanho_formatado} | `{a.hash_sha256[:8]}...` |")
+                linhas.append(f"| `{_escapar_celula_md(a.caminho)}` | {a.tamanho_formatado} | `{a.hash_sha256[:8]}...` |")
             linhas.append("")
 
             if incluir_diff and diff_motor and caminho_alvo:
@@ -248,12 +260,14 @@ class ExportadorMarkdown(ProtocoloExportador):
                             caminho_origem=a.caminho_origem,
                         )
                     )
+                    diff_corpo = diff_linhas.strip()
+                    cerca = _cerca_codigo_md(diff_corpo)
                     linhas.append(
                         f"<details><summary><b>Novo:</b> <code>{escapar_html(a.caminho)}</code></summary>\n"
                     )
-                    linhas.append("```diff")
-                    linhas.append(diff_linhas.strip())
-                    linhas.append("```\n")
+                    linhas.append(f"{cerca}diff")
+                    linhas.append(diff_corpo)
+                    linhas.append(f"{cerca}\n")
                     if incluir_commits_por_linha:
                         linhas.extend(
                             self._renderizar_rastreabilidade_md(
@@ -265,7 +279,7 @@ class ExportadorMarkdown(ProtocoloExportador):
                 for a in relatorio.adicionados:
                     rastr = relatorio.rastreabilidade_por_arquivo.get(a.caminho)
                     if rastr:
-                        linhas.append(f"### Rastreabilidade: `{a.caminho}`\n")
+                        linhas.append(f"### Rastreabilidade: `{_escapar_celula_md(a.caminho)}`\n")
                         linhas.extend(self._renderizar_rastreabilidade_md(rastr))
 
         # 3. Removidos
@@ -274,7 +288,7 @@ class ExportadorMarkdown(ProtocoloExportador):
             linhas.append("| Arquivo | Tamanho | SHA-256 |")
             linhas.append("| :--- | :--- | :--- |")
             for r in relatorio.removidos:
-                linhas.append(f"| `{r.caminho}` | {r.tamanho_formatado} | `{r.hash_sha256[:8]}...` |")
+                linhas.append(f"| `{_escapar_celula_md(r.caminho)}` | {r.tamanho_formatado} | `{r.hash_sha256[:8]}...` |")
             linhas.append("")
 
             if incluir_diff and diff_motor and caminho_base:
@@ -291,12 +305,14 @@ class ExportadorMarkdown(ProtocoloExportador):
                             caminho_origem=r.caminho_origem,
                         )
                     )
+                    diff_corpo = diff_linhas.strip()
+                    cerca = _cerca_codigo_md(diff_corpo)
                     linhas.append(
                         f"<details><summary><b>Removido:</b> <code>{escapar_html(r.caminho)}</code></summary>\n"
                     )
-                    linhas.append("```diff")
-                    linhas.append(diff_linhas.strip())
-                    linhas.append("```\n")
+                    linhas.append(f"{cerca}diff")
+                    linhas.append(diff_corpo)
+                    linhas.append(f"{cerca}\n")
                     if incluir_commits_por_linha:
                         linhas.extend(
                             self._renderizar_rastreabilidade_md(
@@ -308,21 +324,21 @@ class ExportadorMarkdown(ProtocoloExportador):
                 for r in relatorio.removidos:
                     rastr = relatorio.rastreabilidade_por_arquivo.get(r.caminho)
                     if rastr:
-                        linhas.append(f"### Rastreabilidade: `{r.caminho}`\n")
+                        linhas.append(f"### Rastreabilidade: `{_escapar_celula_md(r.caminho)}`\n")
                         linhas.extend(self._renderizar_rastreabilidade_md(rastr))
 
         # 4. Ignorados
         if relatorio.ignorados:
             linhas.append("## [*] Arquivos Ignorados\n")
             for ig in relatorio.ignorados:
-                linhas.append(f"- `{ig}`")
+                linhas.append(f"- `{_escapar_celula_md(ig)}`")
             linhas.append("")
 
         # 5. Commits Git correlacionados
         if relatorio.commits_por_arquivo:
             linhas.append("## Histórico de Commits Git (Correlação)\n")
             for caminho_arq, commits in relatorio.commits_por_arquivo.items():
-                linhas.append(f"- **`{caminho_arq}`**")
+                linhas.append(f"- **`{_escapar_celula_md(caminho_arq)}`**")
                 for c in commits:
                     data_curta = c.data_iso[:10] if len(c.data_iso) >= 10 else c.data_iso
                     marcador = ""
@@ -335,7 +351,10 @@ class ExportadorMarkdown(ProtocoloExportador):
                     mr_id = getattr(c, "mr_id", None)
                     if mr_id:
                         mr_md = f" · MR {_formatar_link_md(mr_id, getattr(c, 'url_mr', None))}"
-                    linhas.append(f"  - {hash_md}{marcador}{mr_md} | {data_curta} | {c.autor} — {c.mensagem}")
+                    linhas.append(
+                        f"  - {hash_md}{marcador}{mr_md} | {data_curta} | "
+                        f"{escapar_html(_escapar_celula_md(c.autor))} — {escapar_html(_escapar_celula_md(c.mensagem))}"
+                    )
             linhas.append("")
 
         return "\n".join(linhas)

@@ -15,7 +15,10 @@ def escrever_arquivo_atomico(caminho_destino: CaminhoPath, conteudo: str, encodi
     Isso garante que, caso o processo seja abortado no meio da escrita, nenhum arquivo
     parcialmente corrompido seja gerado ou sobrescrito.
     """
-    destino = Path(caminho_destino).resolve()
+    caminho_bruto = Path(caminho_destino)
+    if caminho_bruto.is_symlink():
+        raise ExportacaoError(f"Destino de escrita não pode ser um link simbólico: '{caminho_bruto}'")
+    destino = caminho_bruto.resolve()
     diretorio_pai = destino.parent
 
     try:
