@@ -105,10 +105,23 @@ class TestPerfisSSHSeguros(unittest.TestCase):
             self.assertTrue(repo.remover("p1"))
             self.assertFalse(repo.remover("inexistente"))
 
-            # Anti-symlink ao validar persistência
+            # Anti-symlink ao validar persistência (mock seletivo preservando diretórios pai no POSIX)
+            from safepatch.domain.excecoes import SafePatchError
+
             fake_lnk = MagicMock(st_mode=stat.S_IFLNK | 0o777, st_uid=1000)
-            with patch("safepatch.infrastructure.remoto.repositorio_perfis_ssh.os.lstat", return_value=fake_lnk):
-                from safepatch.domain.excecoes import SafePatchError
+            orig_lstat = os.lstat
+
+            def _lstat_apenas_para(alvo: Path):
+                alvo_str = os.fspath(alvo)
+
+                def _impl(p, *args, **kwargs):
+                    if os.fspath(p) == alvo_str:
+                        return fake_lnk
+                    return orig_lstat(p, *args, **kwargs)
+
+                return _impl
+
+            with patch("safepatch.infrastructure.remoto.repositorio_perfis_ssh.os.lstat", side_effect=_lstat_apenas_para(arq)):
                 with self.assertRaises(SafePatchError):
                     repo.listar()
 
@@ -117,7 +130,7 @@ class TestPerfisSSHSeguros(unittest.TestCase):
             chave_ok.write_text("KEY", encoding="utf-8")
             with self.assertRaises(SafePatchError):
                 validar_chave_privada_local(str(Path(tmp) / "nao_existe"))
-            with patch("safepatch.infrastructure.remoto.transporte.os.lstat", return_value=fake_lnk):
+            with patch("safepatch.infrastructure.remoto.transporte.os.lstat", side_effect=_lstat_apenas_para(chave_ok)):
                 with self.assertRaises(SafePatchError):
                     validar_chave_privada_local(str(chave_ok))
 

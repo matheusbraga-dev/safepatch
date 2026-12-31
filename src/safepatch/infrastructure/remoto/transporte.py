@@ -16,7 +16,11 @@ CallbackProgressoBytes = Callable[[int, int], None]
 def validar_chave_privada_local(chave_privada: str) -> Path:
     """Valida caminho de chave SSH privada rejeitando symlinks, arquivos não regulares e dono divergente."""
     caminho_raw = Path(chave_privada).expanduser()
-    if caminho_raw.is_symlink():
+    try:
+        st_inicial = os.lstat(caminho_raw)
+    except OSError as err:
+        raise TransferenciaRemotaError(f"Arquivo de chave privada não encontrado: {chave_privada}") from err
+    if stat.S_ISLNK(st_inicial.st_mode):
         raise TransferenciaRemotaError("Arquivo de chave privada SSH não pode ser um link simbólico.")
     caminho_res = caminho_raw.resolve()
     if not caminho_res.is_file():
