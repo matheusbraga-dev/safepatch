@@ -191,6 +191,23 @@ class ExportadorJSON(ProtocoloExportador):
         )
         return json.dumps(dados, indent=indent, ensure_ascii=False)
 
+    def renderizar_texto(
+        self,
+        relatorio: RelatorioComparacao,
+        incluir_diff: bool = False,
+        caminho_base: Optional[CaminhoPath] = None,
+        caminho_alvo: Optional[CaminhoPath] = None,
+        incluir_rastreabilidade_linhas: bool = False,
+    ) -> str:
+        """Implementa ProtocoloRenderizadorRelatorio gerando JSON em memória."""
+        return self.para_json(
+            relatorio,
+            incluir_diff=incluir_diff,
+            caminho_base=caminho_base,
+            caminho_alvo=caminho_alvo,
+            incluir_rastreabilidade_linhas=incluir_rastreabilidade_linhas,
+        )
+
     def exportar(
         self,
         relatorio: RelatorioComparacao,

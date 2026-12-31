@@ -6,9 +6,9 @@
   <title>Changelog — SafePatch</title>
   <meta
     name="description"
-    content="Histórico completo de versões e lançamentos do SafePatch (v1.0.0 até v1.9.4): Web UI local, Análise de Risco O(n), Git Blame linha a linha, MCP Server e conexões SSH/SFTP."
+    content="Histórico completo de versões e lançamentos do SafePatch (v1.0.0 até v1.10.0): Web UI v2 + i18n, Parser Bytecode Java 17/21/25, Perfis SSH seguros, Análise de Risco O(n), Git Blame linha a linha, MCP Server e conexões SSH/SFTP."
   />
-  <meta property="og:title" content="Changelog — SafePatch (v1.0.0 – v1.9.4)" />
+  <meta property="og:title" content="Changelog — SafePatch (v1.0.0 – v1.10.0)" />
   <meta
     property="og:description"
     content="Acompanhe todas as releases do SafePatch no formato Keep a Changelog + SemVer."
@@ -80,13 +80,13 @@
       <div class="container" style="position: relative;">
         <div class="hero-eyebrow mono-label">
           <span class="dot" aria-hidden="true"></span>
-          <span data-i18n="cl.hero.eyebrow">Changelog · Keep a Changelog · SemVer · v1.0.0 – v1.9.4</span>
+          <span data-i18n="cl.hero.eyebrow">Changelog · Keep a Changelog · SemVer · v1.0.0 – v1.10.0</span>
         </div>
         <h1 style="font-size: clamp(1.9rem, 3.4vw, 2.7rem);" data-i18n="cl.hero.title">
           Histórico de Releases.
         </h1>
         <p class="hero-desc" style="margin-bottom: 0;" data-i18n="cl.hero.desc">
-          Cada evolução desde o comparador inicial em streaming (v1.0.0) até o servidor MCP, Git Blame linha a linha, Análise de Risco O(n), a Interface Web local (v1.9.0), o hardening da v1.9.1–v1.9.2 e a análise profunda padrão + paridade do inspetor Web UI na v1.9.3.
+          Cada evolução desde o comparador inicial em streaming (v1.0.0) até o servidor MCP, Git Blame linha a linha, Análise de Risco O(n), Web UI v2 com i18n PT/EN, parser binário Java 17/21/25+ e perfis SSH seguros na v1.10.0.
         </p>
       </div>
     </section>
@@ -95,17 +95,38 @@
       <div class="container">
         <div class="cli-filter-bar" style="margin-top: 0; margin-bottom: 1.5rem;">
           <div class="cli-cat-btns" role="group" aria-label="Filtrar histórico por área">
-            <button class="cli-cat-btn active" type="button" data-cl-filter="todos" data-i18n="cl.f.all">Todas (19)</button>
+            <button class="cli-cat-btn active" type="button" data-cl-filter="todos" data-i18n="cl.f.all">Todas (20)</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="ui">Web UI</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="risco" data-i18n="cl.f.risk">Risco &amp; Segurança</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="git">Git Blame &amp; Diff</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="ssh">SSH &amp; Deploy</button>
             <button class="cli-cat-btn" type="button" data-cl-filter="mcp">MCP &amp; CLI</button>
           </div>
-          <span id="cl-count" class="cli-count" data-i18n="cl.count">Exibindo 19 de 19 releases</span>
+          <span id="cl-count" class="cli-count" data-i18n="cl.count">Exibindo 20 de 20 releases</span>
         </div>
 
         <div class="changelog-list">
+          <article class="changelog-entry" data-tags="ui risco git ssh mcp">
+            <div class="release-meta">
+              <span class="release-ver">v1.10.0</span>
+              <span class="release-date">2026-12-31</span>
+            </div>
+            <h3 data-i18n="cl.1100.t">Web UI v2 + i18n PT/EN, Parser Bytecode Java 17/21/25, Perfis SSH Seguros, Cache CFR em Disco, Paridade MCP e Python 3.11+</h3>
+            <ul class="doc-list">
+              <li data-i18n="cl.1100.l1"><strong>Web UI v2 Editorial, Guia &amp; ExportadorHTML Alinhado</strong>: nova SPA modular offline (<code>i18n.js</code>, <code>arvore.js</code>) no padrão editorial Graphite/Light (emblema SVG), popover <code>Ambiente N/5</code>, <strong>guia rápido em 3 passos (<code>? Guia</code>) e tooltips <code>?</code> para iniciantes</strong>, recolhimento automático pós-comparação (<code>Editar entrada</code>), botões <code>Limpar tudo</code>/<code>Limpar</code> preservando perfis SSH, alternância PT/EN (<code>--idioma</code>/<code>--lang</code>), árvore de pastas, Perfis SSH com senha só em RAM, opção <code>--sem-cfr</code> e zero estilos inline (CSP estrita); além do <strong><code>ExportadorHTML</code></strong> redesenhado com mesma paleta Graphite/Light e botão toggle <code>Claro</code>/<code>Escuro</code> offline.</li>
+              <li data-i18n="cl.1100.l2"><strong>Parser Binário Java 17/21/25+ &amp; Cache CFR</strong>: leitor puro-Python de classfiles (<code>LeitorClassFile</code>/<code>LeitorBytecodeJava</code>, <code>record</code>, <code>sealed</code>/<code>PermittedSubclasses</code>, generics <code>Signature</code>, anti-DoS) usado em fallback ou com <code>--sem-cfr</code> preservando severidades da v1.9.3, além de cache persistente em <code>~/.safepatch/cache_cfr/</code> (teto de <code>5.000</code> entradas / <code>256 MB</code>, <code>2,5 MB</code>/entrada, <code>0o700</code>/<code>0o600</code>, anti-symlink, opt-out <code>SAFEPATCH_SEM_CACHE_CFR</code>).</li>
+              <li data-i18n="cl.1100.l3"><strong>Perfis SSH Seguros &amp; MCP/Git</strong>: subcomando <code>safepatch perfil</code> (<code>--perfil</code>, <code>--perfil-base</code>, <code>--perfil-alvo</code>, <code>--pedir-senha</code>) e <code>~/.safepatch/perfis_ssh.json</code> sem senhas gravadas em disco (chave, env <code>SAFEPATCH_SSH_*</code> ou senha só em RAM na Web UI); paridade de <code>caminho_origem</code>, <code>incluir_inalterados</code> e <code>incluir_diff</code> no MCP, além de hardening Git (<code>--literal-pathspecs</code>, validação de <code>alternates</code>).</li>
+              <li data-i18n="cl.1100.l4"><strong>Clean Architecture, Python 3.11+ &amp; Testes</strong>: raiz de composição <code>composicao.py</code>, modularização de casos de uso/exportadores/CLI/UI/Git/Risco, encerramento do Python 3.10 (<code>Python &gt;=3.11</code>) com <code>tomllib</code>/<code>StrEnum</code>/<code>file_digest</code>/<code>Self</code> e suíte ampliada para <strong>266 testes</strong> (<code>ruff</code> e <code>mypy</code> verdes).</li>
+            </ul>
+            <div class="release-tags">
+              <span class="release-tag">web-ui-v2</span>
+              <span class="release-tag" data-i18n="cl.tag.risk">risco</span>
+              <span class="release-tag">ssh</span>
+              <span class="release-tag">mcp</span>
+              <span class="release-tag">python-3.11+</span>
+            </div>
+          </article>
+
           <article class="changelog-entry" data-tags="ui risco git ssh mcp">
             <div class="release-meta">
               <span class="release-ver">v1.9.4</span>
@@ -353,7 +374,7 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>SafePatch v1.9.4</strong> · <span data-i18n="footer.created">Criado por</span>
+        <strong>SafePatch v1.10.0</strong> · <span data-i18n="footer.created">Criado por</span>
         <a class="signal-text" href="https://matheusbraga.dev" target="_blank" rel="noopener noreferrer">Matheus Braga</a>
         · <span data-i18n="footer.license">Licença MIT</span>
       </div>
@@ -384,7 +405,7 @@
       <div id="cmdk-results" class="cmdk-results"></div>
       <div class="cmdk-foot">
         <span data-i18n="cmdk.hint">↑↓ navegar · Enter abrir · Esc fechar</span>
-        <span>SafePatch v1.9.4</span>
+        <span>SafePatch v1.10.0</span>
       </div>
     </div>
   </div>

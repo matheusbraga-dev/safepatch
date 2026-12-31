@@ -300,7 +300,7 @@
     },
     risco: {
       copyText: isEn
-        ? 'safepatch compare "release-v1.jar" "target/app.jar" --fail-on-risk alto'
+        ? 'safepatch compare "release-v1.jar" "target/app.jar" --fail-on-risk high'
         : 'safepatch comparar "release-v1.jar" "target/app.jar" --falhar-em-risco alto',
       lines: [
         [{ cls: "tok-com", text: isEn ? "# CI/CD Gate: deep risk active by default (Java, imports, deps, key-only)" : "# Gate CI/CD: risco profundo ativo por padrão (Java, imports, deps, key-only)" }],
@@ -315,7 +315,7 @@
           { cls: "", text: "  " },
           { cls: "tok-kw", text: isEn ? "--fail-on-risk" : "--falhar-em-risco" },
           { cls: "", text: " " },
-          { cls: "tok-str", text: "alto" }
+          { cls: "tok-str", text: isEn ? "high" : "alto" }
         ],
         [{ cls: "", text: "" }],
         [{ cls: "tok-rem", text: isEn ? "[CRITICAL] Public method removed: calcularDesconto(BigDecimal)" : "[CRÍTICO] Método público removido: calcularDesconto(BigDecimal)" }],
@@ -585,6 +585,7 @@
     };
     const extraState = {
       remotoMode: "listar",
+      perfilMode: "listar",
       sshKey: false,
       sshBackup: false,
       noBackup: false,
@@ -598,6 +599,7 @@
       "gen-opt-diff",
       "gen-opt-commits",
       "gen-opt-risk",
+      "gen-opt-nocfr",
       "gen-opt-ignore",
       "gen-opt-html",
       "gen-opt-md",
@@ -610,6 +612,7 @@
       diff: false,
       commits: false,
       risk: false,
+      nocfr: false,
       ignore: false,
       html: false,
       md: false,
@@ -667,6 +670,23 @@
         extras: [
           { key: "sshKey", pt: "--chave-ssh ~/.ssh/id_rsa", en: "--ssh-key ~/.ssh/id_rsa" },
           { key: "sshBackup", pt: "--salvar-copia-local ./backups", en: "--dir-backup ./backups" }
+        ]
+      },
+      perfil: {
+        kind: "perfil",
+        base: "prod",
+        alvo: "deploy@app.empresa.internal",
+        baseLabel: { pt: "Nome do Perfil SSH", en: "SSH Profile Name" },
+        alvoLabel: { pt: "Destino (usuario@host)", en: "Target (user@host)" },
+        showAlvo: true,
+        showFilter: false,
+        enabledOpts: [],
+        defaults: cmpDefaults({}),
+        extrasLabel: { pt: "Ação de Perfil", en: "Profile Action" },
+        extras: [
+          { radioGroup: "perfilMode", value: "listar", pt: "listar", en: "list" },
+          { radioGroup: "perfilMode", value: "adicionar", pt: "adicionar", en: "add" },
+          { radioGroup: "perfilMode", value: "remover", pt: "remover", en: "remove" }
         ]
       },
       remoto: {
@@ -777,6 +797,7 @@
       diff: "gen-opt-diff",
       commits: "gen-opt-commits",
       risk: "gen-opt-risk",
+      nocfr: "gen-opt-nocfr",
       ignore: "gen-opt-ignore",
       html: "gen-opt-html",
       md: "gen-opt-md",
@@ -851,10 +872,14 @@
       const meta = scenarioMeta[genScenario] || scenarioMeta.jar;
       const lang = currentLang === "en" ? "en" : "pt";
       const ehLazyHeadless = genScenario === "headless" && Boolean(extraState.lazyDiff);
+      const ehPerfilListar = genScenario === "perfil" && extraState.perfilMode === "listar";
+      const mostrarAlvo = meta.showAlvo && !(genScenario === "perfil" && extraState.perfilMode !== "adicionar");
+      const genBaseWrap = document.getElementById("gen-base-wrap");
 
       if (genBaseLabel) genBaseLabel.textContent = meta.baseLabel[lang];
       if (genAlvoLabel) genAlvoLabel.textContent = meta.alvoLabel[lang];
-      if (genAlvoWrap) genAlvoWrap.classList.toggle("is-hidden", !meta.showAlvo);
+      if (genBaseWrap) genBaseWrap.classList.toggle("is-hidden", ehPerfilListar);
+      if (genAlvoWrap) genAlvoWrap.classList.toggle("is-hidden", !mostrarAlvo);
       if (genFilterWrap) genFilterWrap.classList.toggle("is-hidden", !meta.showFilter || ehLazyHeadless);
       if (genGitRepoWrap) genGitRepoWrap.classList.toggle("is-hidden", meta.kind !== "compare" || ehLazyHeadless);
 
@@ -946,6 +971,22 @@
         expectedExit = enUi
           ? "Exit 0 (SHA-256 verified) | Exit 1 (auto rollback)"
           : "Exit 0 (SHA-256 ok) | Exit 1 (rollback automático)";
+      } else if (meta.kind === "perfil") {
+        if (extraState.perfilMode === "adicionar") {
+          const destino = alvoVal.includes("@") ? alvoVal : "deploy@" + alvoVal;
+          const [uPart, hPart] = destino.split("@", 2);
+          parts.push(`safepatch ${pt ? "perfil adicionar" : "profile add"} ${q(baseVal)}`);
+          parts.push(`--host ${q(hPart || "srv.internal")}`);
+          parts.push(`${pt ? "--usuario" : "--user"} ${q(uPart || "deploy")}`);
+          parts.push(`${pt ? "--chave-ssh" : "--ssh-key"} ${q("~/.ssh/id_ed25519", { permitirTil: true })}`);
+          expectedExit = enUi ? "Exit 0 (saved to ~/.safepatch/perfis_ssh.json)" : "Exit 0 (salvo em ~/.safepatch/perfis_ssh.json)";
+        } else if (extraState.perfilMode === "remover") {
+          parts.push(`safepatch ${pt ? "perfil remover" : "profile remove"} ${q(baseVal)}`);
+          expectedExit = enUi ? "Exit 0 (profile removed)" : "Exit 0 (perfil removido)";
+        } else {
+          parts.push(`safepatch ${pt ? "perfil listar" : "profile list"}`);
+          expectedExit = enUi ? "Exit 0 (lists saved SSH profiles)" : "Exit 0 (lista perfis SSH salvos)";
+        }
       } else if (meta.kind === "remoto") {
         const action =
           extraState.remotoMode === "navegar"
@@ -1010,8 +1051,11 @@
           if (gitRepoVal) parts.push(qFlag(pt ? "--repo-git" : "--git-repo", gitRepoVal));
           if (!isChecked("gen-opt-risk")) {
             parts.push(pt ? "--sem-risco" : "--no-risk");
-          } else if (genScenario === "cicd" || isChecked("gen-opt-fail")) {
-            parts.push(`${pt ? "--falhar-em-risco" : "--fail-on-risk"} ${pt ? "alto" : "high"}`);
+          } else {
+            if (isChecked("gen-opt-nocfr")) parts.push(pt ? "--sem-cfr" : "--no-cfr");
+            if (genScenario === "cicd" || isChecked("gen-opt-fail")) {
+              parts.push(`${pt ? "--falhar-em-risco" : "--fail-on-risk"} ${pt ? "alto" : "high"}`);
+            }
           }
           if (genScenario === "ssh") {
             if (extraState.sshKey) parts.push(qFlag(pt ? "--chave-ssh" : "--ssh-key", "~/.ssh/id_rsa", { permitirTil: true }));

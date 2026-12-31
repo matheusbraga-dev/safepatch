@@ -359,6 +359,23 @@ class ExportadorMarkdown(ProtocoloExportador):
 
         return "\n".join(linhas)
 
+    def renderizar_texto(
+        self,
+        relatorio: RelatorioComparacao,
+        incluir_diff: bool = False,
+        caminho_base: Optional[CaminhoPath] = None,
+        caminho_alvo: Optional[CaminhoPath] = None,
+        incluir_rastreabilidade_linhas: bool = False,
+    ) -> str:
+        """Implementa ProtocoloRenderizadorRelatorio gerando Markdown em memória."""
+        return self.para_markdown(
+            relatorio,
+            incluir_diff=incluir_diff,
+            caminho_base=caminho_base,
+            caminho_alvo=caminho_alvo,
+            incluir_commits_por_linha=incluir_rastreabilidade_linhas,
+        )
+
     def exportar(
         self,
         relatorio: RelatorioComparacao,

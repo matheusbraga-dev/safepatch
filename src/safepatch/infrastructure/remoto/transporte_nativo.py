@@ -19,6 +19,7 @@ from safepatch.infrastructure.remoto.transporte import (
     ItemRemotoInfo,
     ProtocoloTransporteSSH,
     montar_comando_sha256_remoto,
+    validar_chave_privada_local,
 )
 from safepatch.infrastructure.remoto.uri_ssh import InfoDestinoSSH
 
@@ -89,9 +90,7 @@ class TransporteNativoOpenSSH(ProtocoloTransporteSSH):
             opts.extend([flag_porta, str(destino.porta)])
 
         if destino.chave_privada:
-            caminho_chave = Path(destino.chave_privada).expanduser().resolve()
-            if not caminho_chave.is_file():
-                raise TransferenciaRemotaError(f"Arquivo de chave privada não encontrado: {destino.chave_privada}")
+            caminho_chave = validar_chave_privada_local(destino.chave_privada)
             opts.extend(["-i", str(caminho_chave)])
 
         politica_host_key = "yes" if self.ssh_estrito else "accept-new"

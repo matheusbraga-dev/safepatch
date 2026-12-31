@@ -8,7 +8,11 @@ from safepatch.config.configuracoes import CONFIGURACOES_PADRAO, ConfiguracoesSa
 from safepatch.domain.excecoes import ArquivoNaoEncontradoError, LimiteTamanhoExcedidoError
 from safepatch.domain.modelos import ArquivoInfo
 from safepatch.domain.protocolos import ProtocoloLeitor
-from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import caminho_dentro_da_raiz
+from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import (
+    caminho_dentro_da_raiz,
+    ler_arquivo_local_limitado,
+    validar_caminho_interno_zip,
+)
 from safepatch.shared.normalizador_java import extrair_declaracao_pacote, normalizar_codigo_java
 
 CaminhoPath = Union[str, Path]
@@ -74,16 +78,32 @@ class LeitorFonteJava(ProtocoloLeitor):
 
         if not arquivo.name.endswith(".java"):
             # Arquivo único de texto/recurso
-            hash_sha256 = self._calcular_hash_conteudo(arquivo.read_bytes())
+            raw = ler_arquivo_local_limitado(
+                arquivo,
+                self.configuracoes.tamanho_maximo_descompactado,
+                self.configuracoes.tamanho_bloco,
+                caminho_logico=arquivo.name,
+            )
+            if raw is None:
+                return {}
+            hash_sha256 = self._calcular_hash_conteudo(raw)
             info = ArquivoInfo(
                 caminho=arquivo.name,
                 hash_sha256=hash_sha256,
-                tamanho_bytes=tamanho,
+                tamanho_bytes=len(raw),
                 caminho_origem=arquivo.name,
             )
             return {info.caminho: info}
 
-        conteudo_texto = arquivo.read_text(encoding="utf-8-sig", errors="replace").lstrip("\ufeff")
+        raw_java = ler_arquivo_local_limitado(
+            arquivo,
+            self.configuracoes.tamanho_maximo_descompactado,
+            self.configuracoes.tamanho_bloco,
+            caminho_logico=arquivo.name,
+        )
+        if raw_java is None:
+            return {}
+        conteudo_texto = raw_java.decode("utf-8-sig", errors="replace").lstrip("\ufeff")
         pacote = extrair_declaracao_pacote(conteudo_texto)
         nome_classe = arquivo.stem
 
@@ -94,7 +114,7 @@ class LeitorFonteJava(ProtocoloLeitor):
 
         norm_code = normalizar_codigo_java(conteudo_texto)
         hash_sha256 = hashlib.sha256(norm_code.encode("utf-8")).hexdigest()
-        tamanho = arquivo.stat().st_size
+        tamanho = len(raw_java)
 
         info = ArquivoInfo(
             caminho=caminho_classe,
@@ -113,10 +133,20 @@ class LeitorFonteJava(ProtocoloLeitor):
         pasta_resources_maven = raiz / "src" / "main" / "resources"
 
         tem_layout_maven = pasta_java_maven.is_dir()
+        total_entradas = 0
+        total_bytes = 0
 
         for item in sorted(raiz.rglob("*")):
             if item.is_symlink() or not item.is_file() or not caminho_dentro_da_raiz(raiz, item):
                 continue
+
+            total_entradas += 1
+            if total_entradas > self.configuracoes.max_entradas_pacote:
+                raise LimiteTamanhoExcedidoError(
+                    str(raiz),
+                    total_entradas,
+                    self.configuracoes.max_entradas_pacote,
+                )
 
             # Pula pastas ignoradas (.git, target, build, etc.)
             partes = item.relative_to(raiz).parts
@@ -130,6 +160,9 @@ class LeitorFonteJava(ProtocoloLeitor):
                 continue
 
             caminho_origem_rel = item.relative_to(raiz).as_posix()
+            if not validar_caminho_interno_zip(caminho_origem_rel):
+                continue
+
             tamanho = item.stat().st_size
 
             if tamanho > self.configuracoes.tamanho_maximo_descompactado:
@@ -141,7 +174,22 @@ class LeitorFonteJava(ProtocoloLeitor):
 
             # Caso A: Arquivo de código Java (.java)
             if nome_arquivo.endswith(".java"):
-                conteudo = item.read_text(encoding="utf-8-sig", errors="replace").lstrip("\ufeff")
+                raw_java = ler_arquivo_local_limitado(
+                    item,
+                    self.configuracoes.tamanho_maximo_descompactado,
+                    self.configuracoes.tamanho_bloco,
+                    caminho_logico=caminho_origem_rel,
+                )
+                if raw_java is None:
+                    continue
+                total_bytes += len(raw_java)
+                if total_bytes > self.configuracoes.tamanho_maximo_total_descompactado:
+                    raise LimiteTamanhoExcedidoError(
+                        caminho_origem_rel,
+                        total_bytes,
+                        self.configuracoes.tamanho_maximo_total_descompactado,
+                    )
+                conteudo = raw_java.decode("utf-8-sig", errors="replace").lstrip("\ufeff")
                 pacote = extrair_declaracao_pacote(conteudo)
                 nome_classe = item.stem
 
@@ -162,7 +210,7 @@ class LeitorFonteJava(ProtocoloLeitor):
                 registro = ArquivoInfo(
                     caminho=caminho_classe,
                     hash_sha256=hash_sha256,
-                    tamanho_bytes=tamanho,
+                    tamanho_bytes=len(raw_java),
                     caminho_origem=caminho_origem_rel,
                 )
                 inventario[registro.caminho] = registro
@@ -170,11 +218,26 @@ class LeitorFonteJava(ProtocoloLeitor):
             # Caso B: Arquivos de Recursos (properties, xml, yaml, etc.)
             elif tem_layout_maven and pasta_resources_maven.is_dir() and item.is_relative_to(pasta_resources_maven):
                 caminho_recurso = item.relative_to(pasta_resources_maven).as_posix()
-                hash_recurso = self._calcular_hash_conteudo(item.read_bytes())
+                raw_rec = ler_arquivo_local_limitado(
+                    item,
+                    self.configuracoes.tamanho_maximo_descompactado,
+                    self.configuracoes.tamanho_bloco,
+                    caminho_logico=caminho_origem_rel,
+                )
+                if raw_rec is None:
+                    continue
+                total_bytes += len(raw_rec)
+                if total_bytes > self.configuracoes.tamanho_maximo_total_descompactado:
+                    raise LimiteTamanhoExcedidoError(
+                        caminho_origem_rel,
+                        total_bytes,
+                        self.configuracoes.tamanho_maximo_total_descompactado,
+                    )
+                hash_recurso = self._calcular_hash_conteudo(raw_rec)
                 registro = ArquivoInfo(
                     caminho=caminho_recurso,
                     hash_sha256=hash_recurso,
-                    tamanho_bytes=tamanho,
+                    tamanho_bytes=len(raw_rec),
                     caminho_origem=caminho_origem_rel,
                 )
                 inventario[registro.caminho] = registro
@@ -186,11 +249,26 @@ class LeitorFonteJava(ProtocoloLeitor):
                     if caminho_recurso.startswith(pref):
                         caminho_recurso = caminho_recurso[len(pref):]
                         break
-                hash_recurso = self._calcular_hash_conteudo(item.read_bytes())
+                raw_rec = ler_arquivo_local_limitado(
+                    item,
+                    self.configuracoes.tamanho_maximo_descompactado,
+                    self.configuracoes.tamanho_bloco,
+                    caminho_logico=caminho_origem_rel,
+                )
+                if raw_rec is None:
+                    continue
+                total_bytes += len(raw_rec)
+                if total_bytes > self.configuracoes.tamanho_maximo_total_descompactado:
+                    raise LimiteTamanhoExcedidoError(
+                        caminho_origem_rel,
+                        total_bytes,
+                        self.configuracoes.tamanho_maximo_total_descompactado,
+                    )
+                hash_recurso = self._calcular_hash_conteudo(raw_rec)
                 registro = ArquivoInfo(
                     caminho=caminho_recurso,
                     hash_sha256=hash_recurso,
-                    tamanho_bytes=tamanho,
+                    tamanho_bytes=len(raw_rec),
                     caminho_origem=caminho_origem_rel,
                 )
                 inventario[registro.caminho] = registro

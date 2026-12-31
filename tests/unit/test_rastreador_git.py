@@ -454,6 +454,9 @@ class TestRastreadorGit(unittest.TestCase):
             self.assertEqual(len(cmds), 1)
             self.assertIn("-c", cmds[0])
             self.assertIn("core.fsmonitor=false", cmds[0])
+            self.assertIn("--literal-pathspecs", cmds[0])
+            self.assertIn("core.quotePath=false", cmds[0])
+            self.assertIn("core.pager=", cmds[0])
 
             with tempfile.TemporaryDirectory() as fora:
                 fora_path = Path(fora)
@@ -486,6 +489,50 @@ class TestRastreadorGit(unittest.TestCase):
                      patch.object(rastreador, "_executar_git", side_effect=_git_dir_escape):
                     with self.assertRaises(PacoteInvalidoError):
                         rastreador._resolver_raiz_git(sub, [sub], raiz_confinada=repo)
+
+    def test_resolver_arquivo_rejeita_traversal_e_alternates_escapando_raiz(self):
+        from safepatch.domain.excecoes import PacoteInvalidoError
+
+        rastreador = RastreadorGit()
+        # Não aplica lstrip('/') nem aceita traversal '..' em caminho_origem
+        self.assertIsNone(
+            rastreador._resolver_arquivo_no_repo("X.class", ["etc/passwd", "src/X.java"], caminho_origem="/etc/passwd")
+        )
+        self.assertIsNone(
+            rastreador._resolver_arquivo_no_repo("X.class", ["etc/passwd"], caminho_origem="../etc/passwd")
+        )
+        self.assertIsNone(
+            rastreador._resolver_arquivo_no_repo("X.class", ["a:b"], caminho_origem="C:ads")
+        )
+
+        # objects/info/alternates apontando para fora da raiz confinada deve ser bloqueado
+        with tempfile.TemporaryDirectory() as tmp_root, tempfile.TemporaryDirectory() as tmp_out:
+            root_p = Path(tmp_root).resolve()
+            out_p = Path(tmp_out).resolve()
+            repo = root_p / "repo"
+            git_dir = repo / ".git"
+            alt_dir = git_dir / "objects" / "info"
+            alt_dir.mkdir(parents=True)
+            (alt_dir / "alternates").write_text(str(out_p) + "\n", encoding="utf-8")
+
+            def _fake_git_alt(_dir, args):
+                if "--show-toplevel" in args:
+                    return str(repo)
+                if "--git-common-dir" in args or "--git-dir" in args:
+                    return str(git_dir)
+                return None
+
+            with patch("safepatch.infrastructure.git.rastreador_git.shutil.which", return_value="git"), \
+                 patch.object(rastreador, "_executar_git", side_effect=_fake_git_alt):
+                self.assertIsNone(rastreador._resolver_raiz_git(None, [repo], raiz_confinada=root_p))
+                with self.assertRaises(PacoteInvalidoError):
+                    rastreador._resolver_raiz_git(repo, [repo], raiz_confinada=root_p)
+
+        # _arquivo_repo_confinado bloqueia symlink no working tree
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            with patch.object(Path, "is_symlink", return_value=True):
+                self.assertFalse(rastreador._arquivo_repo_confinado(base, "src/App.java", base))
 
 
 if __name__ == "__main__":

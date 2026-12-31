@@ -2,17 +2,16 @@
 
 import argparse
 import os
+import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from safepatch.application.casos_de_uso import (
-    CompararPacotesCasoDeUso,
-    ConsultarAuditoriaCasoDeUso,
-    RastrearCommitsCasoDeUso,
-)
 from safepatch.application.dtos import ParametrosComparacao
+from safepatch.composicao import ContextoComposicao
+from safepatch.infrastructure.diff.motor_diff import chamar_diferenciador_diff_modificado
 from safepatch.infrastructure.remoto.uri_ssh import eh_destino_ssh
+from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import caminho_dentro_da_raiz
 from safepatch.shared.sanitizacao import sanitizar_url_http
 
 try:
@@ -23,6 +22,14 @@ except ImportError:
     TEM_MCP = False
 
 CaminhoPath = Union[str, Path]
+
+MAX_CAMINHOS_MCP = 500
+MAX_BYTES_DIFF_MCP = 4 * 1024 * 1024
+MAX_BYTES_DIFF_RESPOSTA_MCP = 256 * 1024
+_REGEX_DRIVE_WINDOWS = re.compile(r"^[A-Za-z]:")
+_NOMES_RESERVADOS_WINDOWS = frozenset(
+    {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+)
 
 
 def _validar_caminho_local(
@@ -57,6 +64,50 @@ def _validar_caminho_local(
     return resolvido
 
 
+def _validar_caminho_logico_mcp(
+    caminho: str,
+    *,
+    rotulo: str = "caminho",
+    raiz_permitida: Optional[Path] = None,
+    dir_referencia: Optional[Path] = None,
+) -> str:
+    """Valida caminho relativo lógico (arquivo no pacote/repo) contra traversal e metacaracteres."""
+    if not isinstance(caminho, str):
+        raise ValueError(f"{rotulo} inválido: esperado texto.")
+    texto = caminho.strip()
+    if not texto:
+        raise ValueError(f"{rotulo} informado não pode ser vazio.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in texto):
+        raise ValueError(f"{rotulo} informado contém caractere de controle inválido.")
+    if texto.startswith(("/", "\\")) or _REGEX_DRIVE_WINDOWS.match(texto) or ":" in texto:
+        raise ValueError(f"{rotulo} deve ser relativo ao pacote/repositório: '{texto}'.")
+
+    norm = texto.replace("\\", "/")
+    if norm.startswith("-"):
+        raise ValueError(f"{rotulo} inválido: prefixo '-' não permitido.")
+
+    segmentos = [seg for seg in norm.split("/") if seg != ""]
+    if not segmentos or any(seg in (".", "..") for seg in segmentos):
+        raise ValueError(f"{rotulo} contém navegação de diretório inválida ('..' ou '.').")
+    for seg in segmentos:
+        base_seg = seg.split(".", 1)[0].upper()
+        if base_seg in _NOMES_RESERVADOS_WINDOWS:
+            raise ValueError(f"{rotulo} contém nome de dispositivo reservado: '{seg}'.")
+
+    caminho_norm = "/".join(segmentos)
+    if raiz_permitida is not None:
+        raiz_res = raiz_permitida.expanduser().resolve()
+        bases = [raiz_res]
+        if dir_referencia is not None:
+            bases.append(dir_referencia.expanduser().resolve())
+        for base_dir in bases:
+            cand = base_dir / caminho_norm
+            if cand.exists() or cand.is_symlink():
+                if cand.is_symlink() or not caminho_dentro_da_raiz(raiz_res, cand):
+                    raise ValueError(f"{rotulo} aponta para fora da raiz permitida via symlink.")
+    return caminho_norm
+
+
 def _validar_url_repo_opcional(url_repo_git: Optional[str]) -> Optional[str]:
     """Valida URL web opcional do repositório (apenas http/https sem credenciais)."""
     if url_repo_git is None or not str(url_repo_git).strip():
@@ -82,6 +133,8 @@ def executar_comparar_pacotes(
     analisar_risco: bool = False,
     desativar_risco: bool = False,
     raiz_permitida: Optional[Path] = None,
+    incluir_inalterados: bool = False,
+    incluir_diff: bool = False,
 ) -> Dict[str, Any]:
     """Compara dois pacotes/diretórios/fontes locais retornando resumo estruturado para contexto de LLM."""
     base = _validar_caminho_local(caminho_base, raiz_permitida)
@@ -90,13 +143,14 @@ def executar_comparar_pacotes(
     url_repo_validada = _validar_url_repo_opcional(url_repo_git)
     limite_efetivo = max(1, int(limite))
 
-    caso_de_uso = CompararPacotesCasoDeUso(desativar_auditoria=desativar_auditoria)
+    ctx_cmp = ContextoComposicao()
+    caso_de_uso = ctx_cmp.criar_caso_comparar(desativar_auditoria=desativar_auditoria)
     parametros = ParametrosComparacao(
         caminho_base=base,
         caminho_alvo=alvo,
         padroes_filtro=list(filtros or []),
         padroes_ignorar=list(ignorar or []),
-        incluir_diff=False,
+        incluir_diff=incluir_diff,
         desativar_auditoria=desativar_auditoria,
         incluir_commits=incluir_commits,
         limite_commits=max(1, int(limite_commits)),
@@ -109,6 +163,9 @@ def executar_comparar_pacotes(
     )
     relatorio = caso_de_uso.executar(parametros)
 
+    bytes_diff_restantes = MAX_BYTES_DIFF_RESPOSTA_MCP
+    diffs_truncados = False
+
     def _anexar_risco(item: Dict[str, Any], caminho_arq: str) -> None:
         if relatorio.risco is not None:
             achados_arq = relatorio.risco.achados_do_arquivo(caminho_arq)
@@ -119,6 +176,7 @@ def executar_comparar_pacotes(
                 }
 
     def _serializar_modificado(m: Any) -> Dict[str, Any]:
+        nonlocal bytes_diff_restantes, diffs_truncados
         item: Dict[str, Any] = {
             "caminho": m.caminho,
             "tamanho_base": m.base.tamanho_bytes,
@@ -128,6 +186,26 @@ def executar_comparar_pacotes(
             "comparando_fonte_com_bytecode": m.comparando_fonte_com_bytecode,
             "caminho_origem": m.alvo.caminho_origem,
         }
+        if incluir_diff:
+            diff_linhas = relatorio.diffs_precomputados.get(m.caminho)
+            if diff_linhas is None and bytes_diff_restantes > 0:
+                diff_linhas = chamar_diferenciador_diff_modificado(
+                    ctx_cmp.motor_diff,
+                    base,
+                    alvo,
+                    m.caminho,
+                    caminho_interno_base=m.base.caminho if m.base.caminho != m.caminho else None,
+                    caminho_interno_alvo=m.alvo.caminho if m.alvo.caminho != m.caminho else None,
+                    caminho_origem_base=m.base.caminho_origem,
+                    caminho_origem_alvo=m.alvo.caminho_origem,
+                )
+            texto_diff = "".join(diff_linhas or ())
+            tam_diff = len(texto_diff.encode("utf-8", errors="replace"))
+            if tam_diff <= bytes_diff_restantes:
+                item["diff"] = texto_diff
+                bytes_diff_restantes -= tam_diff
+            else:
+                diffs_truncados = True
         commits_arq = relatorio.commits_por_arquivo.get(m.caminho)
         if commits_arq:
             item["commits"] = [c.to_dict() for c in commits_arq]
@@ -135,7 +213,11 @@ def executar_comparar_pacotes(
         return item
 
     def _serializar_adicionado(a: Any) -> Dict[str, Any]:
-        item: Dict[str, Any] = {"caminho": a.caminho, "tamanho_bytes": a.tamanho_bytes}
+        item: Dict[str, Any] = {
+            "caminho": a.caminho,
+            "tamanho_bytes": a.tamanho_bytes,
+            "caminho_origem": a.caminho_origem,
+        }
         commits_arq = relatorio.commits_por_arquivo.get(a.caminho)
         if commits_arq:
             item["commits"] = [c.to_dict() for c in commits_arq]
@@ -143,7 +225,11 @@ def executar_comparar_pacotes(
         return item
 
     def _serializar_removido(r: Any) -> Dict[str, Any]:
-        item: Dict[str, Any] = {"caminho": r.caminho, "tamanho_bytes": r.tamanho_bytes}
+        item: Dict[str, Any] = {
+            "caminho": r.caminho,
+            "tamanho_bytes": r.tamanho_bytes,
+            "caminho_origem": r.caminho_origem,
+        }
         commits_arq = relatorio.commits_por_arquivo.get(r.caminho)
         if commits_arq:
             item["commits"] = [c.to_dict() for c in commits_arq]
@@ -158,6 +244,7 @@ def executar_comparar_pacotes(
         len(relatorio.modificados) > limite_efetivo
         or len(relatorio.adicionados) > limite_efetivo
         or len(relatorio.removidos) > limite_efetivo
+        or (incluir_inalterados and len(relatorio.inalterados) > limite_efetivo)
     )
 
     resposta_comp: Dict[str, Any] = {
@@ -177,6 +264,13 @@ def executar_comparar_pacotes(
         "adicionados": adicionados,
         "removidos": removidos,
     }
+    if incluir_inalterados:
+        resposta_comp["inalterados"] = [
+            {"caminho": i.caminho, "caminho_origem": i.caminho_origem}
+            for i in relatorio.inalterados[:limite_efetivo]
+        ]
+    if diffs_truncados:
+        resposta_comp["diffs_truncados"] = True
     if relatorio.risco is not None:
         resposta_comp["risco"] = relatorio.risco.to_dict()
     return resposta_comp
@@ -198,23 +292,46 @@ def executar_obter_diff_arquivo(
     base = _validar_caminho_local(caminho_base, raiz_permitida)
     alvo = _validar_caminho_local(caminho_alvo, raiz_permitida)
     repo_git = _validar_caminho_local(caminho_repo_git, raiz_permitida) if caminho_repo_git else None
+    caminho_interno_val = _validar_caminho_logico_mcp(
+        caminho_interno, rotulo="caminho_interno", raiz_permitida=raiz_permitida
+    )
     url_repo_validada = _validar_url_repo_opcional(url_repo_git)
 
-    caso_de_uso = CompararPacotesCasoDeUso(desativar_auditoria=desativar_auditoria)
+    ctx = ContextoComposicao()
+    caso_de_uso = ctx.criar_caso_comparar(desativar_auditoria=desativar_auditoria)
     resultado = caso_de_uso.obter_diff_arquivo(
         caminho_base=base,
         caminho_alvo=alvo,
-        caminho_interno=caminho_interno,
+        caminho_interno=caminho_interno_val,
         desativar_auditoria=desativar_auditoria,
     )
     resposta: Dict[str, Any] = {
         "caminho": resultado["caminho"],
         "status": resultado["status"],
         "diff": resultado["diff"],
+        "caminho_origem": resultado.get("caminho_origem"),
     }
     if incluir_commits and resultado.get("status") != "nao_encontrado":
         diff_txt = resultado.get("diff") or ""
-        caso_git = RastrearCommitsCasoDeUso()
+        origem_efetiva = (
+            resultado.get("caminho_origem")
+            or resultado.get("caminho_origem_alvo")
+            or resultado.get("caminho_origem_base")
+        )
+        mapa_origens: Optional[Dict[str, str]] = None
+        if isinstance(origem_efetiva, str) and origem_efetiva.strip():
+            try:
+                origem_val = _validar_caminho_logico_mcp(
+                    origem_efetiva,
+                    rotulo="caminho_origem",
+                    raiz_permitida=raiz_permitida,
+                    dir_referencia=repo_git,
+                )
+                mapa_origens = {str(resultado["caminho"]): origem_val}
+            except ValueError:
+                mapa_origens = None
+
+        caso_git = ctx.criar_caso_rastrear_commits()
         rastreabilidade_map: Dict[str, Any] = {}
         commits_map = caso_git.executar(
             caminhos=[resultado["caminho"]],
@@ -226,6 +343,7 @@ def executar_obter_diff_arquivo(
             url_repo=url_repo_validada,
             incluir_linhas=incluir_rastreabilidade_linhas,
             raiz_confinada=raiz_permitida,
+            mapa_origens=mapa_origens,
         )
         resposta["commits"] = [
             c.to_dict() for c in commits_map.get(resultado["caminho"], [])
@@ -279,7 +397,8 @@ def executar_gerar_relatorio(
     repo_git = _validar_caminho_local(caminho_repo_git, raiz_permitida) if caminho_repo_git else None
     url_repo_validada = _validar_url_repo_opcional(url_repo_git)
 
-    caso_de_uso = CompararPacotesCasoDeUso(desativar_auditoria=desativar_auditoria)
+    ctx_cmp = ContextoComposicao()
+    caso_de_uso = ctx_cmp.criar_caso_comparar(desativar_auditoria=desativar_auditoria)
     parametros = ParametrosComparacao(
         caminho_base=base,
         caminho_alvo=alvo,
@@ -331,7 +450,7 @@ def executar_consultar_auditoria(
     if caminho_auditoria:
         caminho_validado = _validar_caminho_local(caminho_auditoria, raiz_permitida)
 
-    caso_auditoria = ConsultarAuditoriaCasoDeUso(caminho_auditoria=caminho_validado)
+    caso_auditoria = ContextoComposicao().criar_caso_auditoria(caminho_auditoria=caminho_validado)
     return caso_auditoria.executar(limite=max(1, int(limite)))
 
 
@@ -345,24 +464,71 @@ def executar_rastrear_commits(
     incluir_rastreabilidade_linhas: bool = False,
     url_repo_git: Optional[str] = None,
     raiz_permitida: Optional[Path] = None,
+    mapa_origens: Optional[Dict[str, str]] = None,
+    caminhos_referencia: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Correlaciona caminhos com commits Git, atribuindo autores do diff via git blame quando disponível."""
+    if not isinstance(caminhos, list) or len(caminhos) > MAX_CAMINHOS_MCP:
+        raise ValueError(f"caminhos deve conter no máximo {MAX_CAMINHOS_MCP} itens.")
+
     repo_validado = _validar_caminho_local(caminho_repo_git, raiz_permitida) if caminho_repo_git else None
     base_validada = _validar_caminho_local(caminho_base, raiz_permitida) if caminho_base else None
     alvo_validado = _validar_caminho_local(caminho_alvo, raiz_permitida) if caminho_alvo else None
     url_repo_validada = _validar_url_repo_opcional(url_repo_git)
 
-    diffs_linhas: Optional[Dict[str, Sequence[str]]] = (
-        {arq: texto.splitlines(keepends=True) for arq, texto in diffs_por_arquivo.items()}
-        if diffs_por_arquivo
-        else None
-    )
+    caminhos_validados = [
+        _validar_caminho_logico_mcp(
+            c, rotulo="caminhos[]", raiz_permitida=raiz_permitida, dir_referencia=repo_validado
+        )
+        for c in caminhos
+    ]
 
-    caso_git = RastrearCommitsCasoDeUso()
+    refs_validadas: Tuple[Path, ...] = ()
+    if caminhos_referencia is not None:
+        if len(caminhos_referencia) > MAX_CAMINHOS_MCP:
+            raise ValueError(f"caminhos_referencia deve conter no máximo {MAX_CAMINHOS_MCP} itens.")
+        refs_validadas = tuple(
+            _validar_caminho_local(ref, raiz_permitida, permitir_symlink=False)
+            for ref in caminhos_referencia
+        )
+
+    origens_validadas: Optional[Dict[str, str]] = None
+    if mapa_origens is not None:
+        if len(mapa_origens) > MAX_CAMINHOS_MCP:
+            raise ValueError(f"mapa_origens deve conter no máximo {MAX_CAMINHOS_MCP} itens.")
+        origens_validadas = {
+            _validar_caminho_logico_mcp(k, rotulo="mapa_origens.chave", raiz_permitida=raiz_permitida):
+            _validar_caminho_logico_mcp(
+                v, rotulo="mapa_origens.valor", raiz_permitida=raiz_permitida, dir_referencia=repo_validado
+            )
+            for k, v in mapa_origens.items()
+        }
+
+    diffs_linhas: Optional[Dict[str, Sequence[str]]] = None
+    if diffs_por_arquivo is not None:
+        if len(diffs_por_arquivo) > MAX_CAMINHOS_MCP:
+            raise ValueError(f"diffs_por_arquivo deve conter no máximo {MAX_CAMINHOS_MCP} itens.")
+        total_bytes_diff = 0
+        diffs_linhas = {}
+        for arq, texto in diffs_por_arquivo.items():
+            arq_val = _validar_caminho_logico_mcp(
+                arq, rotulo="diffs_por_arquivo.chave", raiz_permitida=raiz_permitida, dir_referencia=repo_validado
+            )
+            if not isinstance(texto, str):
+                raise ValueError("Conteúdo de diffs_por_arquivo deve ser texto.")
+            total_bytes_diff += len(texto.encode("utf-8", errors="replace"))
+            if total_bytes_diff > MAX_BYTES_DIFF_MCP:
+                raise ValueError(
+                    f"Tamanho total de diffs_por_arquivo excede o limite de {MAX_BYTES_DIFF_MCP} bytes."
+                )
+            diffs_linhas[arq_val] = texto.splitlines(keepends=True)
+
+    caso_git = ContextoComposicao().criar_caso_rastrear_commits()
     rastreabilidade_map: Dict[str, Any] = {}
     commits_map = caso_git.executar(
-        caminhos=caminhos,
+        caminhos=caminhos_validados,
         caminho_repo_git=repo_validado,
+        caminhos_referencia=refs_validadas,
         limite_commits=max(1, int(limite_commits)),
         caminho_base=base_validada,
         caminho_alvo=alvo_validado,
@@ -371,6 +537,7 @@ def executar_rastrear_commits(
         url_repo=url_repo_validada,
         incluir_linhas=incluir_rastreabilidade_linhas,
         raiz_confinada=raiz_permitida,
+        mapa_origens=origens_validadas,
     )
     resposta: Dict[str, Any] = {
         "limite_commits": max(1, int(limite_commits)),
@@ -391,7 +558,7 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
     if not TEM_MCP or FastMCP is None:
         raise ImportError(
             "O extra opcional 'mcp' não está instalado. "
-            "Instale com: pip install \"safepatch[mcp]\" (requer Python >=3.10)."
+            "Instale com: pip install \"safepatch[mcp]\" (requer Python >=3.11)."
         )
 
     raiz_path = Path(raiz_permitida).expanduser().resolve() if raiz_permitida else None
@@ -412,6 +579,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
         url_repo_git: Optional[str] = None,
         analisar_risco: bool = False,
         desativar_risco: bool = False,
+        incluir_inalterados: bool = False,
+        incluir_diff: bool = False,
     ) -> Dict[str, Any]:
         """Compara pacotes (.jar, .war, .zip), pastas compiladas ou código-fonte .java."""
         return executar_comparar_pacotes(
@@ -429,6 +598,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
             analisar_risco=analisar_risco,
             desativar_risco=desativar_risco,
             raiz_permitida=raiz_path,
+            incluir_inalterados=incluir_inalterados,
+            incluir_diff=incluir_diff,
         )
 
     @servidor.tool()
@@ -519,6 +690,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
         diffs_por_arquivo: Optional[Dict[str, str]] = None,
         incluir_rastreabilidade_linhas: bool = False,
         url_repo_git: Optional[str] = None,
+        mapa_origens: Optional[Dict[str, str]] = None,
+        caminhos_referencia: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Rastreia commits Git e identifica via git blame os autores exatos das linhas do diff."""
         return executar_rastrear_commits(
@@ -531,6 +704,8 @@ def criar_servidor_mcp(raiz_permitida: Optional[CaminhoPath] = None) -> Any:
             incluir_rastreabilidade_linhas=incluir_rastreabilidade_linhas,
             url_repo_git=url_repo_git,
             raiz_permitida=raiz_path,
+            mapa_origens=mapa_origens,
+            caminhos_referencia=caminhos_referencia,
         )
 
     return servidor
@@ -541,7 +716,7 @@ def executar_servidor_mcp(raiz: Optional[CaminhoPath] = None) -> int:
     if not TEM_MCP:
         sys.stderr.write(
             "Erro: O extra opcional 'mcp' não está instalado.\n"
-            "Para usar o servidor MCP, instale com: pip install \"safepatch[mcp]\" (requer Python >=3.10).\n"
+            "Para usar o servidor MCP, instale com: pip install \"safepatch[mcp]\" (requer Python >=3.11).\n"
         )
         return 1
 

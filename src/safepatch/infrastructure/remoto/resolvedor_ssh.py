@@ -5,9 +5,9 @@ import os
 import shlex
 import shutil
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Self, Union
 
 from safepatch.domain.excecoes import TransferenciaRemotaError
 from safepatch.domain.protocolos import ProtocoloAuditoria
@@ -187,14 +187,8 @@ class ResolvedorCaminhoRemoto:
                 f"Destino remoto SSH inválido: {mascarar_uri_ssh(str(destino_uri))}"
             )
 
-        hasher = hashlib.sha256()
         with open(origem, "rb") as fp:
-            while True:
-                bloco = fp.read(65536)
-                if not bloco:
-                    break
-                hasher.update(bloco)
-        sha_local = hasher.hexdigest().lower()
+            sha_local = hashlib.file_digest(fp, "sha256").hexdigest().lower()
         tamanho_origem = origem.stat().st_size
 
         if sha256_esperado and sha_local != sha256_esperado.strip().lower():
@@ -214,7 +208,7 @@ class ResolvedorCaminhoRemoto:
         # 1. Criação de backup remoto pré-substituição
         caminho_backup: Optional[str] = None
         backup_criado = False
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
         if criar_backup:
             caminho_backup = f"{destino.caminho_remoto}.bak_{timestamp}_{os.getpid()}"
             self.notificador(f"Criando backup de segurança no servidor remoto: {caminho_backup}...")
@@ -487,7 +481,7 @@ class ResolvedorCaminhoRemoto:
                 pass
         self._diretorios_temporarios.clear()
 
-    def __enter__(self) -> "ResolvedorCaminhoRemoto":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:

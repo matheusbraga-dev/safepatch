@@ -1,9 +1,8 @@
 """Scanner léxico O(n) de contratos e assinaturas públicas Java para detecção de breaking changes."""
 
-from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-from safepatch.domain.modelos import AchadoRisco
+from safepatch.domain.modelos import AchadoRisco, ContratoJava, MembroJavaInfo
 
 _MAX_BYTES_JAVA = 2 * 1024 * 1024
 _MAX_CHARS_LINHA = 16384
@@ -74,28 +73,7 @@ _MODIFICADORES_JAVA = {
 _TIPOS_DECLARACAO = {"class", "interface", "enum", "record"}
 
 
-@dataclass(frozen=True)
-class MembroJavaInfo:
-    """Representa um método, construtor ou campo público/protegido de uma classe Java."""
-
-    chave: str
-    especie: str  # "metodo", "construtor", "campo"
-    visibilidade: str  # "public" | "protected"
-    nome: str
-    assinatura_exibicao: str
-    tipo_retorno: str = ""
-
-
-@dataclass(frozen=True)
-class ContratoJava:
-    """Contrato público/protegido extraído de um tipo Java."""
-
-    nome_tipo: str = ""
-    especie_tipo: str = "class"
-    visibilidade: str = "package"
-    superclasse: str = ""
-    interfaces: Tuple[str, ...] = ()
-    membros: Dict[str, MembroJavaInfo] = field(default_factory=dict)
+# MembroJavaInfo e ContratoJava movidos para safepatch.domain.modelos e reexportados acima.
 
 
 def _remover_comentarios_e_mascarar_strings_linear(codigo: str) -> str:

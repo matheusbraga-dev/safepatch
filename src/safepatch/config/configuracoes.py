@@ -29,6 +29,22 @@ class ConfiguracoesSafePatch:
     # Extensões de arquivos compactados suportados
     extensoes_suportadas: Tuple[str, ...] = (".jar", ".war", ".zip")
 
+    # Idioma padrão da interface e mensagens configuráveis
+    idioma_padrao: str = "pt-BR"
+
+    # Tetos do leitor binário puro-Python para classfiles Java (bytes)
+    max_bytes_classfile_leitor: int = 8 * 1024 * 1024
+    max_bytes_classfile_risco: int = 2 * 1024 * 1024
+
+    # Tetos do cache compartilhado em disco do CFR (~/.safepatch/cache_cfr)
+    max_entradas_cache_cfr: int = 5_000
+    max_bytes_cache_cfr: int = 256 * 1024 * 1024
+    max_bytes_entrada_cache_cfr: int = int(2.5 * 1024 * 1024)
+
+    # Tetos do repositório de perfis SSH (~/.safepatch/perfis_ssh.json)
+    max_bytes_perfis_ssh: int = 256 * 1024
+    max_perfis_ssh: int = 100
+
 
 # Instância padrão de configurações
 CONFIGURACOES_PADRAO = ConfiguracoesSafePatch()

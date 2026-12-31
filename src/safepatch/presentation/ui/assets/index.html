@@ -1,341 +1,594 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="safepatch-token" content="__SAFEPATCH_TOKEN__">
-  <title>SafePatch UI — Auditoria, Risco e Deploy Seguro</title>
-  <link rel="stylesheet" href="/assets/app.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="safepatch-token" content="__SAFEPATCH_TOKEN__" />
+  <title>SafePatch Web UI v2</title>
+  <link rel="stylesheet" href="/assets/app.css" />
 </head>
 <body data-theme="dark">
-  <script id="safepatch-init" type="application/json">__SAFEPATCH_INIT_JSON__</script>
+  <script type="application/json" id="safepatch-init">__SAFEPATCH_INIT_JSON__</script>
 
   <header class="topbar">
-    <div class="topbar-brand">
-      <span class="brand-badge">SP</span>
-      <div>
-        <h1 class="brand-title">SafePatch <span id="app-version" class="version-pill">v1.9.4</span></h1>
-        <p class="brand-sub">Auditoria, Risco, Git Blame &amp; Deploy SSH em 127.0.0.1</p>
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 64 64" width="24" height="24" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="60" height="60" rx="10" fill="var(--surface)" stroke="var(--border)" stroke-width="2.5" />
+        <path d="M32 10L50 17V31.5C50 42.6 42.4 50.8 32 54.4C21.6 50.8 14 42.6 14 31.5V17L32 10Z" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2.8" stroke-linejoin="round" />
+        <path d="M23 26H31M27 22V30" stroke="var(--success)" stroke-width="2.8" stroke-linecap="round" />
+        <path d="M34 38H42" stroke="var(--danger)" stroke-width="2.8" stroke-linecap="round" />
+        <path d="M23 38H29M35 26H41" stroke="var(--accent)" stroke-width="2.8" stroke-linecap="round" />
+      </svg>
+      <div class="brand-title">
+        <span class="brand-wordmark">SAFEPATCH</span>
+        <span id="app-version" class="badge">v1.10.0</span>
       </div>
     </div>
 
     <nav class="tabs" aria-label="Navegação principal">
-      <button type="button" class="tab-btn active" data-tab="comparador">Comparador</button>
-      <button type="button" class="tab-btn" data-tab="publicar">Publicar (SSH)</button>
-      <button type="button" class="tab-btn" data-tab="auditoria">Auditoria</button>
+      <button type="button" class="tab-btn active" data-tab="comparador" data-i18n="tab_comparador">Comparador</button>
+      <button type="button" class="tab-btn" data-tab="publicar" data-i18n="tab_publicar">Publicar (Deploy)</button>
+      <button type="button" class="tab-btn" data-tab="perfis" data-i18n="tab_perfis">Perfis SSH</button>
+      <button type="button" class="tab-btn" data-tab="auditoria" data-i18n="tab_auditoria">Auditoria</button>
     </nav>
 
-    <div class="topbar-meta">
-      <div id="env-badges" class="env-badges"></div>
-      <button type="button" id="btn-theme" class="btn btn-ghost" title="Alternar tema">Tema Claro</button>
+    <div class="topbar-right">
+      <button type="button" id="btn-guide-toggle" class="btn mono-btn" aria-expanded="true" aria-controls="onboarding-card" data-i18n="btn_guia" data-i18n-title="btn_guia_title" title="Exibir ou ocultar o guia rápido para iniciantes">? Guia</button>
+      <div class="env-wrap">
+        <button type="button" id="env-summary-btn" class="btn mono-btn" aria-expanded="false" aria-controls="env-popover">Ambiente</button>
+        <div id="env-popover" class="env-popover" hidden role="region" aria-label="Status do ambiente"></div>
+      </div>
+      <button type="button" id="btn-lang" class="btn mono-btn" title="Alternar idioma (PT-BR / EN-US)">EN</button>
+      <button type="button" id="btn-theme" class="btn mono-btn" data-i18n="theme_light">Claro</button>
     </div>
   </header>
 
-  <div id="toast-box" class="toast" hidden></div>
+  <div id="toast-box" class="toast" hidden role="status" aria-live="polite"></div>
 
   <main class="container">
-    <!-- ABA 1: COMPARADOR -->
-    <section id="tab-comparador" class="tab-panel active">
-      <form id="form-comparar" class="card form-card">
-        <div class="form-grid-2">
-          <div class="field-group">
-            <label for="cmp-base">Pacote / Pasta / URI SSH Base (Produção)</label>
-            <div class="input-with-btn">
-              <input id="cmp-base" type="text" placeholder="Ex: /opt/app.jar, deploy@srv:/opt/app.jar ou ./v1.jar" required>
-              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-base" data-mode="local">Procurar Local</button>
-              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-base" data-mode="ssh">SSH</button>
+    <aside id="onboarding-card" class="guide-card" aria-label="Guia rápido de uso">
+      <div class="guide-head">
+        <div class="guide-head-left">
+          <span class="mono-label" data-i18n="guia_tag">Guia rápido</span>
+          <strong class="guide-title" data-i18n="guia_titulo">Como usar o SafePatch em 3 passos</strong>
+        </div>
+        <button type="button" id="btn-guide-close" class="btn btn-ghost btn-sm" data-i18n="btn_ocultar_guia">Ocultar guia</button>
+      </div>
+      <div class="guide-grid">
+        <div class="guide-step">
+          <div class="guide-step-num" data-i18n="guia_p1_titulo">01 · Escolha Base e Alvo</div>
+          <p data-i18n="guia_p1_desc">Base é a versão atual em produção (ex.: app-v1.jar). Alvo é o novo pacote ou pasta .java que você quer validar antes de publicar.</p>
+        </div>
+        <div class="guide-step">
+          <div class="guide-step-num" data-i18n="guia_p2_titulo">02 · Compare e veja o Risco</div>
+          <p data-i18n="guia_p2_desc">Clique em Comparar Agora para inspecionar arquivos alterados, diffs linha a linha e alertas de risco (quebras de API ou dependências).</p>
+        </div>
+        <div class="guide-step">
+          <div class="guide-step-num" data-i18n="guia_p3_titulo">03 · Salve SSH e Publique</div>
+          <p data-i18n="guia_p3_desc">Em Perfis SSH salve seus servidores uma vez (senha fica só na sessão). Em Publicar (Deploy), há backup .bak e validação SHA-256 automáticos.</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- TAB 1: COMPARADOR WORKBENCH -->
+    <section id="tab-comparador" class="tab-panel">
+      <div id="cmp-collapsed-bar" class="collapsed-bar" hidden>
+        <div class="collapsed-bar-meta">
+          <span class="mono-label" data-i18n="cmp_resumo_tag">Comparação</span>
+          <code id="cmp-collapsed-resumo">-</code>
+        </div>
+        <div class="actions-row">
+          <button type="button" id="btn-cmp-expand" class="btn btn-secondary btn-sm" data-i18n="btn_cmp_editar">Editar entrada</button>
+          <button type="button" id="btn-cmp-reset-top" class="btn btn-ghost btn-sm" data-i18n="btn_limpar_tudo">Limpar tudo</button>
+        </div>
+      </div>
+
+      <form id="form-comparar" class="card">
+        <h2 data-i18n="cmp_titulo">Comparar Pacotes, Diretórios ou Código-Fonte</h2>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="cmp-base">
+              <span data-i18n="cmp_base_lbl">Base (Produção / Referência)</span>
+              <span class="help-tip" data-i18n-title="cmp_base_tip" title="Use Local... para escolher no seu computador ou SSH para buscar direto de um servidor remoto.">?</span>
+            </label>
+            <div class="input-row">
+              <input type="text" id="cmp-base" placeholder="app-v1.jar, pasta/ ou usuario@host:/opt/app.jar" autocomplete="off" />
+              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-base" data-mode="local" data-i18n="btn_procurar_local">Local...</button>
+              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-base" data-mode="ssh" data-i18n="btn_procurar_ssh">SSH</button>
             </div>
+            <div class="field-hint" data-i18n="cmp_base_hint">Versão atual/estável (.jar, .war, .zip, pasta ou servidor SSH).</div>
           </div>
 
-          <div class="field-group">
-            <label for="cmp-alvo">Pacote / Fonte .java / URI SSH Alvo (Novo)</label>
-            <div class="input-with-btn">
-              <input id="cmp-alvo" type="text" placeholder="Ex: ./src/main/java, target/classes ou ./v2.jar" required>
-              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-alvo" data-mode="local">Procurar Local</button>
-              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-alvo" data-mode="ssh">SSH</button>
+          <div class="field">
+            <label for="cmp-alvo">
+              <span data-i18n="cmp_alvo_lbl">Alvo (Novo Patch / Código-Fonte)</span>
+              <span class="help-tip" data-i18n-title="cmp_alvo_tip" title="Pode comparar dois arquivos, uma pasta contra um .jar, ou até código-fonte .java contra pacote compilado.">?</span>
+            </label>
+            <div class="input-row">
+              <input type="text" id="cmp-alvo" placeholder="app-v2.jar, src/main/java ou usuario@host:/opt/app.jar" autocomplete="off" />
+              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-alvo" data-mode="local" data-i18n="btn_procurar_local">Local...</button>
+              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-alvo" data-mode="ssh" data-i18n="btn_procurar_ssh">SSH</button>
+            </div>
+            <div class="field-hint" data-i18n="cmp_alvo_hint">Nova versão compilada ou código-fonte .java a comparar.</div>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="field">
+            <label for="cmp-perfil-base">
+              <span data-i18n="cmp_perfil_base_lbl">Perfil SSH Base (opcional)</span>
+              <span class="help-tip" data-i18n-title="cmp_perfil_tip" title="Opcional: selecione se o pacote estiver em um servidor salvo na aba Perfis SSH. Para arquivos locais, deixe em '-- Local / URI manual --'.">?</span>
+            </label>
+            <select id="cmp-perfil-base">
+              <option value="" data-i18n="perfil_nenhum">-- Local / URI manual --</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="cmp-perfil-alvo">
+              <span data-i18n="cmp_perfil_alvo_lbl">Perfil SSH Alvo (opcional)</span>
+              <span class="help-tip" data-i18n-title="cmp_perfil_tip" title="Opcional: selecione se o pacote estiver em um servidor salvo na aba Perfis SSH. Para arquivos locais, deixe em '-- Local / URI manual --'.">?</span>
+            </label>
+            <select id="cmp-perfil-alvo">
+              <option value="" data-i18n="perfil_nenhum">-- Local / URI manual --</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="cmp-repo-git">
+              <span data-i18n="cmp_repo_git_lbl">Repositório Git Local (para blame e commits)</span>
+              <span class="help-tip" data-i18n-title="cmp_git_tip" title="Opcional: informe uma pasta de repositório Git local apenas se quiser ver qual autor e commit alterou cada linha.">?</span>
+            </label>
+            <div class="input-row">
+              <input type="text" id="cmp-repo-git" placeholder="/caminho/repo (opcional)" autocomplete="off" />
+              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-repo-git" data-local-only="true" data-only-dirs="true" data-i18n="btn_procurar_pasta">Procurar Pasta</button>
             </div>
           </div>
         </div>
 
-        <div class="git-quick-row">
-          <div class="field-group">
-            <label for="cmp-repo-git">Repositório Git local (--repo-git, opcional)</label>
-            <div class="input-with-btn">
-              <input id="cmp-repo-git" type="text" placeholder="Padrão: detectado automaticamente pelo alvo">
-              <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-repo-git" data-mode="local" data-local-only="true" data-only-dirs="true">Procurar Pasta</button>
+        <div class="checks-row">
+          <label class="check-lbl">
+            <input type="checkbox" id="cmp-com-commits" />
+            <span data-i18n="cmp_commits_lbl">Correlacionar commits Git e autoria (git blame)</span>
+          </label>
+          <label class="check-lbl">
+            <input type="checkbox" id="cmp-analise-risco" checked />
+            <span data-i18n="cmp_risco_lbl">Análise de risco e impacto (contratos Java + estrutural)</span>
+          </label>
+          <label class="check-lbl">
+            <input type="checkbox" id="cmp-usar-ssh" />
+            <span data-i18n="cmp_usar_ssh_lbl">Credenciais SSH (senha / chave / porta)</span>
+          </label>
+        </div>
+
+        <div id="cmp-ssh-box" class="ssh-box" hidden>
+          <div class="ssh-box-head">
+            <strong data-i18n="cmp_ssh_box_titulo">Autenticação SSH desta Comparação</strong>
+            <span id="cmp-ssh-status" class="status-hint" data-i18n="cmp_ssh_status_padrao">Informe a senha do servidor ou chave privada (mantida só em memória nesta sessão).</span>
+          </div>
+          <div class="grid-3">
+            <div class="field">
+              <label for="cmp-ssh-senha" data-i18n="cmp_ssh_senha_lbl">Senha do Servidor SSH (sessão)</label>
+              <div class="input-row">
+                <input type="password" id="cmp-ssh-senha" placeholder="Digite a senha do servidor SSH..." autocomplete="off" />
+                <button type="button" id="btn-limpar-cmp-senha" class="btn btn-ghost btn-sm" data-i18n="cmp_ssh_limpar">Limpar</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cmp-ssh-chave" data-i18n="cmp_ssh_chave_lbl">Chave Privada SSH (opcional)</label>
+              <div class="input-row">
+                <input type="text" id="cmp-ssh-chave" placeholder="~/.ssh/id_ed25519" autocomplete="off" />
+                <button type="button" class="btn btn-secondary btn-browse" data-target="cmp-ssh-chave" data-local-only="true" data-i18n="btn_procurar">Procurar...</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cmp-ssh-porta" data-i18n="cmp_ssh_porta_lbl">Porta SSH (opcional)</label>
+              <input type="number" id="cmp-ssh-porta" min="1" max="65535" placeholder="22" />
             </div>
           </div>
-          <div class="checks-row compact-checks">
-            <label class="check-item"><input id="cmp-com-commits" type="checkbox" checked> Correlacionar Commits Git &amp; Blame por linha</label>
-            <label class="check-item"><input id="cmp-analise-risco" type="checkbox" checked> Análise de Risco e Contratos Java</label>
-          </div>
+          <label class="check-lbl">
+            <input type="checkbox" id="cmp-ssh-estrito" />
+            <span data-i18n="cmp_ssh_estrito_lbl">SSH Estrito (exigir known_hosts)</span>
+          </label>
         </div>
 
         <details class="advanced-box">
-          <summary>Opções Avançadas (Filtros, Limites Git e Credenciais SSH)</summary>
+          <summary data-i18n="cmp_adv_summary">Opções avançadas (filtros, Git e descompilador CFR)</summary>
           <div class="advanced-grid">
-            <div class="field-group">
-              <label for="cmp-filtros">Filtros de inclusão (-f, separados por vírgula)</label>
-              <input id="cmp-filtros" type="text" placeholder="Ex: *UserDTO*, com/empresa/financeiro/*">
-            </div>
-            <div class="field-group">
-              <label for="cmp-ignorar">Padrões ignorados (--ignorar, separados por vírgula)</label>
-              <input id="cmp-ignorar" type="text" placeholder="Ex: *.log, META-INF/*.SF">
-            </div>
-            <div class="field-group">
-              <label for="cmp-url-git">URL web base do Git (opcional, override MR/commit)</label>
-              <input id="cmp-url-git" type="url" placeholder="https://github.com/org/repo">
-            </div>
-            <div class="field-group">
-              <label for="cmp-ssh-chave">Chave SSH privada (opcional)</label>
-              <input id="cmp-ssh-chave" type="text" placeholder="~/.ssh/id_ed25519">
-            </div>
-            <div class="field-group small-split">
-              <div>
-                <label for="cmp-ssh-porta">Porta SSH</label>
-                <input id="cmp-ssh-porta" type="number" min="1" max="65535" placeholder="22">
+            <div class="grid-2">
+              <div class="field">
+                <label for="cmp-filtros" data-i18n="cmp_filtros_lbl">Filtros (globs separados por vírgula)</label>
+                <input type="text" id="cmp-filtros" placeholder="*Service*, *.properties" />
               </div>
-              <div>
-                <label for="cmp-ssh-senha">Senha SSH (apenas memória)</label>
-                <input id="cmp-ssh-senha" type="password" autocomplete="off" placeholder="Opcional / Env">
+              <div class="field">
+                <label for="cmp-ignorar" data-i18n="cmp_ignorar_lbl">Ignorar (globs separados por vírgula)</label>
+                <input type="text" id="cmp-ignorar" placeholder="META-INF/*, *.png" />
               </div>
             </div>
-          </div>
 
-          <div class="checks-row">
-            <label class="check-item"><input id="cmp-sem-linhas" type="checkbox"> Desativar Git Blame linha a linha</label>
-            <div class="inline-num">
-              <label for="cmp-limite-commits">Máx. commits:</label>
-              <input id="cmp-limite-commits" type="number" min="1" max="50" value="5">
+            <div class="grid-2">
+              <div class="field">
+                <label for="cmp-url-git" data-i18n="cmp_url_git_lbl">URL Base do Repositório (override de links commit/MR)</label>
+                <input type="text" id="cmp-url-git" placeholder="https://gitlab.com/org/proj" />
+              </div>
+              <div class="field">
+                <label for="cmp-limite-commits" data-i18n="cmp_limite_commits_lbl">Limite de commits por arquivo</label>
+                <input type="number" id="cmp-limite-commits" min="1" max="100" value="5" />
+              </div>
+            </div>
+
+            <div class="checks-row">
+              <label class="check-lbl">
+                <input type="checkbox" id="cmp-sem-cfr" />
+                <span data-i18n="cmp_sem_cfr_lbl">Desativar CFR/JVM no risco (apenas parser binário puro-Python)</span>
+              </label>
+              <label class="check-lbl">
+                <input type="checkbox" id="cmp-sem-linhas" />
+                <span data-i18n="cmp_sem_linhas_lbl">Desativar rastreabilidade por linha (diff rápido)</span>
+              </label>
             </div>
           </div>
         </details>
 
         <div class="actions-row">
-          <button type="submit" id="btn-comparar" class="btn btn-primary">Comparar Pacotes</button>
-          <button type="button" id="btn-inverter" class="btn btn-ghost">Inverter Base ↔ Alvo</button>
+          <button type="submit" id="btn-comparar" class="btn btn-primary" data-i18n="btn_comparar">Comparar Agora</button>
+          <button type="button" id="btn-inverter" class="btn btn-secondary" data-i18n="btn_inverter">Inverter Base ↔ Alvo</button>
+          <button type="button" id="btn-cmp-reset" class="btn btn-ghost" data-i18n="btn_limpar_tudo">Limpar tudo</button>
         </div>
+
+        <details class="cli-preview-details">
+          <summary data-i18n="cli_preview_summary">Ver comando CLI equivalente</summary>
+          <div class="cli-preview-box">
+            <div class="cli-preview-top">
+              <span class="cli-preview-lbl" data-i18n="cli_preview_lbl">Comando CLI equivalente (seguro, sem senhas)</span>
+              <div class="cli-preview-controls">
+                <button type="button" id="cli-shell-bash" class="btn btn-ghost btn-sm active" data-cli-shell="bash">Bash</button>
+                <button type="button" id="cli-shell-ps" class="btn btn-ghost btn-sm" data-cli-shell="ps">PowerShell</button>
+                <button type="button" id="cli-copy-btn" class="btn btn-secondary btn-sm" data-i18n="cli_copiar">Copiar CLI</button>
+              </div>
+            </div>
+            <code id="cli-preview-code" class="cli-preview-code">safepatch comparar -- &lt;base&gt; &lt;alvo&gt;</code>
+          </div>
+        </details>
       </form>
 
-      <div id="comp-progresso" class="card progress-card" hidden>
-        <div class="progress-head">
-          <strong id="comp-progresso-msg">Iniciando comparação...</strong>
+      <div id="comp-progresso" class="card" hidden>
+        <div class="progress-meta">
+          <span id="comp-progresso-msg">Iniciando...</span>
           <span id="comp-progresso-pct">0%</span>
         </div>
-        <div class="progress-track">
-          <div id="comp-progresso-bar" class="progress-fill"></div>
-        </div>
+        <div class="progress-track"><div id="comp-progresso-bar" class="progress-fill"></div></div>
       </div>
 
       <div id="comp-resultados" hidden>
-        <div class="card summary-bar">
-          <div>
-            <div class="summary-paths">
-              <strong>Base:</strong> <code id="res-base">-</code>
-              <span class="sep">→</span>
-              <strong>Alvo:</strong> <code id="res-alvo">-</code>
-            </div>
-          </div>
-          <div class="export-actions">
-            <button type="button" class="btn btn-secondary btn-export" data-fmt="html">Baixar HTML</button>
-            <button type="button" class="btn btn-secondary btn-export" data-fmt="json">Baixar JSON</button>
-            <button type="button" class="btn btn-secondary btn-export" data-fmt="markdown">Baixar Markdown</button>
-          </div>
-        </div>
-
-        <div class="stats-grid">
-          <button type="button" class="stat-card active" data-cat="todos">
-            <span class="stat-label">Alterações Totais</span>
-            <strong id="st-total" class="stat-value">0</strong>
-          </button>
-          <button type="button" class="stat-card cat-mod" data-cat="modificado">
-            <span class="stat-label">Modificados</span>
-            <strong id="st-mod" class="stat-value">0</strong>
-          </button>
-          <button type="button" class="stat-card cat-add" data-cat="adicionado">
-            <span class="stat-label">Adicionados</span>
-            <strong id="st-add" class="stat-value">0</strong>
-          </button>
-          <button type="button" class="stat-card cat-rem" data-cat="removido">
-            <span class="stat-label">Removidos</span>
-            <strong id="st-rem" class="stat-value">0</strong>
-          </button>
-          <button type="button" class="stat-card" data-cat="inalterado">
-            <span class="stat-label">Inalterados</span>
-            <strong id="st-inalt" class="stat-value">0</strong>
-          </button>
-          <div id="st-risco-box" class="stat-card stat-risco">
-            <span class="stat-label">Risco Geral</span>
-            <strong id="st-risco" class="stat-value">-</strong>
-          </div>
-        </div>
-
-        <section id="comp-risco-painel" class="card risk-panel" hidden>
-          <div class="risk-header">
+        <section class="card">
+          <div class="results-header">
             <div>
-              <h2>Painel Executivo de Risco</h2>
-              <p id="risco-subtitulo" class="muted"></p>
+              <h2 data-i18n="res_titulo">Resumo da Comparação</h2>
+              <div class="meta-line">
+                <strong data-i18n="res_base">Base:</strong> <code id="res-base">-</code> &nbsp;|&nbsp;
+                <strong data-i18n="res_alvo">Alvo:</strong> <code id="res-alvo">-</code>
+              </div>
             </div>
-            <div class="risk-filters" id="risco-filtros">
-              <button type="button" class="chip active" data-risco="todos">Todos</button>
-              <button type="button" class="chip risco-critico" data-risco="critico">Crítico (<span id="cnt-critico">0</span>)</button>
-              <button type="button" class="chip risco-alto" data-risco="alto">Alto (<span id="cnt-alto">0</span>)</button>
-              <button type="button" class="chip risco-medio" data-risco="medio">Médio (<span id="cnt-medio">0</span>)</button>
-              <button type="button" class="chip risco-baixo" data-risco="baixo">Baixo (<span id="cnt-baixo">0</span>)</button>
+            <div class="actions-row">
+              <button type="button" class="btn btn-secondary btn-sm btn-export" data-formato="html">HTML</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-export" data-formato="json">JSON</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-export" data-formato="md">Markdown</button>
             </div>
           </div>
 
-          <details id="deps-box" class="deps-details" hidden>
-            <summary>Dependências Aninhadas Alteradas (<span id="deps-count">0</span>)</summary>
-            <div class="table-scroll">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Artefato</th>
-                    <th>Status</th>
-                    <th>Base</th>
-                    <th>Alvo</th>
-                    <th>Bump</th>
-                    <th>Risco</th>
-                    <th>Caminho</th>
-                  </tr>
-                </thead>
-                <tbody id="deps-tbody"></tbody>
-              </table>
+          <div class="stats-grid">
+            <div class="stat-card"><div id="st-total" class="stat-num">0</div><div class="stat-lbl" data-i18n="st_total">Alterações</div></div>
+            <div class="stat-card stat-mod"><div id="st-mod" class="stat-num">0</div><div class="stat-lbl" data-i18n="st_mod">Modificados</div></div>
+            <div class="stat-card stat-add"><div id="st-add" class="stat-num">0</div><div class="stat-lbl" data-i18n="st_add">Adicionados</div></div>
+            <div class="stat-card stat-rem"><div id="st-rem" class="stat-num">0</div><div class="stat-lbl" data-i18n="st_rem">Removidos</div></div>
+            <div class="stat-card stat-inalt"><div id="st-inalt" class="stat-num">0</div><div class="stat-lbl" data-i18n="st_inalt">Inalterados</div></div>
+            <div id="st-risco-box" class="stat-card"><div id="st-risco" class="stat-num">-</div><div class="stat-lbl" data-i18n="st_risco">Risco Geral</div></div>
+          </div>
+
+          <div id="comp-risco-painel" hidden>
+            <div class="risk-panel-head">
+              <div>
+                <h3 data-i18n="risco_titulo">Painel Executivo de Risco</h3>
+                <div id="risco-subtitulo" class="meta-line"></div>
+              </div>
+              <div id="risco-filtros" class="risk-pills">
+                <button type="button" class="risk-pill active" data-risco="todos" data-i18n="risco_todos">Todos os riscos</button>
+                <button type="button" class="risk-pill" data-risco="critico"><span data-i18n="risco_critico">Crítico</span> (<span id="cnt-critico">0</span>)</button>
+                <button type="button" class="risk-pill" data-risco="alto"><span data-i18n="risco_alto">Alto</span> (<span id="cnt-alto">0</span>)</button>
+                <button type="button" class="risk-pill" data-risco="medio"><span data-i18n="risco_medio">Médio</span> (<span id="cnt-medio">0</span>)</button>
+                <button type="button" class="risk-pill" data-risco="baixo"><span data-i18n="risco_baixo">Baixo</span> (<span id="cnt-baixo">0</span>)</button>
+              </div>
             </div>
-          </details>
+
+            <div id="deps-box" class="mt-md" hidden>
+              <h3><span data-i18n="deps_titulo">Dependências Aninhadas</span> (<span id="deps-count">0</span>)</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th data-i18n="th_artefato">Artefato</th>
+                      <th data-i18n="th_status">Status</th>
+                      <th data-i18n="th_vbase">Base</th>
+                      <th data-i18n="th_valvo">Alvo</th>
+                      <th data-i18n="th_bump">Bump</th>
+                      <th data-i18n="th_risco">Risco</th>
+                    </tr>
+                  </thead>
+                  <tbody id="deps-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         </section>
 
-        <div class="workspace-split">
-          <aside class="card file-list-pane">
-            <div class="pane-head">
-              <input id="file-search" type="search" placeholder="Filtrar arquivos por nome ou pacote...">
-              <span id="file-count-label" class="muted">0 arquivo(s)</span>
+        <div class="workbench-split">
+          <aside class="card workbench-sidebar">
+            <div class="sidebar-top-row">
+              <input type="text" id="file-search" data-i18n-ph="busca_arquivos_ph" placeholder="Filtrar arquivo ou pacote..." autocomplete="off" />
+              <div class="view-toggle">
+                <button type="button" id="btn-view-tree" class="btn btn-ghost btn-sm active" data-i18n="tree_modo_arvore">Árvore</button>
+                <button type="button" id="btn-view-list" class="btn btn-ghost btn-sm" data-i18n="tree_modo_lista">Lista</button>
+              </div>
             </div>
-            <ul id="file-list" class="file-list"></ul>
+
+            <div class="filter-bar">
+              <button type="button" class="cat-btn active" data-cat="todos" data-i18n="filtro_todos">Todos</button>
+              <button type="button" class="cat-btn" data-cat="modificados" data-i18n="filtro_mod">Mod</button>
+              <button type="button" class="cat-btn" data-cat="adicionados" data-i18n="filtro_add">Add</button>
+              <button type="button" class="cat-btn" data-cat="removidos" data-i18n="filtro_rem">Rem</button>
+              <button type="button" class="cat-btn" data-cat="inalterados" data-i18n="filtro_inalt">Inalt</button>
+            </div>
+
+            <div id="file-count-label" class="muted-small">0</div>
+            <div id="file-tree" class="file-tree"></div>
+            <ul id="file-list" class="file-list" hidden></ul>
           </aside>
 
-          <section class="card inspector-pane">
-            <div id="inspector-empty" class="empty-state">
-              <p>Selecione um arquivo na lista ao lado para inspecionar risco, commits Git e diff descompilado sob demanda.</p>
+          <section class="card workbench-inspector">
+            <div id="inspector-empty" class="empty-state" data-i18n="insp_selecione">
+              Selecione um arquivo no painel lateral para inspecionar o diff, risco e autoria Git.
             </div>
             <div id="inspector-content" hidden>
-              <div class="inspector-header">
+              <div class="insp-head">
                 <div>
-                  <h3 id="insp-caminho"></h3>
-                  <div id="insp-meta" class="insp-meta"></div>
+                  <h3 id="insp-caminho">-</h3>
+                  <div id="insp-meta" class="meta-line"></div>
                 </div>
                 <div class="diff-legend-toolbar">
-                  <span class="legend-item legend-add">+ Adicionado</span>
-                  <span class="legend-item legend-mod">~ Modificado</span>
-                  <span class="legend-item legend-del">- Removido</span>
-                  <button type="button" id="btn-toggle-blame" class="btn btn-ghost" aria-pressed="true">Ocultar autoria</button>
+                  <span class="legend-chip legend-add" data-i18n="legenda_add">+ Adicionado</span>
+                  <span class="legend-chip legend-mod" data-i18n="legenda_mod">~ Modificado</span>
+                  <span class="legend-chip legend-del" data-i18n="legenda_del">- Removido</span>
+                  <button type="button" id="btn-toggle-blame" class="btn btn-secondary btn-sm" aria-pressed="true" data-i18n="btn_ocultar_autoria">Ocultar autoria</button>
                 </div>
               </div>
-              <div id="insp-achados" class="insp-section" hidden></div>
-              <div id="insp-commits" class="insp-section" hidden></div>
-              <div id="insp-diff-box" class="diff-viewer"></div>
+
+              <div id="insp-achados" class="findings-list"></div>
+              <div id="insp-commits" class="commits-box"></div>
+              <div id="insp-diff-box" class="diff-box"></div>
             </div>
           </section>
         </div>
       </div>
     </section>
 
-    <!-- ABA 2: PUBLICAR (SSH) -->
+    <!-- TAB 2: PUBLICAR (DEPLOY SSH) -->
     <section id="tab-publicar" class="tab-panel" hidden>
-      <form id="form-publicar" class="card form-card">
-        <h2>Publicação Segura em Servidor Remoto (--publicar)</h2>
-        <p class="muted">Envia pacote aprovado com backup automático `.bak`, verificação SHA-256 pós-upload e rollback imediato em caso de divergência.</p>
+      <form id="form-publicar" class="card">
+        <h2 data-i18n="pub_titulo">Publicação Remota Segura (SSH / SFTP)</h2>
+        <p class="meta-line" data-i18n="pub_subtitulo">
+          Executa backup remoto timestampado (.bak), transferência segura, validação SHA-256 pós-deploy e rollback automático em divergência.
+        </p>
+        <div class="field-hint" data-i18n="pub_fluxo_hint">
+          Fluxo em 2 passos: primeiro geramos um preview com o SHA-256 para revisão; nada é enviado ao servidor antes de você confirmar.
+        </div>
 
-        <div class="form-grid-2">
-          <div class="field-group">
-            <label for="pub-local">Pacote Local Aprovado</label>
-            <div class="input-with-btn">
-              <input id="pub-local" type="text" placeholder="Ex: ./target/app.jar" required>
-              <button type="button" class="btn btn-secondary btn-browse" data-target="pub-local" data-mode="local" data-local-only="true">Procurar Local</button>
+        <div class="field mt-md">
+          <label for="pub-perfil" data-i18n="pub_perfil_lbl">Perfil SSH salvo (opcional)</label>
+          <select id="pub-perfil">
+            <option value="" data-i18n="perfil_nenhum">-- Local / URI manual --</option>
+          </select>
+          <div id="pub-ssh-status" class="status-hint mt-sm" data-i18n="pub_ssh_status_padrao">Informe a senha do servidor SSH (sessão) ou escolha um perfil salvo / chave privada.</div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="pub-local" data-i18n="pub_local_lbl">Arquivo Local a Enviar</label>
+            <div class="input-row">
+              <input type="text" id="pub-local" placeholder="./dist/app-corrigido.jar" autocomplete="off" />
+              <button type="button" class="btn btn-secondary btn-browse" data-target="pub-local" data-local-only="true" data-i18n="btn_procurar">Procurar...</button>
             </div>
           </div>
 
-          <div class="field-group">
-            <label for="pub-remoto">Destino Remoto SSH</label>
-            <div class="input-with-btn">
-              <input id="pub-remoto" type="text" placeholder="Ex: deploy@servidor:/opt/app/app.jar" required>
-              <button type="button" class="btn btn-secondary btn-browse" data-target="pub-remoto" data-mode="ssh">Explorar SSH</button>
+          <div class="field">
+            <label for="pub-remoto" data-i18n="pub_remoto_lbl">Destino Remoto SSH ou Caminho (se usar perfil)</label>
+            <div class="input-row">
+              <input type="text" id="pub-remoto" placeholder="deploy@servidor:/opt/app/app.jar" autocomplete="off" />
+              <button type="button" class="btn btn-secondary btn-browse" data-target="pub-remoto" data-mode="ssh" data-i18n="btn_procurar">Procurar...</button>
             </div>
           </div>
         </div>
 
-        <div class="advanced-grid">
-          <div class="field-group">
-            <label for="pub-ssh-chave">Chave SSH privada (opcional)</label>
-            <input id="pub-ssh-chave" type="text" placeholder="~/.ssh/id_ed25519">
+        <div class="grid-3">
+          <div class="field">
+            <label for="pub-ssh-senha" data-i18n="cmp_ssh_senha_lbl">Senha do Servidor SSH (sessão)</label>
+            <input type="password" id="pub-ssh-senha" placeholder="Digite a senha do servidor SSH..." autocomplete="off" />
           </div>
-          <div class="field-group small-split">
-            <div>
-              <label for="pub-ssh-porta">Porta SSH</label>
-              <input id="pub-ssh-porta" type="number" min="1" max="65535" placeholder="22">
+          <div class="field">
+            <label for="pub-ssh-chave" data-i18n="cmp_ssh_chave_lbl">Chave Privada SSH (opcional)</label>
+            <div class="input-row">
+              <input type="text" id="pub-ssh-chave" placeholder="~/.ssh/id_ed25519" autocomplete="off" />
+              <button type="button" class="btn btn-secondary btn-browse" data-target="pub-ssh-chave" data-local-only="true" data-i18n="btn_procurar">Procurar...</button>
             </div>
-            <div>
-              <label for="pub-ssh-senha">Senha SSH (apenas memória)</label>
-              <input id="pub-ssh-senha" type="password" autocomplete="off" placeholder="Opcional / Env">
-            </div>
+          </div>
+          <div class="field">
+            <label for="pub-ssh-porta" data-i18n="cmp_ssh_porta_lbl">Porta SSH (opcional)</label>
+            <input type="number" id="pub-ssh-porta" min="1" max="65535" placeholder="22" />
           </div>
         </div>
 
         <div class="checks-row">
-          <label class="check-item"><input id="pub-backup" type="checkbox" checked> Criar backup remoto com timestamp (.bak)</label>
-          <label class="check-item"><input id="pub-verify" type="checkbox" checked> Validar integridade SHA-256 pós-transferência</label>
+          <label class="check-lbl"><input type="checkbox" id="pub-backup" checked /> <span data-i18n="pub_backup_lbl">Criar backup remoto .bak antes de substituir</span></label>
+          <label class="check-lbl"><input type="checkbox" id="pub-verify" checked /> <span data-i18n="pub_verify_lbl">Validar SHA-256 pós-transferência (rollback automático em erro)</span></label>
+          <label class="check-lbl"><input type="checkbox" id="pub-ssh-estrito" /> <span data-i18n="cmp_ssh_estrito_lbl">SSH Estrito (exigir known_hosts)</span></label>
         </div>
 
         <div class="actions-row">
-          <button type="submit" id="btn-pub-preview" class="btn btn-primary">Revisar e Publicar...</button>
+          <button type="submit" id="btn-pub-preview" class="btn btn-primary" data-i18n="btn_pub_preview">Gerar Preview e Validar SHA-256</button>
+          <button type="button" id="btn-pub-reset" class="btn btn-ghost" data-i18n="btn_limpar">Limpar</button>
         </div>
       </form>
 
-      <div id="pub-progresso" class="card progress-card" hidden>
-        <div class="progress-head">
-          <strong id="pub-progresso-msg">Preparando envio...</strong>
+      <div id="pub-progresso" class="card" hidden>
+        <div class="progress-meta">
+          <span id="pub-progresso-msg">Iniciando...</span>
           <span id="pub-progresso-pct">0%</span>
         </div>
-        <div class="progress-track">
-          <div id="pub-progresso-bar" class="progress-fill"></div>
-        </div>
+        <div class="progress-track"><div id="pub-progresso-bar" class="progress-fill"></div></div>
       </div>
 
       <div id="pub-resultado" class="card" hidden></div>
     </section>
 
-    <!-- ABA 3: AUDITORIA -->
-    <section id="tab-auditoria" class="tab-panel" hidden>
-      <div class="card">
-        <div class="audit-toolbar">
-          <h2>Trilha de Auditoria (.auditoria.jsonl)</h2>
-          <div class="audit-filters">
-            <select id="aud-op">
-              <option value="">Todas as operações</option>
-              <option value="comparacao">Comparação</option>
-              <option value="diff_arquivo">Diff sob demanda</option>
-              <option value="deploy">Deploy / Publicar</option>
-            </select>
-            <select id="aud-status">
-              <option value="">Todos os status</option>
-              <option value="true">Sucesso</option>
-              <option value="false">Falha</option>
-            </select>
-            <input id="aud-busca" type="search" placeholder="Buscar pacote, host ou arquivo...">
-            <input id="aud-limite" type="number" min="1" max="500" value="100" title="Limite">
-            <button type="button" id="btn-aud-refresh" class="btn btn-secondary">Atualizar</button>
+    <!-- TAB 3: PERFIS SSH SEGUROS -->
+    <section id="tab-perfis" class="tab-panel" hidden>
+      <div class="section-head-compact">
+        <h2 data-i18n="perfis_titulo">Perfis de Servidor SSH</h2>
+        <p class="meta-line" data-i18n="perfis_subtitulo">
+          Cadastre seus servidores SSH uma única vez. Você pode digitar a senha do servidor (mantida só em memória nesta sessão, nunca salva em disco), usar chave privada ou variável de ambiente.
+        </p>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3 data-i18n="perfis_lista_titulo">Perfis Salvos</h3>
+          <div id="perfis-vazio" class="empty-state" data-i18n="perfis_vazio">Nenhum perfil SSH cadastrado ainda.</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nome</th>
+                  <th>Destino</th>
+                  <th>Credenciais / Segurança</th>
+                  <th>Ações</th>
+                </tr>
+              </thead>
+              <tbody id="perfis-tbody"></tbody>
+            </table>
           </div>
         </div>
 
-        <div class="table-scroll">
-          <table class="data-table">
+        <form id="form-perfil-ssh" class="card">
+          <h3 data-i18n="perfis_form_titulo">Cadastrar / Atualizar Perfil SSH</h3>
+          <div class="grid-2">
+            <div class="field">
+              <label for="perfil-nome">
+                <span data-i18n="perfil_nome_lbl">Nome do Perfil</span>
+                <span class="help-tip" data-i18n-title="perfil_nome_tip" title="Apelido curto sem espaços (ex.: prod-app) para reutilizar este servidor nas abas Comparador e Deploy.">?</span>
+              </label>
+              <input type="text" id="perfil-nome" placeholder="prod-app" required autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="perfil-host" data-i18n="perfil_host_lbl">Host / IP</label>
+              <input type="text" id="perfil-host" placeholder="app.empresa.internal" required autocomplete="off" />
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="perfil-usuario" data-i18n="perfil_usuario_lbl">Usuário SSH</label>
+              <input type="text" id="perfil-usuario" placeholder="deploy" required autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="perfil-porta" data-i18n="perfil_porta_lbl">Porta</label>
+              <input type="number" id="perfil-porta" min="1" max="65535" value="22" required />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="perfil-caminho" data-i18n="perfil_caminho_lbl">Pasta / Arquivo Remoto Padrão</label>
+            <input type="text" id="perfil-caminho" placeholder="/opt/app" autocomplete="off" />
+          </div>
+
+          <div class="field">
+            <label for="perfil-senha-sessao" data-i18n="perfil_senha_lbl">Senha do Servidor SSH (nesta sessão)</label>
+            <input type="password" id="perfil-senha-sessao" placeholder="Digite a senha do servidor SSH (opcional)" autocomplete="off" />
+            <div class="field-hint" data-i18n="perfil_senha_hint">Por segurança, a senha nunca é gravada em arquivo; fica só na memória enquanto a Web UI estiver aberta.</div>
+          </div>
+
+          <div class="field">
+            <label for="perfil-chave" data-i18n="perfil_chave_lbl">Chave Privada SSH (opcional)</label>
+            <div class="input-row">
+              <input type="text" id="perfil-chave" placeholder="~/.ssh/id_ed25519" autocomplete="off" />
+              <button type="button" class="btn btn-secondary btn-browse" data-target="perfil-chave" data-local-only="true" data-i18n="btn_procurar">Procurar...</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="perfil-descricao" data-i18n="perfil_desc_lbl">Descrição (opcional)</label>
+            <input type="text" id="perfil-descricao" placeholder="Servidor de produção" autocomplete="off" />
+          </div>
+
+          <details class="advanced-box">
+            <summary data-i18n="perfil_adv_summary">Opções avançadas (variável de ambiente e known_hosts)</summary>
+            <div class="advanced-grid">
+              <div class="field">
+                <label for="perfil-env-senha" data-i18n="perfil_env_lbl">Variável de Ambiente da Senha (opcional: SAFEPATCH_SSH_*)</label>
+                <input type="text" id="perfil-env-senha" placeholder="SAFEPATCH_SSH_PROD" autocomplete="off" />
+              </div>
+
+              <div class="checks-row">
+                <label class="check-lbl">
+                  <input type="checkbox" id="perfil-ssh-estrito" />
+                  <span data-i18n="perfil_estrito_lbl">Exigir host já cadastrado em ~/.ssh/known_hosts (StrictHostKeyChecking=yes)</span>
+                </label>
+              </div>
+            </div>
+          </details>
+
+          <div class="actions-row">
+            <button type="submit" id="btn-perfil-salvar" class="btn btn-primary" data-i18n="btn_perfil_salvar">Salvar Perfil SSH</button>
+            <button type="button" id="btn-perfil-limpar" class="btn btn-secondary" data-i18n="btn_perfil_limpar">Novo / Limpar</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- TAB 4: AUDITORIA -->
+    <section id="tab-auditoria" class="tab-panel" hidden>
+      <div class="card">
+        <div class="section-head-compact">
+          <h2 data-i18n="aud_titulo">Histórico Local de Auditoria</h2>
+          <p class="meta-line" data-i18n="aud_subtitulo">
+            Registro automático das comparações, diffs e deploys realizados neste computador (sem armazenar senhas ou credenciais).
+          </p>
+        </div>
+        <div class="nav-bar mb-md">
+          <select id="aud-op">
+            <option value="">Todas operações</option>
+            <option value="comparacao">comparacao</option>
+            <option value="deploy">deploy</option>
+            <option value="diff_arquivo">diff_arquivo</option>
+          </select>
+          <select id="aud-status">
+            <option value="">Todos status</option>
+            <option value="true">OK</option>
+            <option value="false">FALHA</option>
+          </select>
+          <input type="text" id="aud-busca" placeholder="Filtrar texto/caminho/host..." autocomplete="off" />
+          <input type="number" id="aud-limite" class="w-aud-limit" min="1" max="500" value="100" />
+          <button type="button" id="btn-aud-refresh" class="btn btn-primary" data-i18n="btn_atualizar">Atualizar</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
             <thead>
               <tr>
-                <th>Timestamp (UTC)</th>
+                <th>Timestamp</th>
                 <th>Operação</th>
                 <th>Status</th>
-                <th>Usuário / Máquina</th>
+                <th>Usuário</th>
                 <th>Resumo</th>
                 <th>Detalhes</th>
               </tr>
@@ -347,54 +600,73 @@
     </section>
   </main>
 
-  <!-- MODAL NAVEGADOR DUAL (LOCAL / SSH) -->
-  <div id="modal-navegador" class="modal-backdrop" hidden>
-    <div class="modal-card modal-wide">
+  <!-- MODAL NAVEGADOR LOCAL / SSH -->
+  <div id="modal-navegador" class="modal" hidden role="dialog" aria-modal="true">
+    <div class="modal-card">
       <div class="modal-head">
-        <h3>Selecionar Caminho (<span id="nav-alvo-label"></span>)</h3>
-        <button type="button" id="nav-fechar" class="btn btn-ghost">Fechar</button>
+        <h3><span data-i18n="nav_titulo">Selecionar Caminho</span>: <code id="nav-alvo-label">-</code></h3>
+        <button type="button" id="nav-fechar" class="btn btn-ghost btn-sm">×</button>
       </div>
 
-      <div class="nav-mode-switch">
-        <button type="button" id="nav-tab-local" class="chip active">Disco Local</button>
-        <button type="button" id="nav-tab-ssh" class="chip">Servidor Remoto SSH</button>
+      <div class="actions-row">
+        <button type="button" id="nav-tab-local" class="btn btn-ghost btn-sm active" data-i18n="nav_local">Sistema Local</button>
+        <button type="button" id="nav-tab-ssh" class="btn btn-ghost btn-sm" data-i18n="nav_ssh">Servidor SSH</button>
       </div>
 
-      <div id="nav-local-controls" class="nav-controls">
-        <div id="nav-unidades" class="units-row"></div>
-        <div class="input-with-btn">
-          <input id="nav-local-path" type="text" placeholder="Caminho do diretório local">
-          <button type="button" id="nav-local-ir" class="btn btn-secondary">Ir</button>
-          <button type="button" id="nav-local-subir" class="btn btn-ghost">Subir (..)</button>
-          <button type="button" id="nav-local-atualizar" class="btn btn-ghost" title="Recarregar do disco">Atualizar</button>
-          <button type="button" id="nav-local-escolher-pasta" class="btn btn-primary">Usar Pasta Atual</button>
+      <div id="nav-local-controls" class="nav-bar">
+        <select id="nav-unidades"></select>
+        <input type="text" id="nav-local-path" placeholder="/caminho/local" autocomplete="off" />
+        <button type="button" id="nav-local-ir" class="btn btn-secondary btn-sm" data-i18n="nav_ir">Ir</button>
+        <button type="button" id="nav-local-subir" class="btn btn-secondary btn-sm" data-i18n="nav_subir">Subir</button>
+        <button type="button" id="nav-local-atualizar" class="btn btn-secondary btn-sm" data-i18n="btn_atualizar">Atualizar</button>
+        <button type="button" id="nav-local-escolher-pasta" class="btn btn-primary btn-sm" data-i18n="nav_escolher_pasta">Selecionar Esta Pasta</button>
+      </div>
+
+      <div id="nav-ssh-controls" hidden>
+        <div class="grid-2">
+          <div class="field">
+            <label for="nav-ssh-perfil" data-i18n="nav_ssh_perfil_lbl">Perfil SSH salvo (opcional)</label>
+            <select id="nav-ssh-perfil">
+              <option value="" data-i18n="perfil_nenhum">-- Local / URI manual --</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="nav-ssh-uri" data-i18n="nav_ssh_uri_lbl">Servidor SSH ou Caminho Remoto</label>
+            <input type="text" id="nav-ssh-uri" placeholder="usuario@servidor:/opt/app (ou /opt/app com perfil)" autocomplete="off" />
+          </div>
         </div>
-      </div>
-
-      <div id="nav-ssh-controls" class="nav-controls" hidden>
-        <div class="input-with-btn">
-          <input id="nav-ssh-uri" type="text" placeholder="usuario@servidor:/opt/app">
-          <input id="nav-ssh-porta" type="number" min="1" max="65535" placeholder="22" class="w-80">
-          <input id="nav-ssh-chave" type="text" placeholder="Chave (opcional)" class="w-160">
-          <input id="nav-ssh-senha" type="password" autocomplete="off" placeholder="Senha (memória)" class="w-140">
-          <button type="button" id="nav-ssh-conectar" class="btn btn-primary">Listar</button>
-          <button type="button" id="nav-ssh-subir" class="btn btn-ghost">Subir (..)</button>
-          <button type="button" id="nav-ssh-atualizar" class="btn btn-ghost" title="Recarregar do servidor">Atualizar</button>
+        <div class="grid-3">
+          <div class="field">
+            <label for="nav-ssh-senha" data-i18n="nav_ssh_senha_lbl">Senha do Servidor SSH (sessão)</label>
+            <input type="password" id="nav-ssh-senha" placeholder="Digite a senha do servidor..." autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="nav-ssh-chave" data-i18n="nav_ssh_chave_lbl">Chave Privada SSH (opcional)</label>
+            <input type="text" id="nav-ssh-chave" placeholder="~/.ssh/id_ed25519" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="nav-ssh-porta" data-i18n="nav_ssh_porta_lbl">Porta</label>
+            <input type="number" id="nav-ssh-porta" min="1" max="65535" placeholder="22" />
+          </div>
         </div>
+        <div class="actions-row mb-xs">
+          <label class="check-lbl"><input type="checkbox" id="nav-ssh-estrito" /> <span data-i18n="cmp_ssh_estrito_lbl">SSH Estrito (exigir known_hosts)</span></label>
+          <button type="button" id="nav-ssh-conectar" class="btn btn-primary btn-sm" data-i18n="nav_conectar">Conectar</button>
+          <button type="button" id="nav-ssh-subir" class="btn btn-secondary btn-sm" data-i18n="nav_subir">Subir</button>
+          <button type="button" id="nav-ssh-atualizar" class="btn btn-secondary btn-sm" data-i18n="btn_atualizar">Atualizar</button>
+        </div>
+        <div id="nav-ssh-perfil-hint" class="field-hint" hidden></div>
       </div>
 
-      <div id="nav-status" class="nav-status-bar" hidden>
-        <span class="spinner" aria-hidden="true"></span>
-        <span id="nav-status-texto">Carregando...</span>
-      </div>
+      <div id="nav-status" class="muted-small" hidden><span id="nav-status-texto"></span></div>
 
-      <div class="table-scroll modal-list-box">
-        <table class="data-table">
+      <div class="modal-body">
+        <table>
           <thead>
             <tr>
               <th>Nome</th>
               <th>Tamanho</th>
-              <th>Tipo / Detalhes</th>
+              <th>Permissões / Modificado</th>
               <th>Ação</th>
             </tr>
           </thead>
@@ -404,24 +676,25 @@
     </div>
   </div>
 
-  <!-- MODAL CONFIRMAÇÃO DE DEPLOY -->
-  <div id="modal-deploy" class="modal-backdrop" hidden>
+  <!-- MODAL CONFIRMACAO DEPLOY -->
+  <div id="modal-deploy" class="modal" hidden role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>Confirmar Publicação Remota</h3>
-        <button type="button" id="deploy-cancelar" class="btn btn-ghost">Cancelar</button>
+        <h3 data-i18n="deploy_modal_titulo">Confirmar Publicação Remota</h3>
+        <button type="button" id="deploy-cancelar" class="btn btn-ghost btn-sm">×</button>
       </div>
-      <div id="deploy-preview-body" class="deploy-preview"></div>
+      <div id="deploy-preview-body" class="modal-body"></div>
       <div class="modal-foot">
-        <button type="button" id="deploy-cancelar-2" class="btn btn-ghost">Cancelar</button>
-        <button type="button" id="deploy-confirmar" class="btn btn-danger">Confirmar e Publicar via SSH</button>
+        <button type="button" id="deploy-cancelar-2" class="btn btn-secondary" data-i18n="deploy_cancelar">Cancelar</button>
+        <button type="button" id="deploy-confirmar" class="btn btn-primary" data-i18n="deploy_confirmar">Confirmar Publicação Segura</button>
       </div>
     </div>
   </div>
 
-  <!-- POPOVER GIT BLAME -->
-  <div id="blame-popover" class="blame-popover" hidden></div>
+  <div id="blame-popover" class="blame-popover" hidden role="dialog" aria-label="Detalhes do commit Git"></div>
 
+  <script src="/assets/i18n.js"></script>
+  <script src="/assets/arvore.js"></script>
   <script src="/assets/app.js"></script>
 </body>
 </html>

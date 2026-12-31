@@ -88,6 +88,15 @@ class TestExporters(unittest.TestCase):
         self.assertIn('class="btn-filtro', html)
         self.assertIn('data-tipo="adicionados"', html)
 
+        # Estética editorial alinhada à Web UI e GitHub Pages (100% offline, sem CDNs)
+        self.assertIn('data-theme="dark"', html)
+        self.assertIn('id="btn-tema-relatorio"', html)
+        self.assertIn('class="brand-mark"', html)
+        for token in ("#1a1b1f", "#eb9b38", "#f5f5f2", "#b86c0d", "#7ec699", "#e06c75"):
+            self.assertIn(token, html)
+        self.assertNotIn("https://fonts.", html)
+        self.assertNotIn("https://cdn.", html)
+
         with tempfile.TemporaryDirectory() as tmp_dir:
             caminho_arquivo = Path(tmp_dir) / "saida.html"
             exporter.exportar(relatorio_xss, caminho_arquivo)

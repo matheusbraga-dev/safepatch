@@ -3,7 +3,7 @@
 import hashlib
 import re
 import stat
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -13,6 +13,7 @@ from safepatch.infrastructure.remoto.transporte import (
     ItemRemotoInfo,
     ProtocoloTransporteSSH,
     montar_comando_sha256_remoto,
+    validar_chave_privada_local,
 )
 from safepatch.infrastructure.remoto.uri_ssh import InfoDestinoSSH
 
@@ -56,9 +57,7 @@ class TransporteParamiko(ProtocoloTransporteSSH):
         if destino.senha:
             kwargs["password"] = destino.senha
         if destino.chave_privada:
-            caminho_chave = Path(destino.chave_privada).expanduser().resolve()
-            if not caminho_chave.is_file():
-                raise TransferenciaRemotaError(f"Arquivo de chave privada não encontrado: {destino.chave_privada}")
+            caminho_chave = validar_chave_privada_local(destino.chave_privada)
             kwargs["key_filename"] = str(caminho_chave)
 
         try:
@@ -243,7 +242,7 @@ class TransporteParamiko(ProtocoloTransporteSSH):
                 eh_dir = stat.S_ISDIR(attr.st_mode) if attr.st_mode else False
                 caminho_completo = f"{caminho_base}/{nome}"
                 mtime_str = (
-                    datetime.fromtimestamp(attr.st_mtime, timezone.utc).isoformat()
+                    datetime.fromtimestamp(attr.st_mtime, UTC).isoformat()
                     if attr.st_mtime
                     else None
                 )

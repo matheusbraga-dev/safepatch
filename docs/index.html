@@ -86,7 +86,7 @@
         <div>
           <div class="hero-eyebrow mono-label">
             <span class="dot" aria-hidden="true"></span>
-            <span data-i18n="hero.eyebrow">v1.9.4 · zero dependências · MIT · Python &gt;=3.10</span>
+            <span data-i18n="hero.eyebrow">v1.10.0 · zero dependências · MIT · Python &gt;=3.11</span>
           </div>
 
           <h1>
@@ -177,7 +177,7 @@
             <div class="spec-cell-kicker mono-label" data-i18n="s01.c2.kicker">Núcleo Runtime</div>
             <h3 data-i18n="s01.c2.title">Zero Dependências</h3>
             <p data-i18n="s01.c2.desc">
-              Construído 100% com a biblioteca padrão do Python (&gt;=3.10 até 3.15). Transporte paramiko ([ssh]) e servidor mcp ([mcp]) são apenas extras opcionais.
+              Construído 100% com a biblioteca padrão do Python (&gt;=3.11 até 3.15). Transporte paramiko ([ssh]) e servidor mcp ([mcp]) são apenas extras opcionais.
             </p>
           </article>
 
@@ -219,7 +219,7 @@
             <span class="mono-label" data-i18n="s02.c2.kicker">02 / Bytecode Legível</span>
             <h3 data-i18n="s02.c2.title">Descompilação CFR em lote + normalização</h3>
             <p data-i18n="s02.c2.desc">
-              Descompila arquivos .class em paralelo com ThreadPoolExecutor e cache em memória por SHA-256 (com fallback javap), suprimindo ruídos sintéticos do CFR em records, anotações e upcasts.
+              Descompila arquivos .class em paralelo com ThreadPoolExecutor, cache em memória por SHA-256 e cache persistente em disco (~/.safepatch/cache_cfr/, com fallback javap), suprimindo ruídos sintéticos do CFR em records, anotações e upcasts.
             </p>
           </article>
 
@@ -235,7 +235,7 @@
             <span class="mono-label" data-i18n="s02.c4.kicker">04 / Impacto &amp; Contratos</span>
             <h3 data-i18n="s02.c4.title">Análise de risco Java O(n) e key-only</h3>
             <p data-i18n="s02.c4.desc">
-              Ativa por padrão salvo --sem-risco: classifica novos imports fora de java.* como CRÍTICO, detecta anotações DI, adições úteis e remoção/alteração de assinaturas public/protected, identifica bumps em BOOT-INF/lib/*.jar e audita chaves em .properties/.yml/.xml sem expor segredos.
+              Ativa por padrão salvo --sem-risco (inclusive sem JDK graças ao parser binário puro-Python para Java 17/21/25+ via --sem-cfr/fallback): classifica novos imports fora de java.* como CRÍTICO, detecta anotações DI, adições úteis e remoção/alteração de assinaturas public/protected, identifica bumps em BOOT-INF/lib/*.jar e audita chaves em .properties/.yml/.xml sem expor segredos.
             </p>
           </article>
         </div>
@@ -419,6 +419,7 @@
                 <button class="gen-pill" type="button" data-gen-scenario="pasta" data-i18n="gen.sc.pasta">Pasta compilada vs JAR</button>
                 <button class="gen-pill" type="button" data-gen-scenario="ide" data-i18n="gen.sc.ide">JAR vs IDE (.java)</button>
                 <button class="gen-pill" type="button" data-gen-scenario="ssh" data-i18n="gen.sc.ssh">Produção SSH vs IDE</button>
+                <button class="gen-pill" type="button" data-gen-scenario="perfil" data-i18n="gen.sc.perfil">Perfis SSH</button>
                 <button class="gen-pill" type="button" data-gen-scenario="remoto" data-i18n="gen.sc.remoto">Explorar SSH</button>
                 <button class="gen-pill" type="button" data-gen-scenario="deploy" data-i18n="gen.sc.deploy">Publicar SSH</button>
                 <button class="gen-pill" type="button" data-gen-scenario="cicd" data-i18n="gen.sc.cicd">Gate CI/CD</button>
@@ -461,6 +462,7 @@
                 <label class="gen-check"><input id="gen-opt-diff" type="checkbox" checked /> <span data-i18n="gen.opt.diff">Diff descompilado (--diff)</span></label>
                 <label class="gen-check"><input id="gen-opt-commits" type="checkbox" /> <span data-i18n="gen.opt.commits">Git Blame (--com-commits)</span></label>
                 <label class="gen-check"><input id="gen-opt-risk" type="checkbox" checked /> <span data-i18n="gen.opt.risk">Análise de Risco (padrão)</span></label>
+                <label class="gen-check"><input id="gen-opt-nocfr" type="checkbox" /> <span data-i18n="gen.opt.nocfr">Risco sem CFR (--sem-cfr)</span></label>
                 <label class="gen-check"><input id="gen-opt-ignore" type="checkbox" checked /> <span data-i18n="gen.opt.ignore">Ignorar META-INF/* (-i)</span></label>
                 <label class="gen-check"><input id="gen-opt-html" type="checkbox" checked /> <span data-i18n="gen.opt.html">Exportar HTML (--html)</span></label>
                 <label class="gen-check"><input id="gen-opt-md" type="checkbox" /> <span data-i18n="gen.opt.md">Exportar Markdown (--md)</span></label>
@@ -513,7 +515,7 @@
           </div>
           <h2 data-i18n="s05.title">Preview interativo da Web UI (<code>safepatch ui</code>) e do Relatório HTML offline.</h2>
           <p class="section-lead" data-i18n="s05.lead">
-            Navegue pelas abas dentro da janela abaixo para conhecer a interface local em 127.0.0.1 (Comparador, Publicar SSH, Auditoria) e o Painel Executivo do relatório HTML exportado.
+            Navegue pelas abas dentro da janela abaixo para conhecer a Web UI v2 em 127.0.0.1 (Comparador com árvore de pastas, ? Guia e Ambiente N/5, Publicar SSH, Perfis SSH seguros, Auditoria) e o Relatório HTML offline.
           </p>
         </div>
 
@@ -522,6 +524,7 @@
             <div class="wb-tabs" role="tablist" aria-label="Abas do preview da interface">
               <button class="wb-tab active" type="button" data-mockup-tab="comparador" data-i18n="ui.tab.cmp">Comparador (UI)</button>
               <button class="wb-tab" type="button" data-mockup-tab="publicar" data-i18n="ui.tab.pub">Publicar SSH (UI)</button>
+              <button class="wb-tab" type="button" data-mockup-tab="perfis" data-i18n="ui.tab.perfis">Perfis SSH (UI)</button>
               <button class="wb-tab" type="button" data-mockup-tab="auditoria" data-i18n="ui.tab.aud">Auditoria (.jsonl)</button>
               <button class="wb-tab" type="button" data-mockup-tab="html" data-i18n="ui.tab.html">Relatório HTML Offline</button>
             </div>
@@ -539,7 +542,7 @@
               </div>
               <div class="mockup-split">
                 <div class="mockup-panel">
-                  <span class="mono-label" style="display:block;margin-bottom:0.55rem;" data-i18n="ui.cmp.cache">Sessão em Cache · X-SafePatch-Token</span>
+                  <span class="mono-label" style="display:block;margin-bottom:0.55rem;" data-i18n="ui.cmp.cache">Árvore · Ambiente 5/5 · ? Guia</span>
                   <div class="mockup-item"><span>PrecoService.class</span><span class="signal-text" data-i18n="ui.cmp.st4v">CRÍTICO</span></div>
                   <div class="mockup-item"><span>UserDTO.class</span><span class="muted" data-i18n="ui.cmp.low">BAIXO</span></div>
                   <div class="mockup-item"><span>jackson-databind.jar</span><span class="signal-text">2.15→2.17</span></div>
@@ -547,8 +550,7 @@
                 <div class="mockup-panel">
                   <span class="mono-label" style="display:block;margin-bottom:0.45rem;" data-i18n="ui.cmp.lazy">Inspetor Lazy (--diff-arquivo + Blame)</span>
                   <p class="muted" style="margin:0 0 0.5rem;font-size:0.84rem;" data-i18n="ui.cmp.desc">
-                    Pacote SSH baixado uma única vez na sessão (<code>GerenciadorSessoesUI</code>, cache LRU de 5 sessões).
-                    Clicar em qualquer arquivo solicita apenas o diff + Git Blame correspondente.
+                    Após comparar, a ficha recolhe em barra única (Editar entrada / Limpar tudo preservando perfis SSH). Clicar em qualquer arquivo solicita apenas o diff + Git Blame correspondente.
                   </p>
                   <div class="mockup-popover">
                     <strong data-i18n="ui.cmp.pop.t">Popover Blame · b5cf612 (MR !482)</strong>
@@ -574,6 +576,18 @@
               </div>
             </div>
 
+            <!-- View 2b: Perfis SSH UI -->
+            <div class="mockup-view" id="mockup-perfis">
+              <div class="mockup-panel">
+                <span class="mono-label" style="display:block;margin-bottom:0.5rem;" data-i18n="ui.perfis.title">~/.safepatch/perfis_ssh.json (Zero senhas em disco)</span>
+                <p class="muted" style="margin:0 0 0.65rem;font-size:0.85rem;" data-i18n="ui.perfis.desc">
+                  Salve seus servidores SSH uma vez (chave, variável <code>SAFEPATCH_SSH_*</code> ou senha mantida só em RAM nesta sessão via <code>/api/perfis-ssh/senha-sessao</code>).
+                </p>
+                <div class="mockup-item"><span>prod-app · deploy@app.empresa.internal:22</span><span class="signal-text" data-i18n="ui.perfis.ram">Sessão RAM ativa</span></div>
+                <div class="mockup-item"><span>homolog-api · ops@hml.internal:2222</span><span class="muted">~/.ssh/id_ed25519</span></div>
+              </div>
+            </div>
+
             <!-- View 3: Auditoria UI -->
             <div class="mockup-view" id="mockup-auditoria">
               <div class="mockup-panel">
@@ -595,9 +609,10 @@
               <div class="mockup-panel">
                 <span class="mono-label" style="display:block;margin-bottom:0.45rem;" data-i18n="ui.html.frame">ExportadorHTML (--html relatorio.html)</span>
                 <p class="muted" style="margin:0;font-size:0.85rem;" data-i18n="ui.html.desc">
-                  Arquivo único 100% offline com Painel Executivo de Risco, filtros por severidade, tabela de dependências
-                  <code>BOOT-INF/lib/*.jar</code>, busca instantânea por classe, blocos de diff colapsáveis e coluna lateral
-                  estilo <em>Git Blame</em> agrupada por origem de adição, modificação e remoção.
+                  Arquivo único 100% offline no padrão editorial Graphite/Light (com emblema SVG e botão toggle Claro/Escuro),
+                  Painel Executivo de Risco, filtros por severidade, tabela de dependências <code>BOOT-INF/lib/*.jar</code>,
+                  busca instantânea por classe, blocos de diff colapsáveis e coluna lateral estilo <em>Git Blame</em>
+                  agrupada por origem de adição, modificação e remoção.
                 </p>
               </div>
             </div>
@@ -674,14 +689,14 @@
               <svg class="diagram-svg" viewBox="0 0 560 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagrama de camadas Clean Architecture do SafePatch">
                 <rect x="16" y="18" width="528" height="44" rx="4" fill="#22242a" stroke="#383b45" />
                 <text x="30" y="38" fill="#eb9b38" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">PRESENTATION</text>
-                <text x="155" y="38" fill="#f1f2f5" font-family="JetBrains Mono, monospace" font-size="10">cli.py · console.py · ui/ (127.0.0.1) · mcp_server.py</text>
+                <text x="155" y="38" fill="#f1f2f5" font-family="JetBrains Mono, monospace" font-size="10">cli_* · console.py · ui/ v2 (127.0.0.1) · mcp_server.py</text>
 
                 <line x1="280" y1="62" x2="280" y2="76" stroke="#9ca3b3" stroke-width="1.3" />
                 <polygon points="276,75 280,82 284,75" fill="#9ca3b3" />
 
                 <rect x="16" y="82" width="528" height="44" rx="4" fill="#22242a" stroke="#383b45" />
-                <text x="30" y="102" fill="#eb9b38" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">APPLICATION</text>
-                <text x="155" y="102" fill="#f1f2f5" font-family="JetBrains Mono, monospace" font-size="10">CompararPacotesCasoDeUso · PublicarPacote · DTOs</text>
+                <text x="30" y="102" fill="#eb9b38" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">APP + DI ROOT</text>
+                <text x="155" y="102" fill="#f1f2f5" font-family="JetBrains Mono, monospace" font-size="10">composicao.py · casos_comparacao · casos_remoto · DTOs</text>
 
                 <line x1="280" y1="126" x2="280" y2="140" stroke="#9ca3b3" stroke-width="1.3" />
                 <polygon points="276,139 280,146 284,139" fill="#9ca3b3" />
@@ -692,8 +707,8 @@
 
                 <line x1="280" y1="190" x2="280" y2="202" stroke="#eb9b38" stroke-width="1.3" stroke-dasharray="3 3" />
                 <rect x="16" y="202" width="528" height="36" rx="4" fill="#1a1b1f" stroke="#383b45" />
-                <text x="30" y="224" fill="#8bb8e8" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">INFRASTRUCTURE (I/O)</text>
-                <text x="190" y="224" fill="#9ca3b3" font-family="JetBrains Mono, monospace" font-size="10">leitores/ · cfr · git/ · risco/ · remoto/ · exportadores/</text>
+                <text x="30" y="224" fill="#8bb8e8" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">INFRASTRUCTURE</text>
+                <text x="155" y="224" fill="#9ca3b3" font-family="JetBrains Mono, monospace" font-size="10">bytecode/ · leitores/ · cfr · git/ · risco/ · remoto/</text>
               </svg>
             </div>
           </article>
@@ -717,9 +732,9 @@
             <span class="mono-label" data-i18n="sec.1.k">Credenciais &amp; Transporte</span>
             <h3 data-i18n="sec.1.t">Sigilo de segredos e SSH seguro</h3>
             <p data-i18n="sec.1.d">
-              <code>--senha-ssh</code>, <code>SAFEPATCH_SSH_PASSWORD</code> e strings <code>ssh://</code>,
-              <code>jdbc:*</code>, <code>redis://</code>, <code>amqp://</code> e <code>mongodb://</code> são
-              mascarados antes de logs e auditoria. Autenticação via <code>SSH_ASKPASS</code> sem senha em disco.
+              <code>--pedir-senha</code>, <code>SAFEPATCH_SSH_PASSWORD</code>, <code>--senha-ssh</code> e strings
+              <code>ssh://</code>/<code>jdbc:*</code> são mascarados antes de logs e auditoria. <code>~/.safepatch/perfis_ssh.json</code>
+              rejeita senhas em disco e na Web UI a senha fica apenas em RAM nesta sessão.
             </p>
           </article>
 
@@ -728,7 +743,8 @@
             <h3 data-i18n="sec.2.t">Anti-XXE, Zip Bomb e escrita atômica</h3>
             <p data-i18n="sec.2.d">
               Entradas compactadas bloqueiam path traversal, symlinks e arquivos acima do limite de 50 MB em streaming;
-              parser XML rejeita <code>DOCTYPE</code>/<code>ENTITY</code>; gravações usam <code>escrever_arquivo_atomico</code>.
+              parser XML rejeita <code>DOCTYPE</code>/<code>ENTITY</code>; cache CFR e gravações usam <code>escrever_arquivo_atomico</code>
+              com permissões <code>0o700</code>/<code>0o600</code> anti-symlink.
             </p>
           </article>
 
@@ -746,7 +762,7 @@
           <div>
             <h3 data-i18n="s07.cta.title">Explore a referência completa da CLI, ferramentas MCP e releases.</h3>
             <p data-i18n="s07.cta.desc">
-              Acesse os 11 capítulos da documentação técnica com busca instantânea ou confira o histórico completo da v1.0.0 à v1.9.4.
+              Acesse os 11 capítulos da documentação técnica com busca instantânea ou confira o histórico completo da v1.0.0 à v1.10.0.
             </p>
           </div>
           <div class="final-cta-actions">
@@ -761,7 +777,7 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>SafePatch v1.9.4</strong> · <span data-i18n="footer.created">Criado por</span>
+        <strong>SafePatch v1.10.0</strong> · <span data-i18n="footer.created">Criado por</span>
         <a class="signal-text" href="https://matheusbraga.dev" target="_blank" rel="noopener noreferrer">Matheus Braga</a>
         · <span data-i18n="footer.license">Licença MIT</span>
       </div>
@@ -792,7 +808,7 @@
       <div id="cmdk-results" class="cmdk-results"></div>
       <div class="cmdk-foot">
         <span data-i18n="cmdk.hint">↑↓ navegar · Enter abrir · Esc fechar</span>
-        <span>SafePatch v1.9.4</span>
+        <span>SafePatch v1.10.0</span>
       </div>
     </div>
   </div>

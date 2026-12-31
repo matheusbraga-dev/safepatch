@@ -8,19 +8,47 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from safepatch.application._provedores_padrao import criar_motor_diff_padrao
+from safepatch.application.casos_exportacao import ExportarRelatorioCasoDeUso
 from safepatch.domain.excecoes import ArquivoNaoEncontradoError, PacoteInvalidoError
 from safepatch.domain.modelos import RelatorioComparacao
+from safepatch.domain.protocolos import ProtocoloDiferenciador
 from safepatch.infrastructure.diff.motor_diff import (
-    MotorDiff,
     chamar_diferenciador_diff_adicionado,
     chamar_diferenciador_diff_modificado,
     chamar_diferenciador_diff_removido,
 )
-from safepatch.infrastructure.exportadores.exportador_html import ExportadorHTML
-from safepatch.infrastructure.exportadores.exportador_json import ExportadorJSON
-from safepatch.infrastructure.exportadores.exportador_markdown import ExportadorMarkdown
-from safepatch.infrastructure.remoto.resolvedor_ssh import ResolvedorCaminhoRemoto
-from safepatch.shared.sanitizacao import mascarar_uri_ssh
+from safepatch.shared.sanitizacao import mascarar_uri_ssh, sanitizar_url_http
+
+
+def _sanitizar_caminho_origem(valor: Optional[str]) -> Optional[str]:
+    """Remove caracteres de controle de caminho_origem mantendo separador POSIX."""
+    if not valor:
+        return None
+    limpo = "".join(ch for ch in str(valor) if ord(ch) >= 32 and ord(ch) != 127).strip()
+    return limpo or None
+
+
+def _sanitizar_commit_dict(dados: Dict[str, Any]) -> Dict[str, Any]:
+    """Reaplica sanitização de URLs HTTP/HTTPS em metadados de commit para a UI."""
+    copia = dict(dados)
+    if copia.get("url_commit"):
+        copia["url_commit"] = sanitizar_url_http(str(copia["url_commit"])) or None
+    if copia.get("url_mr"):
+        copia["url_mr"] = sanitizar_url_http(str(copia["url_mr"])) or None
+    return copia
+
+
+def _sanitizar_rastreabilidade_dict(dados: Dict[str, Any]) -> Dict[str, Any]:
+    """Reaplica sanitização de URLs externas no dicionário de rastreabilidade por linha."""
+    copia = dict(dados)
+    commits_map = copia.get("commits")
+    if isinstance(commits_map, dict):
+        copia["commits"] = {
+            k: _sanitizar_commit_dict(v) if isinstance(v, dict) else v
+            for k, v in commits_map.items()
+        }
+    return copia
 
 
 @dataclass
@@ -34,7 +62,7 @@ class SessaoComparacao:
     rotulo_base: str
     rotulo_alvo: str
     incluir_rastreabilidade_linhas: bool = True
-    resolvedor: Optional[ResolvedorCaminhoRemoto] = None
+    resolvedor: Optional[Any] = None
     diffs_cache: "OrderedDict[str, Dict[str, Any]]" = field(default_factory=OrderedDict)
     lock: threading.Lock = field(default_factory=threading.Lock)
     limpa: bool = False
@@ -51,15 +79,21 @@ class SessaoComparacao:
 class GerenciadorSessoesUI:
     """Armazena sessões recentes com política LRU e limpeza automática de temporários."""
 
-    def __init__(self, max_sessoes: int = 5):
+    def __init__(
+        self,
+        max_sessoes: int = 5,
+        diferenciador: Optional[ProtocoloDiferenciador] = None,
+        caso_exportacao: Optional[ExportarRelatorioCasoDeUso] = None,
+    ):
         self.max_sessoes = max(1, max_sessoes)
         self._sessoes: "OrderedDict[str, SessaoComparacao]" = OrderedDict()
-        self._resolvedores_em_voo: set = set()
+        self._resolvedores_em_voo: set[Any] = set()
         self._encerrado = False
         self._lock = threading.Lock()
-        self._motor_diff = MotorDiff()
+        self._motor_diff: Any = diferenciador or criar_motor_diff_padrao()
+        self._caso_exportacao = caso_exportacao
 
-    def registrar_resolvedor_em_voo(self, resolvedor: ResolvedorCaminhoRemoto) -> bool:
+    def registrar_resolvedor_em_voo(self, resolvedor: Any) -> bool:
         """Registra resolvedor enquanto uma tarefa SSH está em execução (retorna False se já encerrado)."""
         with self._lock:
             if self._encerrado:
@@ -67,7 +101,7 @@ class GerenciadorSessoesUI:
             self._resolvedores_em_voo.add(resolvedor)
             return True
 
-    def desregistrar_resolvedor_em_voo(self, resolvedor: ResolvedorCaminhoRemoto) -> None:
+    def desregistrar_resolvedor_em_voo(self, resolvedor: Any) -> None:
         with self._lock:
             self._resolvedores_em_voo.discard(resolvedor)
 
@@ -124,7 +158,7 @@ class GerenciadorSessoesUI:
         def _anexar_extras(item: Dict[str, Any], caminho: str) -> Dict[str, Any]:
             commits_arq = rel.commits_por_arquivo.get(caminho)
             if commits_arq:
-                item["commits"] = [c.to_dict() for c in commits_arq]
+                item["commits"] = [_sanitizar_commit_dict(c.to_dict()) for c in commits_arq]
             if rel.risco is not None:
                 achados_arq = rel.risco.achados_do_arquivo(caminho)
                 if achados_arq:
@@ -148,7 +182,7 @@ class GerenciadorSessoesUI:
                     "tamanho_bytes": m.alvo.tamanho_bytes,
                     "tamanho_formatado": m.alvo.tamanho_formatado,
                     "hash_sha256": m.alvo.hash_sha256,
-                    "caminho_origem": m.alvo.caminho_origem,
+                    "caminho_origem": _sanitizar_caminho_origem(m.alvo.caminho_origem),
                 },
                 "delta_bytes": m.delta_bytes,
                 "delta_formatado": m.delta_formatado,
@@ -164,7 +198,7 @@ class GerenciadorSessoesUI:
                     "tamanho_bytes": a.tamanho_bytes,
                     "tamanho_formatado": a.tamanho_formatado,
                     "hash_sha256": a.hash_sha256,
-                    "caminho_origem": a.caminho_origem,
+                    "caminho_origem": _sanitizar_caminho_origem(a.caminho_origem),
                 },
                 a.caminho,
             )
@@ -179,7 +213,7 @@ class GerenciadorSessoesUI:
                     "tamanho_bytes": r.tamanho_bytes,
                     "tamanho_formatado": r.tamanho_formatado,
                     "hash_sha256": r.hash_sha256,
-                    "caminho_origem": r.caminho_origem,
+                    "caminho_origem": _sanitizar_caminho_origem(r.caminho_origem),
                 },
                 r.caminho,
             )
@@ -252,6 +286,16 @@ class GerenciadorSessoesUI:
                     f"Arquivo '{caminho_norm}' não encontrado na comparação da sessão."
                 )
 
+            caminho_origem_efetivo: Optional[str] = None
+            if item_mod is not None:
+                caminho_origem_efetivo = _sanitizar_caminho_origem(
+                    item_mod.alvo.caminho_origem or item_mod.base.caminho_origem
+                )
+            elif item_add is not None:
+                caminho_origem_efetivo = _sanitizar_caminho_origem(item_add.caminho_origem)
+            elif item_rem is not None:
+                caminho_origem_efetivo = _sanitizar_caminho_origem(item_rem.caminho_origem)
+
             if status == "inalterado":
                 linhas: List[str] = []
             else:
@@ -300,11 +344,15 @@ class GerenciadorSessoesUI:
                 "diff": "".join(linhas),
                 "linhas": linhas,
             }
+            if caminho_origem_efetivo:
+                resultado["caminho_origem"] = caminho_origem_efetivo
             if sessao.incluir_rastreabilidade_linhas and caminho_norm in rel.rastreabilidade_por_arquivo:
-                resultado["rastreabilidade"] = rel.rastreabilidade_por_arquivo[caminho_norm].to_dict()
+                resultado["rastreabilidade"] = _sanitizar_rastreabilidade_dict(
+                    rel.rastreabilidade_por_arquivo[caminho_norm].to_dict()
+                )
             commits_arq = rel.commits_por_arquivo.get(caminho_norm)
             if commits_arq:
-                resultado["commits"] = [c.to_dict() for c in commits_arq]
+                resultado["commits"] = [_sanitizar_commit_dict(c.to_dict()) for c in commits_arq]
             if rel.risco is not None:
                 achados_arq = rel.risco.achados_do_arquivo(caminho_norm)
                 if achados_arq:
@@ -325,43 +373,25 @@ class GerenciadorSessoesUI:
         if sessao is None:
             raise ArquivoNaoEncontradoError(f"Sessão '{session_id}' não encontrada ou expirada.")
 
-        fmt = (formato or "").strip().lower()
         with sessao.lock:
             if sessao.limpa:
                 raise ArquivoNaoEncontradoError(f"Sessão '{session_id}' encerrada.")
-            rel = sessao.relatorio
-
-            if fmt == "html":
-                conteudo = ExportadorHTML(diferenciador=self._motor_diff).para_html(
-                    rel,
-                    incluir_diff=True,
-                    caminho_base=sessao.caminho_base_resolvido,
-                    caminho_alvo=sessao.caminho_alvo_resolvido,
-                    incluir_rastreabilidade_linhas=sessao.incluir_rastreabilidade_linhas,
+            caso_exp = (
+                self._caso_exportacao
+                if (
+                    self._caso_exportacao is not None
+                    and getattr(self._caso_exportacao, "diferenciador", None) is self._motor_diff
                 )
-                return conteudo.encode("utf-8"), "text/html; charset=utf-8", "safepatch-relatorio.html"
-
-            if fmt == "json":
-                conteudo = ExportadorJSON(diferenciador=self._motor_diff).para_json(
-                    rel,
-                    incluir_diff=True,
-                    caminho_base=sessao.caminho_base_resolvido,
-                    caminho_alvo=sessao.caminho_alvo_resolvido,
-                    incluir_rastreabilidade_linhas=sessao.incluir_rastreabilidade_linhas,
-                )
-                return conteudo.encode("utf-8"), "application/json; charset=utf-8", "safepatch-relatorio.json"
-
-            if fmt in ("md", "markdown"):
-                conteudo = ExportadorMarkdown(diferenciador=self._motor_diff).para_markdown(
-                    rel,
-                    incluir_diff=True,
-                    caminho_base=sessao.caminho_base_resolvido,
-                    caminho_alvo=sessao.caminho_alvo_resolvido,
-                    incluir_commits_por_linha=sessao.incluir_rastreabilidade_linhas,
-                )
-                return conteudo.encode("utf-8"), "text/markdown; charset=utf-8", "safepatch-relatorio.md"
-
-        raise PacoteInvalidoError(f"Formato de exportação inválido: '{formato}'. Use html, json ou markdown.")
+                else ExportarRelatorioCasoDeUso(diferenciador=self._motor_diff)
+            )
+            return caso_exp.executar(
+                relatorio=sessao.relatorio,
+                formato=formato,
+                incluir_diff=True,
+                caminho_base=sessao.caminho_base_resolvido,
+                caminho_alvo=sessao.caminho_alvo_resolvido,
+                incluir_rastreabilidade_linhas=sessao.incluir_rastreabilidade_linhas,
+            )
 
 
 @dataclass

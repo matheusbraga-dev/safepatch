@@ -1,37 +1,13 @@
 """Helpers seguros para resolução de caminhos em diretórios e leitura limitada de entradas ZIP."""
 
+import os
 import stat
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import IO, Any, Optional, Sequence, cast
+from typing import IO, Optional, Sequence
 
 from safepatch.domain.excecoes import LimiteTamanhoExcedidoError
-
-
-class _ArquivoSpoolCompativel:
-    """Adapter que garante métodos IOBase ausentes em SpooledTemporaryFile no Python 3.10."""
-
-    def __init__(self, spool: Any) -> None:
-        self._spool = spool
-
-    def seekable(self) -> bool:
-        return True
-
-    def readable(self) -> bool:
-        return True
-
-    def writable(self) -> bool:
-        return True
-
-    def __getattr__(self, nome: str) -> Any:
-        return getattr(self._spool, nome)
-
-    def __enter__(self) -> "_ArquivoSpoolCompativel":
-        return self
-
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        self._spool.close()
 
 
 def caminho_dentro_da_raiz(raiz: Path, candidato: Path) -> bool:
@@ -149,9 +125,48 @@ def ler_entrada_zip_para_spool(
                     raise LimiteTamanhoExcedidoError(caminho_logico, total_lido, tamanho_maximo)
                 spool.write(bloco)
         spool.seek(0)
-        if not hasattr(spool, "seekable"):
-            return cast(IO[bytes], _ArquivoSpoolCompativel(spool))
         return spool
     except Exception:
         spool.close()
         raise
+
+
+def ler_arquivo_local_limitado(
+    caminho: Path,
+    tamanho_maximo: int,
+    tamanho_bloco: int = 65536,
+    caminho_logico: Optional[str] = None,
+) -> Optional[bytes]:
+    """Lê arquivo local em blocos respeitando teto de tamanho e rejeitando symlinks (anti-TOCTOU)."""
+    rotulo = caminho_logico or caminho.name
+    try:
+        st_pre = os.lstat(caminho)
+        if stat.S_ISLNK(st_pre.st_mode) or not stat.S_ISREG(st_pre.st_mode):
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(str(caminho), flags)
+    except OSError:
+        return None
+
+    try:
+        with os.fdopen(fd, "rb") as fp:
+            st_fd = os.fstat(fp.fileno())
+            if not stat.S_ISREG(st_fd.st_mode):
+                return None
+            if st_fd.st_size > tamanho_maximo:
+                raise LimiteTamanhoExcedidoError(rotulo, st_fd.st_size, tamanho_maximo)
+            pedacos = []
+            total_lido = 0
+            while True:
+                bloco = fp.read(tamanho_bloco)
+                if not bloco:
+                    break
+                total_lido += len(bloco)
+                if total_lido > tamanho_maximo:
+                    raise LimiteTamanhoExcedidoError(rotulo, total_lido, tamanho_maximo)
+                pedacos.append(bloco)
+            return b"".join(pedacos)
+    except LimiteTamanhoExcedidoError:
+        raise
+    except OSError:
+        return None

@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from safepatch.config.configuracoes import CONFIGURACOES_PADRAO, ConfiguracoesSafePatch
-from safepatch.domain.excecoes import LimiteTamanhoExcedidoError
-from safepatch.domain.protocolos import ProtocoloDescompilador
+from safepatch.domain.protocolos import ProtocoloCacheDescompilacao, ProtocoloDescompilador
 from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import (
     caminho_dentro_da_raiz,
+    ler_arquivo_local_limitado,
     ler_entrada_zip_segura,
     validar_caminho_interno_zip,
 )
@@ -40,11 +40,14 @@ class DescompiladorCFR(ProtocoloDescompilador):
         java_cmd: Optional[str] = None,
         javap_cmd: Optional[str] = None,
         configuracoes: ConfiguracoesSafePatch = CONFIGURACOES_PADRAO,
+        cache_disco: Optional[ProtocoloCacheDescompilacao] = None,
     ):
         self.configuracoes = configuracoes
         self.java_cmd = java_cmd or shutil.which("java")
         self.javap_cmd = javap_cmd or shutil.which("javap")
         self._caminho_cfr = self._resolver_caminho_cfr(caminho_cfr_jar)
+        self.cache_disco = cache_disco
+        self._sha256_cfr_jar: Optional[str] = None
         # Cache apenas em memória para a execução atual (indexado por SHA-256 dos bytes, LRU limitado)
         self._cache_memoria: "OrderedDict[str, List[str]]" = OrderedDict()
         self._lock = threading.Lock()
@@ -52,8 +55,19 @@ class DescompiladorCFR(ProtocoloDescompilador):
     def _resolver_caminho_cfr(self, caminho_fornecido: Optional[CaminhoPath]) -> Optional[Path]:
         """Localiza o jar do CFR de forma determinística no pacote ou diretório do usuário."""
         if caminho_fornecido:
-            p = Path(caminho_fornecido).resolve()
+            p_raw = Path(caminho_fornecido).expanduser()
+            if p_raw.is_symlink():
+                return None
+            p = p_raw.resolve()
+            if p.is_symlink():
+                return None
             if p.is_file():
+                if os.name == "posix":
+                    try:
+                        if (p.stat().st_mode & 0o022) != 0:
+                            return None
+                    except OSError:
+                        return None
                 return p
 
         # 1. Local padrão do pacote instalado (src/safepatch/bin/cfr.jar)
@@ -114,14 +128,16 @@ class DescompiladorCFR(ProtocoloDescompilador):
             or not arquivo_alvo.is_file()
         ):
             return None
-        tamanho = arquivo_alvo.stat().st_size
-        if tamanho > self.configuracoes.tamanho_maximo_descompactado:
-            raise LimiteTamanhoExcedidoError(
-                caminho_interno,
-                tamanho,
-                self.configuracoes.tamanho_maximo_descompactado,
-            )
-        return arquivo_alvo.read_bytes()
+        limite_bytecode = min(
+            self.configuracoes.tamanho_maximo_descompactado,
+            self.configuracoes.max_bytes_classfile_leitor,
+        )
+        return ler_arquivo_local_limitado(
+            arquivo_alvo,
+            limite_bytecode,
+            self.configuracoes.tamanho_bloco,
+            caminho_logico=caminho_interno,
+        )
 
     def _ler_bytecode(self, caminho_pacote: CaminhoPath, caminho_interno: str) -> Optional[bytes]:
         caminho_pacote_path = Path(caminho_pacote).resolve()
@@ -148,19 +164,64 @@ class DescompiladorCFR(ProtocoloDescompilador):
             texto = bruto[:_MAX_BYTES_SAIDA_CFR].decode("utf-8", errors="ignore")
         return [linha + "\n" for linha in texto.splitlines()]
 
+    def _obter_sha256_cfr_jar(self) -> Optional[str]:
+        if self._sha256_cfr_jar is not None:
+            return self._sha256_cfr_jar or None
+        if not self._caminho_cfr:
+            return None
+        try:
+            with self._caminho_cfr.open("rb") as fp:
+                digest = hashlib.file_digest(fp, "sha256").hexdigest()
+            self._sha256_cfr_jar = digest
+            return digest
+        except OSError:
+            self._sha256_cfr_jar = ""
+            return None
+
+    def _montar_chave_disco(self, sha256_bytes: str) -> Optional[str]:
+        if self.cache_disco is None or not self._caminho_cfr or not self.java_cmd:
+            return None
+        sha_jar = self._obter_sha256_cfr_jar()
+        if not sha_jar:
+            return None
+        return f"cfr|v1|{sha_jar}|silent=true,comments=false,showversion=false|{sha256_bytes}"
+
+    def _obter_do_cache_completo(self, sha256_bytes: str) -> Optional[List[str]]:
+        em_memoria = self._obter_do_cache(sha256_bytes)
+        if em_memoria is not None:
+            return em_memoria
+        chave_disco = self._montar_chave_disco(sha256_bytes)
+        if chave_disco is not None and self.cache_disco is not None:
+            em_disco = self.cache_disco.obter(chave_disco)
+            if em_disco is not None:
+                self._salvar_no_cache(sha256_bytes, em_disco)
+                return list(em_disco)
+        return None
+
+    def _salvar_no_cache_disco(self, sha256_bytes: str, linhas: List[str]) -> None:
+        chave_disco = self._montar_chave_disco(sha256_bytes)
+        if chave_disco is not None and self.cache_disco is not None:
+            self.cache_disco.salvar(chave_disco, linhas)
+
     def _descompilar_bytes_unitario(
         self,
         dados_bytecode: bytes,
         sha256_bytes: Optional[str] = None,
         tentar_cfr: bool = True,
     ) -> Optional[List[str]]:
-        """Descompila bytes de um .class usando cache em memória, CFR e fallback javap."""
+        """Descompila bytes de um .class usando cache em memória, cache CFR em disco e fallback javap."""
         chave_sha = sha256_bytes or hashlib.sha256(dados_bytecode).hexdigest()
         em_cache = self._obter_do_cache(chave_sha)
         if em_cache is not None:
             return em_cache
 
+        if tentar_cfr:
+            em_disco = self._obter_do_cache_completo(chave_sha)
+            if em_disco is not None:
+                return em_disco
+
         linhas_resultado: Optional[List[str]] = None
+        origem_cfr = False
         with tempfile.TemporaryDirectory() as tmp_dir:
             temp_class = Path(tmp_dir) / "Target.class"
             temp_class.write_bytes(dados_bytecode)
@@ -187,10 +248,11 @@ class DescompiladorCFR(ProtocoloDescompilador):
                     )
                     if res.returncode == 0:
                         linhas_resultado = self._converter_saida_cfr_em_linhas(res.stdout)
+                        origem_cfr = linhas_resultado is not None
                 except (subprocess.TimeoutExpired, OSError):
                     pass
 
-            # 2. Fallback: javap estruturado
+            # 2. Fallback: javap estruturado (nunca gravado no cache em disco do CFR)
             if linhas_resultado is None and self.javap_cmd:
                 try:
                     res = subprocess.run(
@@ -204,6 +266,8 @@ class DescompiladorCFR(ProtocoloDescompilador):
 
         if linhas_resultado is not None:
             self._salvar_no_cache(chave_sha, linhas_resultado)
+            if origem_cfr:
+                self._salvar_no_cache_disco(chave_sha, linhas_resultado)
             return list(linhas_resultado)
         return None
 
@@ -282,6 +346,7 @@ class DescompiladorCFR(ProtocoloDescompilador):
                                     linhas = self._converter_saida_cfr_em_linhas(texto)
                                     if linhas is not None:
                                         self._salvar_no_cache(sha, linhas)
+                                        self._salvar_no_cache_disco(sha, linhas)
                                         resultados_sha[sha] = list(linhas)
                     except subprocess.TimeoutExpired:
                         lote_expirou = True
@@ -344,7 +409,7 @@ class DescompiladorCFR(ProtocoloDescompilador):
                     continue
                 sha = hashlib.sha256(dados).hexdigest()
                 mapa_caminho_sha[cam] = sha
-                em_cache = self._obter_do_cache(sha)
+                em_cache = self._obter_do_cache_completo(sha)
                 if em_cache is not None:
                     resultado[cam] = em_cache
                 elif sha not in pendentes_por_sha:
@@ -371,7 +436,7 @@ class DescompiladorCFR(ProtocoloDescompilador):
                             continue
                         sha = hashlib.sha256(dados).hexdigest()
                         mapa_caminho_sha[cam] = sha
-                        em_cache = self._obter_do_cache(sha)
+                        em_cache = self._obter_do_cache_completo(sha)
                         if em_cache is not None:
                             resultado[cam] = em_cache
                         elif sha not in pendentes_por_sha:

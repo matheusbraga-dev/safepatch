@@ -1,31 +1,136 @@
 """Modelos de dados imutáveis do domínio SafePatch."""
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Dict, List, Optional, Tuple
 from safepatch.shared.formatacao import formatar_bytes, formatar_delta
 
+
+class NivelRisco(StrEnum):
+    """Níveis canônicos de severidade de risco do domínio SafePatch."""
+
+    NENHUM = "nenhum"
+    BAIXO = "baixo"
+    MEDIO = "medio"
+    ALTO = "alto"
+    CRITICO = "critico"
+
+
+class StatusArquivo(StrEnum):
+    """Status canônicos de comparação entre arquivos."""
+
+    ADICIONADO = "adicionado"
+    MODIFICADO = "modificado"
+    REMOVIDO = "removido"
+    INALTERADO = "inalterado"
+
+
 NIVEIS_RISCO_ORDEM: Dict[str, int] = {
-    "nenhum": 0,
-    "baixo": 1,
-    "medio": 2,
-    "alto": 3,
-    "critico": 4,
+    NivelRisco.NENHUM: 0,
+    NivelRisco.BAIXO: 1,
+    NivelRisco.MEDIO: 2,
+    NivelRisco.ALTO: 3,
+    NivelRisco.CRITICO: 4,
 }
 
 _ALIASES_NIVEL_RISCO: Dict[str, str] = {
-    "nenhum": "nenhum",
-    "none": "nenhum",
-    "baixo": "baixo",
-    "low": "baixo",
-    "medio": "medio",
-    "médio": "medio",
-    "medium": "medio",
-    "alto": "alto",
-    "high": "alto",
-    "critico": "critico",
-    "crítico": "critico",
-    "critical": "critico",
+    "nenhum": NivelRisco.NENHUM,
+    "none": NivelRisco.NENHUM,
+    "baixo": NivelRisco.BAIXO,
+    "low": NivelRisco.BAIXO,
+    "medio": NivelRisco.MEDIO,
+    "médio": NivelRisco.MEDIO,
+    "medium": NivelRisco.MEDIO,
+    "alto": NivelRisco.ALTO,
+    "high": NivelRisco.ALTO,
+    "critico": NivelRisco.CRITICO,
+    "crítico": NivelRisco.CRITICO,
+    "critical": NivelRisco.CRITICO,
 }
+
+
+@dataclass(frozen=True)
+class MembroJavaInfo:
+    """Representa um método, construtor ou campo público/protegido de uma classe Java."""
+
+    chave: str
+    especie: str  # "metodo", "construtor", "campo"
+    visibilidade: str  # "public" | "protected"
+    nome: str
+    assinatura_exibicao: str
+    tipo_retorno: str = ""
+
+
+@dataclass(frozen=True)
+class ContratoJava:
+    """Contrato público/protegido extraído de um tipo Java."""
+
+    nome_tipo: str = ""
+    especie_tipo: str = "class"
+    visibilidade: str = "package"
+    superclasse: str = ""
+    interfaces: Tuple[str, ...] = ()
+    membros: Dict[str, MembroJavaInfo] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ResumoBytecodeJava:
+    """Metadados estruturais extraídos diretamente de um classfile Java binário."""
+
+    contrato: ContratoJava
+    anotacoes: Tuple[str, ...] = ()
+    referencias_classes: Tuple[str, ...] = ()
+    referencias_externas: Tuple[str, ...] = ()
+    referencias_stdlib: Tuple[str, ...] = ()
+    contagem_metodos: int = 0
+    contagem_campos: int = 0
+    tamanho_codigo_bytes: int = 0
+    versao_major: int = 0
+
+
+@dataclass(frozen=True)
+class PerfilSSH:
+    """Perfil de conexão SSH persistido sem credenciais em texto plano."""
+
+    nome: str
+    host: str
+    usuario: Optional[str] = None
+    porta: int = 22
+    chave_ssh: Optional[str] = None
+    caminho_padrao: Optional[str] = None
+    ssh_estrito: bool = True
+    env_senha: Optional[str] = None
+    descricao: Optional[str] = None
+
+    @property
+    def uri_base(self) -> str:
+        """Monta URI SSH limpa apontando para o host e diretório padrão configurados."""
+        user_part = f"{self.usuario}@" if self.usuario else ""
+        port_part = f":{self.porta}" if self.porta != 22 else ""
+        caminho = (self.caminho_padrao or "/").strip() or "/"
+        if not caminho.startswith("/"):
+            caminho = f"/{caminho}"
+        return f"ssh://{user_part}{self.host}{port_part}{caminho}"
+
+    def to_dict_seguro(self) -> Dict[str, object]:
+        """Serializa o perfil sem jamais incluir segredos ou valores de ambiente."""
+        dados: Dict[str, object] = {
+            "nome": self.nome,
+            "host": self.host,
+            "porta": self.porta,
+            "ssh_estrito": self.ssh_estrito,
+        }
+        if self.usuario:
+            dados["usuario"] = self.usuario
+        if self.chave_ssh:
+            dados["chave_ssh"] = self.chave_ssh
+        if self.caminho_padrao:
+            dados["caminho_padrao"] = self.caminho_padrao
+        if self.env_senha:
+            dados["env_senha"] = self.env_senha
+        if self.descricao:
+            dados["descricao"] = self.descricao
+        return dados
 
 
 def normalizar_nivel_risco(nivel: Optional[str]) -> Optional[str]:

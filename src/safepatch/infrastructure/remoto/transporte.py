@@ -1,13 +1,35 @@
 """Contrato e protocolo para motores de transporte SSH."""
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import shlex
+import stat
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
+from safepatch.domain.excecoes import TransferenciaRemotaError
 from safepatch.infrastructure.remoto.uri_ssh import InfoDestinoSSH
 
 # Callback de progresso: (bytes_transferidos, total_bytes)
 CallbackProgressoBytes = Callable[[int, int], None]
+
+
+def validar_chave_privada_local(chave_privada: str) -> Path:
+    """Valida caminho de chave SSH privada rejeitando symlinks, arquivos não regulares e dono divergente."""
+    caminho_raw = Path(chave_privada).expanduser()
+    if caminho_raw.is_symlink():
+        raise TransferenciaRemotaError("Arquivo de chave privada SSH não pode ser um link simbólico.")
+    caminho_res = caminho_raw.resolve()
+    if not caminho_res.is_file():
+        raise TransferenciaRemotaError(f"Arquivo de chave privada não encontrado: {chave_privada}")
+    try:
+        st = os.lstat(caminho_res)
+    except OSError as err:
+        raise TransferenciaRemotaError(f"Chave privada SSH inacessível: {err}") from err
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise TransferenciaRemotaError("Arquivo de chave privada SSH inválido.")
+    if os.name == "posix" and hasattr(os, "getuid") and st.st_uid != os.getuid():
+        raise TransferenciaRemotaError("Arquivo de chave privada SSH pertence a outro usuário.")
+    return caminho_res
 
 
 def montar_comando_sha256_remoto(caminho_remoto: str) -> str:

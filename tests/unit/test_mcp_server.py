@@ -296,6 +296,82 @@ class TestInicializacaoServidorMCP(unittest.TestCase):
                 },
             )
 
+    def test_mcp_paridade_caminho_origem_inalterados_diff_e_validacao_limites(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            base = root / "v1.jar"
+            alvo = root / "src_repo"
+            mod_dir = alvo / "modulo-custom" / "com" / "acme"
+            mod_dir.mkdir(parents=True)
+            (mod_dir / "Novo.java").write_text("package com.acme;\npublic class Novo {}\n", encoding="utf-8")
+            (mod_dir / "Igual.java").write_text("package com.acme;\npublic class Igual {}\n", encoding="utf-8")
+            (mod_dir / "AlvoMod.java").write_text("package com.acme;\npublic class AlvoMod { int v = 2; }\n", encoding="utf-8")
+
+            (mod_dir / "Igual.java").unlink()
+
+            import zipfile
+            with zipfile.ZipFile(base, "w") as zf:
+                zf.writestr("com/acme/AlvoMod.class", "BYTECODE_V1")
+                zf.writestr("com/acme/Antigo.class", "BYTECODE_ANTIGO")
+
+            with patch(
+                "safepatch.infrastructure.descompilador.executor_cfr.DescompiladorCFR.descompilar",
+                return_value=["package com.acme;\n", "public class AlvoMod { int v = 1; }\n"],
+            ):
+                res = mcp_server.executar_comparar_pacotes(
+                    caminho_base=str(base),
+                    caminho_alvo=str(alvo),
+                    incluir_diff=True,
+                    desativar_auditoria=True,
+                )
+            self.assertEqual(res["adicionados"][0]["caminho_origem"], "modulo-custom/com/acme/Novo.java")
+            self.assertIn("caminho_origem", res["removidos"][0])
+            mod_java = next(m for m in res["modificados"] if m["caminho"] == "com/acme/AlvoMod.class")
+            self.assertIn("+public class AlvoMod", mod_java["diff"])
+
+            jar_i1 = criar_jar_temporario({"a.txt": "1", "igual.txt": "ok"})
+            jar_i2 = criar_jar_temporario({"a.txt": "2", "igual.txt": "ok"})
+            res_inalt = mcp_server.executar_comparar_pacotes(
+                caminho_base=str(jar_i1),
+                caminho_alvo=str(jar_i2),
+                incluir_inalterados=True,
+                desativar_auditoria=True,
+            )
+            self.assertEqual([i["caminho"] for i in res_inalt["inalterados"]], ["igual.txt"])
+
+            # obter_diff_arquivo propaga mapa_origens para RastrearCommitsCasoDeUso
+            from safepatch.domain.modelos import CommitGitInfo
+            with patch(
+                "safepatch.infrastructure.git.rastreador_git.RastreadorGit.obter_commits_arquivos",
+                return_value={"com/acme/AlvoMod.class": [CommitGitInfo("111aaaa", "Dev", "2026-12-30", "fix")]},
+            ) as mock_git:
+                res_diff = mcp_server.executar_obter_diff_arquivo(
+                    caminho_base=str(base),
+                    caminho_alvo=str(alvo),
+                    caminho_interno="com/acme/AlvoMod.class",
+                    incluir_commits=True,
+                    desativar_auditoria=True,
+                )
+                self.assertEqual(res_diff["caminho_origem"], "modulo-custom/com/acme/AlvoMod.java")
+                self.assertEqual(
+                    mock_git.call_args.kwargs["mapa_origens"],
+                    {"com/acme/AlvoMod.class": "modulo-custom/com/acme/AlvoMod.java"},
+                )
+
+            # Rejeita path traversal, ':', prefixo '-', >500 caminhos e diff >4 MB
+            for ruim in ("../segredo.java", "/etc/passwd", "C:file.txt", "-flag.java", "CON.java", "a\n.java"):
+                with self.assertRaises(ValueError):
+                    mcp_server.executar_rastrear_commits(caminhos=[ruim])
+            with self.assertRaises(ValueError):
+                mcp_server.executar_rastrear_commits(caminhos=["A.java"], mapa_origens={"A.java": "../fora.java"})
+            with self.assertRaises(ValueError):
+                mcp_server.executar_rastrear_commits(caminhos=[f"F{i}.java" for i in range(501)])
+            with self.assertRaises(ValueError):
+                mcp_server.executar_rastrear_commits(
+                    caminhos=["A.java"],
+                    diffs_por_arquivo={"A.java": "X" * (mcp_server.MAX_BYTES_DIFF_MCP + 10)},
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

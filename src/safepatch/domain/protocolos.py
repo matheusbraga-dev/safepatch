@@ -1,16 +1,57 @@
 """Protocolos (interfaces estruturais) do domínio SafePatch."""
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Protocol, Sequence, Union
+from typing import Any, Dict, List, NotRequired, Optional, Protocol, Self, Sequence, TypedDict, Union
 from safepatch.domain.modelos import (
     ArquivoInfo,
     CommitGitInfo,
+    PerfilSSH,
     RastreabilidadeArquivo,
     RelatorioComparacao,
+    ResumoBytecodeJava,
     ResumoRiscoPacote,
 )
 
 CaminhoPath = Union[str, Path]
+
+
+class EventoProgressoDict(TypedDict):
+    """Contrato tipado para eventos de progresso emitidos em streaming NDJSON/SSE."""
+
+    evento: str
+    etapa: str
+    percentual: float
+    mensagem: str
+    detalhe: NotRequired[str]
+
+
+class PerfilSSHPublicoDict(TypedDict):
+    """Contrato público de perfil SSH exibido em CLI e Web UI (nunca inclui senhas)."""
+
+    nome: str
+    host: str
+    porta: int
+    ssh_estrito: bool
+    usuario: NotRequired[str]
+    chave_ssh: NotRequired[str]
+    caminho_padrao: NotRequired[str]
+    env_senha: NotRequired[str]
+    env_definida: NotRequired[bool]
+    descricao: NotRequired[str]
+
+
+class DiffArquivoResultadoDict(TypedDict):
+    """Contrato tipado de retorno para consulta de diff individual de arquivo."""
+
+    caminho: str
+    status: str
+    diff: str
+    linhas: List[str]
+    caminho_origem: NotRequired[Optional[str]]
+    caminho_origem_base: NotRequired[Optional[str]]
+    caminho_origem_alvo: NotRequired[Optional[str]]
+    caminho_interno_base: NotRequired[Optional[str]]
+    caminho_interno_alvo: NotRequired[Optional[str]]
 
 
 class ProtocoloLeitor(Protocol):
@@ -112,7 +153,7 @@ class ProtocoloAuditoria(Protocol):
 class ProtocoloResolvedorRemoto(Protocol):
     """Contrato para resolução, listagem e publicação segura de pacotes remotos."""
 
-    def __enter__(self) -> "ProtocoloResolvedorRemoto":
+    def __enter__(self) -> Self:
         ...
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
@@ -170,8 +211,64 @@ class ProtocoloRastreadorGit(Protocol):
         rastreabilidade_saida: Optional[Dict[str, RastreabilidadeArquivo]] = None,
         url_repo: Optional[str] = None,
         incluir_linhas: bool = False,
+        raiz_confinada: Optional[CaminhoPath] = None,
     ) -> Dict[str, List[CommitGitInfo]]:
         """Retorna os últimos commits associados a cada caminho e opcionalmente rastreia linha a linha."""
+        ...
+
+
+class ProtocoloCacheDescompilacao(Protocol):
+    """Contrato para armazenamento persistente ou distribuído de código descompilado."""
+
+    def obter(self, chave: str) -> Optional[List[str]]:
+        """Recupera linhas descompiladas associadas à chave composta ou None em cache miss."""
+        ...
+
+    def salvar(self, chave: str, linhas: Sequence[str]) -> None:
+        """Grava linhas descompiladas de forma segura e tolerante a falhas."""
+        ...
+
+
+class ProtocoloLeitorBytecodeJava(Protocol):
+    """Contrato para extração de metadados estruturais a partir de bytecode .class."""
+
+    def extrair_de_bytes(self, dados: bytes, caminho_logico: str = "") -> Optional[ResumoBytecodeJava]:
+        """Analisa bytecode binário Java retornando resumo estrutural ou None se inválido."""
+        ...
+
+
+class ProtocoloRepositorioPerfisSSH(Protocol):
+    """Contrato para persistência e recuperação segura de perfis de conexão SSH."""
+
+    def listar(self) -> List[PerfilSSH]:
+        """Lista todos os perfis SSH cadastrados."""
+        ...
+
+    def obter(self, nome: str) -> Optional[PerfilSSH]:
+        """Obtém um perfil SSH pelo nome ou None se inexistente."""
+        ...
+
+    def salvar(self, perfil: PerfilSSH) -> PerfilSSH:
+        """Valida e persiste um perfil SSH sem armazenar senhas em texto plano."""
+        ...
+
+    def remover(self, nome: str) -> bool:
+        """Remove o perfil informado e retorna True caso existisse."""
+        ...
+
+
+class ProtocoloRenderizadorRelatorio(Protocol):
+    """Contrato para renderizadores capazes de gerar conteúdo textual do relatório em memória."""
+
+    def renderizar_texto(
+        self,
+        relatorio: RelatorioComparacao,
+        incluir_diff: bool = False,
+        caminho_base: Optional[CaminhoPath] = None,
+        caminho_alvo: Optional[CaminhoPath] = None,
+        incluir_rastreabilidade_linhas: bool = False,
+    ) -> str:
+        """Gera a representação textual/HTML completa do relatório."""
         ...
 
 

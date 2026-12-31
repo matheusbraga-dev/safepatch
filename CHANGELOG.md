@@ -7,6 +7,34 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [1.10.0] - 2026-12-31
+
+### Adicionado
+- **Parser Binário Híbrido para Bytecode Java 17/21/25 (`infrastructure/bytecode/`, `--sem-cfr`)**:
+  - Implementado `LeitorClassFile` (`ClassFileInfo`, `leitor_classfile.py`) e `LeitorBytecodeJava` / `converter_classfile_para_resumo` (`adaptador_contrato.py`) em Python puro (zero dependências), com suporte a `record`, `sealed`/`PermittedSubclasses`, generics `Signature`, filtro de métodos sintéticos/accessors implícitos e limites anti-DoS de Constant Pool/MUTF-8/surrogates.
+  - Atua automaticamente como fallback resiliente quando CFR/Java estiver ausente ou desativado via `--sem-cfr` (`--no-cfr`), mantendo integralmente as regras e severidades da análise de risco (`v1.9.3`).
+- **Cache Persistente Atômico do CFR em Disco (`infrastructure/descompilador/cache_cfr_disco.py`)**:
+  - Cache em `~/.safepatch/cache_cfr/` indexado por SHA-256 + identidade da versão CFR, com teto global de `5.000` entradas / `256 MB` e `2,5 MB` por entrada (além do cache LRU de `256` entradas em memória no `DescompiladorCFR`), validação de integridade, permissões `0o700`/`0o600`, checagem anti-symlink/dono em POSIX, suporte a `SAFEPATCH_SEM_CACHE_CFR` e rejeição de `cfr.jar` explícito via symlink em `_resolver_caminho_cfr`.
+- **Perfis SSH Seguros (`~/.safepatch/perfis_ssh.json`)**:
+  - Adicionados modelo `PerfilSSH`, repositório `RepositorioPerfisSSH` (`infrastructure/remoto/repositorio_perfis_ssh.py`), caso de uso `GerenciarPerfisSSHCasoDeUso`, subcomando `safepatch perfil <listar|adicionar|remover>` (`profile <list|add|remove>`), flags `--perfil` (`--profile`), `--perfil-base` (`--profile-base`), `--perfil-alvo` (`--profile-alvo`) e `--pedir-senha` (`--ask-password`, prompt oculto via `getpass`), e rotas API `/api/perfis-ssh/{listar,salvar,senha-sessao,remover}`.
+  - Armazena em disco apenas metadados (`host`, `usuario`, `porta`, `chave_ssh`, `caminho_padrao`, `ssh_estrito`) e nome opcional de variável `SAFEPATCH_SSH_*` (`env_senha`), rejeitando senhas em texto puro, injeções e symlinks; na Web UI, senhas digitadas ficam apenas em memória nesta sessão (`/api/perfis-ssh/senha-sessao`), além de aplicar `--ui-raiz` sobre `chave_ssh`.
+- **Web UI v2 Editorial, Guia para Iniciantes & ExportadorHTML Alinhado (`presentation/ui/assets/`, `infrastructure/exportadores/`, `shared/i18n.py`)**:
+  - Nova SPA modular com `i18n.js` e `arvore.js` (zero `innerHTML`/`insertAdjacentHTML` dinâmico): estética editorial Monochrome Graphite (`#1a1b1f` / `#eb9b38`) e Editorial Paper Light (`#f5f5f2` / `#b86c0d`) alinhada ao GitHub Pages com emblema SVG, alternância bilíngue PT-BR/EN-US (`--idioma`/`--lang` e `safepatch_ui_lang`), popover compacto de ambiente (`Ambiente N/5`), **guia rápido em 3 passos (`? Guia`) e tooltips `?` para iniciantes**, recolhimento automático pós-comparação (`Editar entrada`), botões `Limpar tudo`/`Limpar` preservando perfis SSH e senhas em sessão, árvore agrupada por pastas + lista plana, aba de Perfis SSH com campo de senha em sessão, bloco SSH visível no Comparador + botões dedicados Local/SSH, navegador SSH com normalização de caminho para perfis, opção `--sem-cfr`, preview CLI recolhível seguro e remoção completa de estilos inline (conformidade estrita com CSP `style-src 'self'`).
+  - `ExportadorHTML` (`html_estilos.py`, `html_script.py`, `exportador_html.py`) alinhado à mesma paleta editorial Graphite/Light do site oficial e da Web UI com emblema SVG no cabeçalho e botão toggle `Claro`/`Escuro` 100% offline.
+- **Paridade de Origem no MCP (`presentation/mcp_server.py`)**:
+  - `comparar_pacotes` passou a expor `caminho_origem` em `adicionados`/`removidos` (além de `modificados`), além das opções `incluir_inalterados` e `incluir_diff` (com limites de proteção MCP `MAX_CAMINHOS_MCP=500`, `MAX_BYTES_DIFF_MCP=4MB`, `MAX_BYTES_DIFF_RESPOSTA_MCP=256KB`); `obter_diff_arquivo` e `rastrear_commits` propagam `mapa_origens` de forma consistente.
+
+### Alterado
+- **Modernização para Python `>=3.11` (`3.11`–`3.15`)**:
+  - Encerrado o suporte ao Python 3.10 (EOL) em `pyproject.toml`, `.github/workflows/ci.yml` e documentação; adoção de APIs nativas modernas da biblioteca padrão (`tomllib`, `enum.StrEnum`, `datetime.now(timezone.utc)`, `hashlib.file_digest` no `DescompiladorCFR` e streaming HTTP, `typing.Self`).
+- **Modularização & Alinhamento Clean Architecture**:
+  - Extraída raiz de composição `src/safepatch/composicao.py` (`ContextoComposicao`); divididos `application/` (`casos_comparacao.py`, `casos_git.py`, `casos_remoto.py`, `casos_auditoria.py`, `casos_exportacao.py`, `casos_local.py`, `_provedores_padrao.py`), `infrastructure/git/` (`cliente_git.py`, `correlator_blame.py`, `provedor_remoto_git.py`), `infrastructure/risco/` (`classificadores_arquivo.py`, `analisador_java_risco.py`), `infrastructure/exportadores/` (`html_estilos.py`, `html_secoes.py`, `html_script.py`), `presentation/cli_parser.py` & `cli_comandos.py`, e `presentation/ui/seguranca_http.py` & `rotas_api.py`, preservando todas as facades retrocompatíveis e `Protocolo*`.
+- **Hardening Git & Testes**:
+  - `_executar_git` endurecido com `--literal-pathspecs`, `-c core.quotePath=false` e `-c core.pager=`; validação de `objects/info/alternates` (<= 64 KB), confinamento anti-symlink no working tree e caminhos com `validar_caminho_origem_repo`.
+  - Suíte ampliada de 237 para **266 testes** aprovados (`python -m unittest discover tests -v`), além de validação `ruff check src tests` e `mypy src/safepatch`.
+
+---
+
 ## [1.9.4] - 2026-12-31
 
 ### Segurança & Hardening

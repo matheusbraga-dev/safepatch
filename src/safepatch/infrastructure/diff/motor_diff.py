@@ -12,6 +12,7 @@ from safepatch.domain.protocolos import ProtocoloDescompilador, ProtocoloDiferen
 from safepatch.infrastructure.descompilador.executor_cfr import DescompiladorCFR
 from safepatch.infrastructure.sistema_arquivos.seguranca_caminhos import (
     caminho_dentro_da_raiz,
+    ler_arquivo_local_limitado,
     ler_entrada_zip_segura,
     validar_caminho_interno_zip,
 )
@@ -243,14 +244,15 @@ class MotorDiff(ProtocoloDiferenciador):
                 )
                 if not arquivo_alvo or arquivo_alvo.is_symlink() or not arquivo_alvo.is_file():
                     return None
-                tamanho = arquivo_alvo.stat().st_size
-                if tamanho > self.configuracoes.tamanho_maximo_descompactado:
-                    raise LimiteTamanhoExcedidoError(
-                        caminho_interno,
-                        tamanho,
-                        self.configuracoes.tamanho_maximo_descompactado,
-                    )
-                raw_bytes = arquivo_alvo.read_bytes()
+                lido_local = ler_arquivo_local_limitado(
+                    arquivo_alvo,
+                    self.configuracoes.tamanho_maximo_descompactado,
+                    self.configuracoes.tamanho_bloco,
+                    caminho_logico=caminho_interno,
+                )
+                if lido_local is None:
+                    return None
+                raw_bytes = lido_local
             else:
                 with zipfile.ZipFile(caminho_pacote_path, "r") as zf:
                     lido_zip = ler_entrada_zip_segura(

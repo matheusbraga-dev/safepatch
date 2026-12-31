@@ -1161,6 +1161,591 @@ vm.runInContext(uiCode, sandbox);
                 ("com/acme/Demo.class", "BOOT-INF/classes/com/acme/Demo.class", None, None, "custom_src/Demo.java"),
             )
 
+    def test_web_ui_v2_assets_tomllib_e_node_vm_contratos(self):
+        import shutil
+        import subprocess
+        import tomllib
+
+        root = Path(__file__).resolve().parents[2]
+        assets_dir = root / "src" / "safepatch" / "presentation" / "ui" / "assets"
+
+        # Todos assets da Web UI v2 devem estar planos em assets/ (glob non-recursive) e sem innerHTML
+        subdirs = [p for p in assets_dir.iterdir() if p.is_dir()]
+        self.assertEqual(subdirs, [])
+        for nome_asset in ("index.html", "app.css", "i18n.js", "arvore.js", "app.js"):
+            arq = assets_dir / nome_asset
+            self.assertTrue(arq.is_file(), f"Asset ausente: {nome_asset}")
+            txt = arq.read_text(encoding="utf-8")
+            self.assertNotIn("innerHTML", txt)
+            self.assertNotIn("insertAdjacentHTML", txt)
+
+        # pyproject.toml validado via tomllib nativo Python 3.11+
+        pyproj = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(pyproj["project"]["requires-python"], ">=3.11")
+        self.assertEqual(pyproj["project"]["dependencies"], [])
+        self.assertIn("presentation/ui/assets/*", pyproj["tool"]["setuptools"]["package-data"]["safepatch"])
+
+        # Endpoints GET /assets/i18n.js e /assets/arvore.js servidos com 200 e nosniff
+        srv = criar_servidor_ui(porta=0)
+        srv.iniciar_em_thread()
+        try:
+            base_url = srv.url.rstrip("/")
+            for rota_js in ("/assets/i18n.js", "/assets/arvore.js"):
+                with urllib.request.urlopen(base_url + rota_js, timeout=5) as resp_js:
+                    self.assertEqual(resp_js.status, 200)
+                    self.assertEqual(resp_js.headers.get("X-Content-Type-Options"), "nosniff")
+        finally:
+            srv.encerrar()
+
+        html_ui = (root / "src" / "safepatch" / "presentation" / "ui" / "assets" / "index.html").read_text(encoding="utf-8")
+        for marcador in (
+            'id="cmp-ssh-box"',
+            'id="cmp-ssh-senha"',
+            'id="cmp-usar-ssh"',
+            'id="perfil-senha-sessao"',
+            'id="nav-ssh-senha"',
+            'id="pub-ssh-senha"',
+            'data-mode="ssh"',
+        ):
+            self.assertIn(marcador, html_ui)
+
+        node_bin = shutil.which("node")
+        if node_bin:
+            script_v2 = r"""
+const fs = require('fs');
+const vm = require('vm');
+const i18nCode = fs.readFileSync('src/safepatch/presentation/ui/assets/i18n.js', 'utf8');
+const arvoreCode = fs.readFileSync('src/safepatch/presentation/ui/assets/arvore.js', 'utf8');
+const appCode = fs.readFileSync('src/safepatch/presentation/ui/assets/app.js', 'utf8');
+
+function mkEl(id) {
+  const attrs = {}, listeners = {}, children = [];
+  return {
+    id, value: '', checked: false, disabled: false, hidden: false, textContent: '',
+    style: {}, children,
+    classList: {
+      _set: new Set(),
+      add(c){ this._set.add(c); },
+      remove(c){ this._set.delete(c); },
+      toggle(c, f){ if (f === undefined) { if (this._set.has(c)) { this._set.delete(c); return false; } this._set.add(c); return true; } if (f) this._set.add(c); else this._set.delete(c); return Boolean(f); },
+      contains(c){ return this._set.has(c); }
+    },
+    setAttribute(k, v){ attrs[k] = String(v); },
+    getAttribute(k){ return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+    addEventListener(ev, fn){ (listeners[ev] = listeners[ev] || []).push(fn); },
+    dispatch(ev){ (listeners[ev] || []).forEach(fn => fn({ preventDefault(){}, stopPropagation(){} })); },
+    appendChild(c){ children.push(c); return c; },
+    replaceChildren(...c){ children.length = 0; children.push(...c); },
+    querySelectorAll(){ return []; },
+  };
+}
+
+const storage = new Map();
+const els = {};
+const getEl = (id) => (els[id] = els[id] || mkEl(id));
+const btnLang = getEl('btn-lang');
+const btnTheme = getEl('btn-theme');
+const cliCopy = getEl('cli-copy-btn');
+const psBtn = getEl('cli-shell-ps'); psBtn.setAttribute('data-cli-shell', 'ps');
+const bashBtn = getEl('cli-shell-bash'); bashBtn.setAttribute('data-cli-shell', 'bash');
+
+const sandbox = {
+  window: { addEventListener(){} },
+  navigator: {}, URL, TextDecoder, AbortController,
+  localStorage: {
+    getItem(k){ return storage.has(k) ? storage.get(k) : null; },
+    setItem(k, v){ storage.set(k, String(v)); },
+  },
+  fetch: async () => ({ ok: true, json: async () => ({ status: 'sucesso', perfis: [] }) }),
+  document: {
+    body: mkEl('body'),
+    documentElement: mkEl('html'),
+    getElementById: getEl,
+    createElement: (t) => mkEl(t),
+    createTextNode: (t) => ({ textContent: t }),
+    createDocumentFragment: () => mkEl('frag'),
+    querySelector: (sel) => (sel === 'meta[name="safepatch-token"]' ? { getAttribute: () => 'tok' } : null),
+    querySelectorAll: (sel) => {
+      if (sel === '[data-cli-shell]') return [bashBtn, psBtn];
+      return [];
+    },
+    addEventListener(){},
+  },
+  setTimeout, clearTimeout,
+};
+sandbox.window.localStorage = sandbox.localStorage;
+vm.createContext(sandbox);
+vm.runInContext(i18nCode, sandbox);
+vm.runInContext(arvoreCode, sandbox);
+vm.runInContext(appCode, sandbox);
+
+// 1. i18n seguro contra prototype lookup e allowlist estrita de localStorage
+const { traduzir, lerPreferencia, salvarPreferencia } = sandbox.window.SafePatchI18n;
+if (typeof traduzir('pt', 'constructor') !== 'string' || traduzir('pt', 'constructor') !== 'constructor') {
+  throw new Error('i18n prototype leak!');
+}
+if (salvarPreferencia('chave_arbitraria', 'x') !== false) throw new Error('localStorage allowlist failed');
+if (lerPreferencia('safepatch_ui_theme', 'dark') !== 'dark') throw new Error('default theme failed');
+
+// 2. Arvore agrupada colapsando diretórios de filho único
+const arvore = sandbox.window.SafePatchArvore.construirArvoreArquivos([
+  { caminho: 'com/acme/service/UserService.class', status: 'modificado', risco: { nivel: 'alto' } },
+  { caminho: 'com/acme/service/OrderService.class', status: 'adicionado', risco: { nivel: 'baixo' } },
+]);
+const pastaRaiz = Array.from(arvore.pastas.values())[0];
+if (pastaRaiz.nome !== 'com/acme/service' || pastaRaiz.total !== 2 || pastaRaiz.riscoMax !== 'alto') {
+  throw new Error('Tree compact/risk fail: ' + JSON.stringify({ nome: pastaRaiz.nome, total: pastaRaiz.total, riscoMax: pastaRaiz.riscoMax }));
+}
+
+// 3. CLI Preview retira senha de URI SSH, usa --perfil-base, --sem-cfr, alterna PowerShell/Bash e idioma
+getEl('cmp-base').value = 'ssh://deploy:SegredoTotal@srv:2222/opt/v1.jar';
+getEl('cmp-alvo').value = '-alvo.jar';
+getEl('cmp-perfil-base').value = 'prod-perfil';
+getEl('cmp-sem-cfr').checked = true;
+getEl('cmp-filter');
+getEl('cmp-filtros').value = '-*Test*';
+psBtn.dispatch('click');
+btnLang.dispatch('click');
+const previewCmd = cliCopy.getAttribute('data-copy') || '';
+if (previewCmd.includes('SegredoTotal')) throw new Error('Password leaked in CLI preview: ' + previewCmd);
+if (!previewCmd.includes('--perfil-base') || !previewCmd.includes('--sem-cfr') || !previewCmd.includes('--idioma en-US')) {
+  throw new Error('Expected flags missing in CLI preview: ' + previewCmd);
+}
+if (!previewCmd.includes('--filtro=-*Test*') || !previewCmd.includes(" -- ")) {
+  throw new Error('Expected safe flag/end-of-opts quoting: ' + previewCmd);
+}
+
+// 4. Selecionar perfil normaliza URI SSH para caminho remoto e revela cmp-ssh-box
+getEl('cmp-perfil-base').dispatch('change');
+if (getEl('cmp-base').value !== '/opt/v1.jar') {
+  throw new Error('Expected URI stripped to remote path on profile change, got: ' + getEl('cmp-base').value);
+}
+if (getEl('cmp-ssh-box').hidden !== false || getEl('cmp-usar-ssh').checked !== true) {
+  throw new Error('Expected SSH box revealed automatically when profile selected');
+}
+"""
+            proc_v2 = subprocess.run([node_bin, "-e", script_v2], cwd=str(root), capture_output=True, text=True)
+            self.assertEqual(proc_v2.returncode, 0, proc_v2.stderr or proc_v2.stdout)
+
+    def test_web_ui_editorial_paleta_popover_e_reset(self):
+        import shutil
+        import subprocess
+
+        root = Path(__file__).resolve().parents[2]
+        assets_dir = root / "src" / "safepatch" / "presentation" / "ui" / "assets"
+        html = (assets_dir / "index.html").read_text(encoding="utf-8")
+        css = (assets_dir / "app.css").read_text(encoding="utf-8")
+        i18n_js = (assets_dir / "i18n.js").read_text(encoding="utf-8")
+        app_js = (assets_dir / "app.js").read_text(encoding="utf-8")
+
+        # Paleta editorial alinhada ao GitHub Pages (100% offline)
+        for token in ("#1a1b1f", "#eb9b38", "#f5f5f2", "#b86c0d", "#7ec699", "#e06c75"):
+            self.assertIn(token, css)
+        for cls_css in (
+            "[hidden]",
+            ".mono-btn.active",
+            ".env-wrap",
+            ".env-popover",
+            ".collapsed-bar",
+            ".cli-preview-details",
+            ".section-head-compact",
+            ".guide-card",
+            ".guide-grid",
+            ".help-tip",
+        ):
+            self.assertIn(cls_css, css)
+        self.assertNotIn("http://", css)
+        self.assertNotIn("https://", css)
+
+        # Estrutura enxuta, SVG da marca, popover, guia rápido e botões de reset no HTML
+        for marker in (
+            'class="brand-mark"',
+            'class="brand-wordmark"',
+            'id="btn-guide-toggle"',
+            'id="onboarding-card"',
+            'id="btn-guide-close"',
+            'class="help-tip"',
+            'id="env-summary-btn"',
+            'id="env-popover"',
+            'id="cmp-collapsed-bar"',
+            'id="cmp-collapsed-resumo"',
+            'id="btn-cmp-expand"',
+            'id="btn-cmp-reset-top"',
+            'id="btn-cmp-reset"',
+            'id="btn-pub-reset"',
+            'class="cli-preview-details"',
+            'class="section-head-compact"',
+        ):
+            self.assertIn(marker, html)
+        self.assertNotIn('id="env-badges"', html)
+        self.assertNotIn(' style="', html)
+
+        # Novas chaves de idioma PT/EN
+        for chave in (
+            "env_status_btn",
+            "btn_guia",
+            "guia_titulo",
+            "btn_ocultar_guia",
+            "cmp_base_hint",
+            "pub_fluxo_hint",
+            "aud_subtitulo",
+            "cmp_resumo_tag",
+            "btn_cmp_editar",
+            "btn_limpar_tudo",
+            "btn_limpar",
+            "cli_preview_summary",
+            "msg_cmp_limpo",
+            "msg_pub_limpo",
+            "safepatch_ui_guide",
+        ):
+            self.assertIn(chave, i18n_js)
+
+        self.assertNotIn("innerHTML", app_js)
+        self.assertNotIn("insertAdjacentHTML", app_js)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            return
+
+        script_editorial = r"""
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+
+const assetsDir = path.join(process.cwd(), 'src', 'safepatch', 'presentation', 'ui', 'assets');
+
+function mkEl(id) {
+  const attrs = {};
+  const listeners = {};
+  const children = [];
+  return {
+    id,
+    value: '',
+    checked: false,
+    disabled: false,
+    hidden: false,
+    textContent: '',
+    className: '',
+    style: {},
+    children,
+    classList: {
+      _set: new Set(),
+      add(c) { this._set.add(c); },
+      remove(c) { this._set.delete(c); },
+      toggle(c, f) {
+        if (f === undefined) {
+          if (this._set.has(c)) this._set.delete(c); else this._set.add(c);
+        } else if (f) {
+          this._set.add(c);
+        } else {
+          this._set.delete(c);
+        }
+      },
+      contains(c) { return this._set.has(c); },
+    },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+    addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+    dispatch(ev, extra) {
+      const payload = Object.assign({ preventDefault(){}, stopPropagation(){} }, extra || {});
+      (listeners[ev] || []).forEach(fn => fn(payload));
+    },
+    appendChild(c) { children.push(c); return c; },
+    replaceChildren(...c) { children.length = 0; children.push(...c); },
+    contains(other) { return other === this || children.includes(other); },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    focus() {},
+  };
+}
+
+const byId = new Map();
+function getEl(id) {
+  if (!byId.has(id)) byId.set(id, mkEl(id));
+  return byId.get(id);
+}
+
+// Pré-configura estados iniciais equivalentes ao HTML real
+getEl('env-popover').hidden = true;
+getEl('blame-popover').hidden = true;
+getEl('cmp-collapsed-bar').hidden = true;
+getEl('comp-progresso').hidden = true;
+getEl('comp-resultados').hidden = true;
+getEl('inspector-content').hidden = true;
+getEl('pub-progresso').hidden = true;
+getEl('pub-resultado').hidden = true;
+getEl('cmp-limite-commits').value = '5';
+getEl('cmp-analise-risco').checked = true;
+getEl('pub-backup').checked = true;
+getEl('pub-verify').checked = true;
+
+getEl('safepatch-init').textContent = JSON.stringify({
+  ambiente: {
+    versao: '1.10.0',
+    java_disponivel: true,
+    cfr_disponivel: true,
+    git_disponivel: true,
+    openssh_disponivel: true,
+    paramiko_disponivel: false,
+  },
+  perfis_ssh: [
+    {
+      nome: 'prod-app',
+      host: '10.0.0.5',
+      usuario: 'deploy',
+      porta: 22,
+      caminho_chave: '/tmp/id_ed25519',
+      caminho_padrao: '/opt/v1.jar',
+      tem_senha_sessao: true,
+    },
+  ],
+  iniciais: { idioma: 'pt' },
+});
+
+const docListeners = {};
+const ctx = {
+  console,
+  setTimeout,
+  clearTimeout,
+  Promise,
+  Set,
+  Map,
+  JSON,
+  URLSearchParams,
+  TextDecoder,
+  Uint8Array,
+  document: {
+    documentElement: { style: {}, lang: 'pt', setAttribute() {} },
+    body: mkEl('body'),
+    getElementById: (id) => getEl(id),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: (tag) => mkEl('_el_' + tag),
+    addEventListener(ev, fn) { (docListeners[ev] = docListeners[ev] || []).push(fn); },
+  },
+  window: {
+    addEventListener() {},
+    matchMedia: () => ({ matches: true, addEventListener() {} }),
+  },
+  localStorage: { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } },
+  sessionStorage: { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } },
+  navigator: { clipboard: { writeText: async () => {} } },
+  fetch: async (url) => {
+    const u = String(url);
+    if (u.includes('/api/comparar')) {
+      return {
+        ok: true,
+        status: 202,
+        json: async () => ({ status: 'aceito', job_id: 'job-ed-1' }),
+      };
+    }
+    if (u.includes('/api/tarefas/stream')) {
+      const evLinha = JSON.stringify({
+        evento: 'resultado',
+        dados: {
+          session_id: 'sess-ed-1',
+          metadados: { pacote_base: 'v1.jar', pacote_alvo: 'v2.jar' },
+          totais: { adicionados: 0, removidos: 0, modificados: 0, inalterados: 1, ignorados: 0 },
+          modificados: [],
+          adicionados: [],
+          removidos: [],
+          inalterados: ['pom.xml'],
+          ignorados: [],
+          risco: null,
+        },
+      }) + '\n';
+      const chunks = [new Uint8Array(Buffer.from(evLinha, 'utf8'))];
+      let idx = 0;
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          getReader() {
+            return {
+              async read() {
+                if (idx < chunks.length) {
+                  return { done: false, value: chunks[idx++] };
+                }
+                return { done: true, value: undefined };
+              },
+            };
+          },
+        },
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  },
+};
+ctx.window.document = ctx.document;
+ctx.window.localStorage = ctx.localStorage;
+ctx.window.sessionStorage = ctx.sessionStorage;
+ctx.globalThis = ctx;
+
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(assetsDir, 'i18n.js'), 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(path.join(assetsDir, 'arvore.js'), 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(path.join(assetsDir, 'app.js'), 'utf8'), ctx);
+
+async function run() {
+  // 1. Popover de ambiente
+  const envBtn = getEl('env-summary-btn');
+  const envPopover = getEl('env-popover');
+  if (!envBtn.textContent.includes('4/5')) {
+    throw new Error('Esperado resumo de ambiente 4/5, obtido: ' + envBtn.textContent);
+  }
+  if (envPopover.children.length !== 5 || envPopover.hidden !== true) {
+    throw new Error('Esperado popover oculto com 5 linhas de ambiente');
+  }
+  envBtn.dispatch('click');
+  if (envPopover.hidden !== false || envBtn.getAttribute('aria-expanded') !== 'true') {
+    throw new Error('Popover nao abriu ao clicar no resumo de ambiente');
+  }
+  (docListeners['keydown'] || []).forEach(fn => fn({ key: 'Escape' }));
+  if (envPopover.hidden !== true || envBtn.getAttribute('aria-expanded') !== 'false') {
+    throw new Error('Popover nao fechou ao pressionar Escape');
+  }
+  envBtn.dispatch('click');
+  (docListeners['click'] || []).forEach(fn => fn({ target: {} }));
+  if (envPopover.hidden !== true) {
+    throw new Error('Popover nao fechou ao clicar fora');
+  }
+
+  // 2. Perfis carregados devem existir e ser preservados no Reset
+  const selBase = getEl('cmp-perfil-base');
+  if (selBase.children.length < 2) {
+    throw new Error('Esperado perfil prod-app carregado em cmp-perfil-base');
+  }
+
+  // 3. Submeter comparação e validar recolhimento + expandir
+  getEl('cmp-base').value = 'v1.jar';
+  getEl('cmp-alvo').value = 'v2.jar';
+  getEl('form-comparar').dispatch('submit');
+  await new Promise((r) => setTimeout(r, 30));
+
+  if (getEl('comp-resultados').hidden !== false) {
+    throw new Error('Esperado comp-resultados visivel apos comparacao');
+  }
+  if (getEl('form-comparar').hidden !== true || getEl('cmp-collapsed-bar').hidden !== false) {
+    throw new Error('Esperado form-comparar recolhido em cmp-collapsed-bar apos comparacao');
+  }
+  const resumo = getEl('cmp-collapsed-resumo').textContent;
+  if (!resumo.includes('v1.jar') || !resumo.includes('v2.jar')) {
+    throw new Error('Resumo recolhido invalido: ' + resumo);
+  }
+
+  getEl('btn-cmp-expand').dispatch('click');
+  if (getEl('form-comparar').hidden !== false || getEl('cmp-collapsed-bar').hidden !== true) {
+    throw new Error('Editar entrada nao reabriu form-comparar');
+  }
+
+  // 4. Reset do Comparador limpa campos/resultados e preserva perfis SSH salvos
+  selBase.value = 'prod-app';
+  getEl('cmp-usar-ssh').checked = true;
+  getEl('cmp-repo-git').value = '/tmp/repo';
+  getEl('cmp-ssh-senha').value = 'segredo';
+  getEl('cmp-limite-commits').value = '20';
+  getEl('cmp-com-commits').checked = true;
+  getEl('cmp-analise-risco').checked = false;
+  getEl('file-search').value = 'Service';
+
+  getEl('btn-cmp-reset').dispatch('click');
+  if (
+    getEl('cmp-base').value !== '' ||
+    getEl('cmp-alvo').value !== '' ||
+    selBase.value !== '' ||
+    getEl('cmp-repo-git').value !== '' ||
+    getEl('cmp-ssh-senha').value !== '' ||
+    getEl('cmp-limite-commits').value !== '5' ||
+    getEl('cmp-com-commits').checked !== false ||
+    getEl('cmp-analise-risco').checked !== true ||
+    getEl('cmp-usar-ssh').checked !== false ||
+    getEl('file-search').value !== '' ||
+    getEl('comp-resultados').hidden !== true ||
+    getEl('cmp-collapsed-bar').hidden !== true ||
+    getEl('form-comparar').hidden !== false ||
+    getEl('inspector-empty').hidden !== false ||
+    getEl('inspector-content').hidden !== true
+  ) {
+    throw new Error('Reset do comparador nao restaurou estado limpo esperado');
+  }
+  if (selBase.children.length < 2 || getEl('perfis-tbody').children.length < 1) {
+    throw new Error('Reset apagou perfis SSH salvos indevidamente');
+  }
+
+  // 5. Botao reset da barra recolhida tambem restaura formulario limpo
+  getEl('cmp-base').value = 'a.jar';
+  getEl('form-comparar').hidden = true;
+  getEl('cmp-collapsed-bar').hidden = false;
+  getEl('comp-resultados').hidden = false;
+  getEl('btn-cmp-reset-top').dispatch('click');
+  if (getEl('cmp-base').value !== '' || getEl('form-comparar').hidden !== false || getEl('comp-resultados').hidden !== true) {
+    throw new Error('btn-cmp-reset-top nao limpou o comparador');
+  }
+
+  // 6. Reset do Deploy limpa inputs e preserva perfis
+  getEl('pub-perfil').value = 'prod-app';
+  getEl('pub-local').value = 'dist/app.jar';
+  getEl('pub-remoto').value = '/opt/app.jar';
+  getEl('pub-ssh-senha').value = 'segredo-deploy';
+  getEl('pub-backup').checked = false;
+  getEl('pub-verify').checked = false;
+  getEl('pub-ssh-estrito').checked = true;
+  getEl('pub-resultado').hidden = false;
+
+  getEl('btn-pub-reset').dispatch('click');
+  if (
+    getEl('pub-perfil').value !== '' ||
+    getEl('pub-local').value !== '' ||
+    getEl('pub-remoto').value !== '' ||
+    getEl('pub-ssh-senha').value !== '' ||
+    getEl('pub-backup').checked !== true ||
+    getEl('pub-verify').checked !== true ||
+    getEl('pub-ssh-estrito').checked !== false ||
+    getEl('pub-resultado').hidden !== true ||
+    getEl('pub-perfil').children.length < 2
+  ) {
+    throw new Error('Reset do deploy nao limpou campos ou removeu perfis salvos');
+  }
+
+  // 7. Guia rápido para iniciantes (abre/fecha + localStorage) e tradução ao vivo de env-summary-btn
+  const guideCard = getEl('onboarding-card');
+  const guideToggle = getEl('btn-guide-toggle');
+  if (guideCard.hidden !== false || guideToggle.getAttribute('aria-expanded') !== 'true') {
+    throw new Error('Esperado guia rapido visivel por padrao na primeira visita');
+  }
+  getEl('btn-guide-close').dispatch('click');
+  if (guideCard.hidden !== true || ctx.localStorage.getItem('safepatch_ui_guide') !== 'hidden') {
+    throw new Error('Ocultar guia nao salvou preferencia ou nao ocultou o card');
+  }
+  guideToggle.dispatch('click');
+  if (guideCard.hidden !== false || ctx.localStorage.getItem('safepatch_ui_guide') !== 'shown') {
+    throw new Error('Botao ? Guia nao reabriu o guia rapido');
+  }
+
+  getEl('btn-lang').dispatch('click');
+  if (!getEl('env-summary-btn').textContent.includes('Env 4/5')) {
+    throw new Error('Troca para EN nao traduziu resumo do ambiente: ' + getEl('env-summary-btn').textContent);
+  }
+
+  // 8. Preview CLI mascara URI SSH malformada com senha e credenciais em url-git
+  getEl('cmp-base').value = 'ssh://deploy:S3gr3d0[1]@10.0.0.5/opt/app.jar';
+  getEl('cmp-alvo').value = 'v2.jar';
+  getEl('cmp-url-git').value = 'https://oauth2:tok_secreto@gitlab.com/org/repo';
+  getEl('cmp-url-git').dispatch('input');
+  const cliTxt = getEl('cli-preview-code').textContent;
+  if (cliTxt.includes('S3gr3d0') || cliTxt.includes('tok_secreto')) {
+    throw new Error('Preview CLI vazou credencial em URL malformada ou url-git: ' + cliTxt);
+  }
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        proc_ed = subprocess.run([node_bin, "-e", script_editorial], cwd=str(root), capture_output=True, text=True)
+        self.assertEqual(proc_ed.returncode, 0, proc_ed.stderr or proc_ed.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

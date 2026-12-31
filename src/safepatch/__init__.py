@@ -1,12 +1,18 @@
 """SafePatch: Ferramenta de auditoria e comparação de pacotes compactados (.jar, .war, .zip)."""
 
-__version__ = "1.9.4"
+__version__ = "1.10.0"
 
 from safepatch.application.casos_de_uso import (
     CompararPacotesCasoDeUso,
+    ExportarRelatorioCasoDeUso,
+    GerenciarPerfisSSHCasoDeUso,
     RastrearCommitsCasoDeUso,
 )
-from safepatch.application.dtos import ParametrosComparacao
+from safepatch.application.dtos import (
+    ParametrosComparacao,
+    ParametrosPerfilSSH,
+    ParametrosPublicacaoSSH,
+)
 from safepatch.domain.excecoes import (
     ArquivoNaoEncontradoError,
     DescompilacaoError,
@@ -26,17 +32,27 @@ from safepatch.domain.modelos import (
     ArquivoInfo,
     ArquivoModificadoInfo,
     CommitGitInfo,
+    ContratoJava,
     DependenciaAlteradaInfo,
     LinhaDiffRastreada,
+    MembroJavaInfo,
+    NivelRisco,
+    PerfilSSH,
     RastreabilidadeArquivo,
     RelatorioComparacao,
+    ResumoBytecodeJava,
     ResumoRiscoPacote,
+    StatusArquivo,
 )
 from safepatch.domain.protocolos import (
     ProtocoloAnalisadorRisco,
     ProtocoloAuditoria,
+    ProtocoloCacheDescompilacao,
     ProtocoloDescompilador,
+    ProtocoloLeitorBytecodeJava,
     ProtocoloRastreadorGit,
+    ProtocoloRenderizadorRelatorio,
+    ProtocoloRepositorioPerfisSSH,
     ProtocoloResolvedorRemoto,
 )
 from safepatch.infrastructure.auditoria.gravador_auditoria import (
@@ -72,13 +88,23 @@ __all__ = [
     "ArquivoInfo",
     "ArquivoModificadoInfo",
     "CommitGitInfo",
+    "ContratoJava",
     "DependenciaAlteradaInfo",
     "LinhaDiffRastreada",
+    "MembroJavaInfo",
+    "NivelRisco",
+    "PerfilSSH",
     "RastreabilidadeArquivo",
     "RelatorioComparacao",
+    "ResumoBytecodeJava",
     "ResumoRiscoPacote",
+    "StatusArquivo",
     "ParametrosComparacao",
+    "ParametrosPerfilSSH",
+    "ParametrosPublicacaoSSH",
     "CompararPacotesCasoDeUso",
+    "ExportarRelatorioCasoDeUso",
+    "GerenciarPerfisSSHCasoDeUso",
     "RastrearCommitsCasoDeUso",
     "LeitorPacoteZip",
     "LeitorDiretorio",
@@ -98,8 +124,12 @@ __all__ = [
     "ResolvedorCaminhoRemoto",
     "ProtocoloAnalisadorRisco",
     "ProtocoloAuditoria",
+    "ProtocoloCacheDescompilacao",
     "ProtocoloDescompilador",
+    "ProtocoloLeitorBytecodeJava",
     "ProtocoloRastreadorGit",
+    "ProtocoloRenderizadorRelatorio",
+    "ProtocoloRepositorioPerfisSSH",
     "ProtocoloResolvedorRemoto",
     "RastreadorGit",
     "GravadorAuditoriaJSONL",
